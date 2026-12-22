@@ -1,0 +1,411 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#15803d">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <title>Rekam Medis NBC — TCM & Thibun Nabawi</title>
+  <link rel="manifest" href="./manifest.json">
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            nbc: {
+              green: '#15803d',
+              dark: '#14532d',
+              yellow: '#facc15',
+              red: '#dc2626'
+            }
+          }
+        }
+      }
+    };
+  </script>
+  <style>
+    @media print {
+      @page { size: A4 portrait; margin: 12mm; }
+      body { background: #ffffff !important; color: #000000 !important; }
+      body > *:not(#print-area) { display: none !important; }
+      #print-area {
+        display: block !important;
+        position: static !important;
+        background: #ffffff !important;
+        color: #000000 !important;
+        box-shadow: none !important;
+        border: none !important;
+        padding: 0 !important;
+        margin: 0 !important;
+        width: 100% !important;
+      }
+      .no-print { display: none !important; }
+    }
+    .tab-active {
+      background-color: #15803d;
+      color: #ffffff;
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12);
+    }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-800 min-h-screen flex flex-col">
+
+  <!-- Header -->
+  <header class="sticky top-0 z-30 bg-nbc-green text-white shadow-md no-print">
+    <div class="max-w-5xl mx-auto px-4 py-3 flex items-center justify-between gap-3">
+      <div class="min-w-0">
+        <div class="flex items-center gap-2">
+          <span class="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-white text-nbc-green font-extrabold text-sm border-b-2 border-nbc-yellow">N</span>
+          <h1 class="text-base sm:text-lg font-bold leading-tight truncate">Rumah Sehat NBC</h1>
+        </div>
+        <p class="text-[11px] sm:text-xs text-green-100 truncate">Rekam Medis TCM &amp; Thibun Nabawi • Serang Baru, Bekasi</p>
+      </div>
+      <div class="flex items-center gap-2 shrink-0">
+        <span id="conn-badge" class="hidden sm:inline-flex items-center gap-1.5 text-xs font-medium px-2.5 py-1 rounded-full bg-yellow-400/20 text-yellow-200 border border-yellow-300/40">
+          <span class="w-2 h-2 rounded-full bg-nbc-yellow"></span>Belum Terhubung
+        </span>
+        <button id="btn-refresh" type="button" title="Muat ulang data" class="px-2.5 py-1.5 rounded-lg bg-white/15 hover:bg-white/25 text-xs font-semibold transition">
+          Refresh
+        </button>
+        <button id="btn-open-settings" type="button" class="px-3 py-1.5 rounded-lg bg-nbc-yellow text-slate-900 hover:bg-yellow-300 text-xs font-bold transition">
+          Pengaturan
+        </button>
+      </div>
+    </div>
+
+    <!-- Navigation Tabs -->
+    <nav class="bg-white border-b border-slate-200 text-slate-600">
+      <div class="max-w-5xl mx-auto px-2 sm:px-4 py-2 grid grid-cols-4 gap-1.5 sm:gap-2">
+        <button type="button" data-tab="dashboard" class="tab-btn tab-active px-2 py-2 rounded-lg text-xs sm:text-sm font-semibold transition">Dashboard</button>
+        <button type="button" data-tab="input" class="tab-btn px-2 py-2 rounded-lg text-xs sm:text-sm font-semibold hover:bg-slate-100 transition">+ Input RM</button>
+        <button type="button" data-tab="riwayat" class="tab-btn px-2 py-2 rounded-lg text-xs sm:text-sm font-semibold hover:bg-slate-100 transition">Riwayat</button>
+        <button type="button" data-tab="pasien" class="tab-btn px-2 py-2 rounded-lg text-xs sm:text-sm font-semibold hover:bg-slate-100 transition">Pasien</button>
+      </div>
+    </nav>
+  </header>
+
+  <!-- Main Content -->
+  <main class="max-w-5xl w-full mx-auto px-4 py-5 flex-1 space-y-5 no-print">
+
+    <!-- Banner Peringatan Konfigurasi -->
+    <div id="setup-alert" class="hidden rounded-xl border border-yellow-300 bg-yellow-50 px-4 py-3 text-sm text-yellow-900 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+      <div>
+        <strong class="font-semibold">Koneksi API belum lengkap.</strong> Masukkan URL Web App GAS (<code class="bg-yellow-100 px-1 rounded">/exec</code>) dan <code class="bg-yellow-100 px-1 rounded">APP_API_TOKEN</code> di menu Pengaturan.
+      </div>
+      <button type="button" id="btn-setup-alert-open" class="self-start sm:self-auto px-3 py-1.5 rounded-lg bg-nbc-green text-white text-xs font-semibold hover:bg-nbc-dark transition">Buka Pengaturan</button>
+    </div>
+
+    <!-- TAB: DASHBOARD -->
+    <section id="tab-dashboard" class="tab-panel space-y-5">
+      <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+        <div class="bg-white rounded-xl border border-slate-200 p-4 border-l-4 border-l-nbc-green">
+          <p class="text-xs text-slate-500 font-medium">Total Pasien</p>
+          <p id="stat-patients" class="text-2xl font-bold text-slate-900 mt-1">-</p>
+        </div>
+        <div class="bg-white rounded-xl border border-slate-200 p-4 border-l-4 border-l-nbc-yellow">
+          <p class="text-xs text-slate-500 font-medium">Total Rekam Medis</p>
+          <p id="stat-records" class="text-2xl font-bold text-slate-900 mt-1">-</p>
+        </div>
+        <div class="bg-white rounded-xl border border-slate-200 p-4 border-l-4 border-l-nbc-green">
+          <p class="text-xs text-slate-500 font-medium">Kunjungan Bulan Ini</p>
+          <p id="stat-month" class="text-2xl font-bold text-slate-900 mt-1">-</p>
+        </div>
+        <div class="bg-white rounded-xl border border-slate-200 p-4 border-l-4 border-l-nbc-red">
+          <p class="text-xs text-slate-500 font-medium">Mode Database</p>
+          <p id="stat-dbmode" class="text-sm font-bold text-slate-900 mt-2 uppercase">-</p>
+        </div>
+      </div>
+
+      <div class="bg-white rounded-xl border border-slate-200 p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+        <div>
+          <h2 class="font-bold text-slate-900">Aksi Cepat Klinik</h2>
+          <p class="text-xs text-slate-500 mt-0.5">Catat kunjungan TCM/Thibun Nabawi atau daftarkan pasien baru.</p>
+        </div>
+        <div class="flex flex-wrap gap-2">
+          <button type="button" id="btn-quick-new-patient" class="px-3.5 py-2 rounded-lg border border-nbc-green text-nbc-green text-xs font-bold hover:bg-green-50 transition">+ Pasien Baru</button>
+          <button type="button" id="btn-quick-new-record" class="px-3.5 py-2 rounded-lg bg-nbc-green text-white text-xs font-bold hover:bg-nbc-dark transition">+ Input Rekam Medis</button>
+        </div>
+      </div>
+
+      <div class="bg-white rounded-xl border border-slate-200 overflow-hidden">
+        <div class="px-4 py-3 border-b border-slate-200 flex items-center justify-between">
+          <h2 class="font-bold text-slate-900 text-sm">5 Kunjungan Terakhir</h2>
+          <button type="button" data-tab-jump="riwayat" class="text-xs font-semibold text-nbc-green hover:underline">Lihat semua</button>
+        </div>
+        <div id="dashboard-recent" class="divide-y divide-slate-100 text-sm">
+          <p class="p-4 text-slate-400 text-center">Belum ada data atau belum terhubung ke API.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB: INPUT REKAM MEDIS -->
+    <section id="tab-input" class="tab-panel hidden">
+      <form id="form-record" class="bg-white rounded-xl border border-slate-200 p-4 sm:p-6 space-y-6">
+        <div class="flex items-start justify-between gap-3 border-b border-slate-200 pb-3">
+          <div>
+            <h2 class="text-base sm:text-lg font-bold text-slate-900">Input Rekam Medis Pasien</h2>
+            <p class="text-xs text-slate-500">Asesmen 4 Cara TCM (Wang, Wen, Wen, Qie) &amp; Thibun Nabawi</p>
+          </div>
+          <button type="button" id="btn-modal-patient-inline" class="shrink-0 px-3 py-1.5 rounded-lg border border-nbc-green text-nbc-green text-xs font-bold hover:bg-green-50 transition">+ Pasien Baru</button>
+        </div>
+
+        <!-- Identitas Kunjungan -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+          <div class="sm:col-span-2 lg:col-span-2">
+            <label for="rec-patient-select" class="block text-xs font-semibold text-slate-700 mb-1">Pilih Pasien *</label>
+            <select id="rec-patient-select" required class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-nbc-green">
+              <option value="">-- Pilih pasien terdaftar --</option>
+            </select>
+            <p id="rec-allergy-note" class="hidden mt-1.5 text-xs font-semibold text-nbc-red bg-red-50 border border-red-200 rounded-md px-2.5 py-1"></p>
+          </div>
+          <div>
+            <label for="rec-tanggal" class="block text-xs font-semibold text-slate-700 mb-1">Tanggal Kunjungan *</label>
+            <input id="rec-tanggal" type="date" required class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-nbc-green">
+          </div>
+          <div>
+            <label for="rec-terapis" class="block text-xs font-semibold text-slate-700 mb-1">Nama Terapis / Sinshe</label>
+            <input id="rec-terapis" type="text" placeholder="Contoh: Terapis NBC" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-nbc-green">
+          </div>
+          <div>
+            <label for="rec-tensi" class="block text-xs font-semibold text-slate-700 mb-1">Tensi (mmHg)</label>
+            <input id="rec-tensi" type="text" placeholder="120/80" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-nbc-green">
+          </div>
+          <div>
+            <label for="rec-bpm" class="block text-xs font-semibold text-slate-700 mb-1">Frekuensi Nadi (BPM)</label>
+            <input id="rec-bpm" type="text" placeholder="76" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-nbc-green">
+          </div>
+        </div>
+
+        <div>
+          <label for="rec-keluhan" class="block text-xs font-semibold text-slate-700 mb-1">Keluhan Utama &amp; Lama Keluhan *</label>
+          <textarea id="rec-keluhan" rows="2" required placeholder="Contoh: Nyeri pinggang bawah menjalar ke kaki kanan sejak 2 minggu, mudah lelah..." class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-nbc-green"></textarea>
+        </div>
+
+        <!-- Pemeriksaan 4 Cara TCM -->
+        <div class="rounded-xl bg-green-50/60 border border-green-200 p-4 space-y-4">
+          <h3 class="text-sm font-bold text-nbc-dark">1. Pemeriksaan TCM (Si Zhen) &amp; Diferensiasi Sindrom</h3>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label for="rec-wang-lidah" class="block text-xs font-semibold text-slate-700 mb-1">Wang (Observasi Lidah &amp; Raut Muka)</label>
+              <input id="rec-wang-lidah" type="text" placeholder="Tubuh merah muda/pucat/bengkak, selaput putih tipis/kuning tebal..." class="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-nbc-green">
+            </div>
+            <div>
+              <label for="rec-wen-suara" class="block text-xs font-semibold text-slate-700 mb-1">Wen (Pendengaran &amp; Penciuman)</label>
+              <input id="rec-wen-suara" type="text" placeholder="Suara lirih/kuat, napas pendek, batuk kering/berdahak, bau..." class="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-nbc-green">
+            </div>
+            <div>
+              <label for="rec-wen-tanya" class="block text-xs font-semibold text-slate-700 mb-1">Wen (Anamnesis: Panas/Dingin, Tidur, BAB/BAK)</label>
+              <input id="rec-wen-tanya" type="text" placeholder="Suka hangat, tidur gelisah, keringat malam, haus, BAB lancar..." class="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-nbc-green">
+            </div>
+            <div>
+              <label for="rec-qie-nadi" class="block text-xs font-semibold text-slate-700 mb-1">Qie (Perabaan Nadi &amp; Palpasi)</label>
+              <input id="rec-qie-nadi" type="text" placeholder="Nadi tenggelam-lemah / kawat (Xian) / licin (Hua), nyeri tekan..." class="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-nbc-green">
+            </div>
+            <div>
+              <label for="rec-sindrom" class="block text-xs font-semibold text-slate-700 mb-1">Diferensiasi Sindrom (Ba Gang / Zang-Fu)</label>
+              <input id="rec-sindrom" type="text" placeholder="Contoh: Defisiensi Yang Ginjal / Stagnasi Qi Hati / Lembap Panas" class="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-nbc-green">
+            </div>
+            <div>
+              <label for="rec-mizaj" class="block text-xs font-semibold text-slate-700 mb-1">Mizaj (Temperamen Thibun Nabawi)</label>
+              <select id="rec-mizaj" class="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-nbc-green">
+                <option value="">-- Pilih Mizaj --</option>
+                <option value="Panas - Kering (Empedu Kuning)">Panas - Kering (Empedu Kuning / Shafrawi)</option>
+                <option value="Panas - Lembap (Darah)">Panas - Lembap (Darah / Damawi)</option>
+                <option value="Dingin - Lembap (Lendir)">Dingin - Lembap (Lendir / Balghami)</option>
+                <option value="Dingin - Kering (Empedu Hitam)">Dingin - Kering (Empedu Hitam / Saudawi)</option>
+                <option value="Seimbang (Mu'tadil)">Seimbang (Mu'tadil)</option>
+              </select>
+            </div>
+          </div>
+        </div>
+
+        <!-- Layanan & Rencana Terapi -->
+        <div class="rounded-xl bg-yellow-50/60 border border-yellow-200 p-4 space-y-4">
+          <h3 class="text-sm font-bold text-slate-900">2. Tindakan Terapi, Herbal &amp; Anjuran</h3>
+
+          <div>
+            <span class="block text-xs font-semibold text-slate-700 mb-2">Layanan Diberikan (boleh pilih lebih dari satu)</span>
+            <div class="flex flex-wrap gap-2 text-xs">
+              <label class="inline-flex items-center gap-1.5 bg-white border border-slate-300 rounded-lg px-3 py-1.5 cursor-pointer hover:border-nbc-green">
+                <input type="checkbox" name="layanan" value="Akupunktur" class="accent-nbc-green"> Akupunktur
+              </label>
+              <label class="inline-flex items-center gap-1.5 bg-white border border-slate-300 rounded-lg px-3 py-1.5 cursor-pointer hover:border-nbc-green">
+                <input type="checkbox" name="layanan" value="Bekam Basah" class="accent-nbc-green"> Bekam Basah
+              </label>
+              <label class="inline-flex items-center gap-1.5 bg-white border border-slate-300 rounded-lg px-3 py-1.5 cursor-pointer hover:border-nbc-green">
+                <input type="checkbox" name="layanan" value="Bekam Kering" class="accent-nbc-green"> Bekam Kering
+              </label>
+              <label class="inline-flex items-center gap-1.5 bg-white border border-slate-300 rounded-lg px-3 py-1.5 cursor-pointer hover:border-nbc-green">
+                <input type="checkbox" name="layanan" value="Totok Punggung" class="accent-nbc-green"> Totok Punggung
+              </label>
+              <label class="inline-flex items-center gap-1.5 bg-white border border-slate-300 rounded-lg px-3 py-1.5 cursor-pointer hover:border-nbc-green">
+                <input type="checkbox" name="layanan" value="Full Body Massage" class="accent-nbc-green"> Full Body Massage
+              </label>
+              <label class="inline-flex items-center gap-1.5 bg-white border border-slate-300 rounded-lg px-3 py-1.5 cursor-pointer hover:border-nbc-green">
+                <input type="checkbox" name="layanan" value="Herbal & Thibun Nabawi" class="accent-nbc-green"> Herbal &amp; Thibun Nabawi
+              </label>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label for="rec-titik" class="block text-xs font-semibold text-slate-700 mb-1">Titik Akupunktur / Titik Sunnah Bekam</label>
+              <textarea id="rec-titik" rows="2" placeholder="Contoh: BL23, BL40, GV4, KI3 / Titik Bekam: Kahil, Al-Akhda'ain, Ala Warik" class="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-nbc-green"></textarea>
+            </div>
+            <div>
+              <label for="rec-herbal" class="block text-xs font-semibold text-slate-700 mb-1">Resep Herbal / Thibun Nabawi</label>
+              <textarea id="rec-herbal" rows="2" placeholder="Contoh: Madu nektar 2x1 sdm, Habbatussauda 2x2 kapsul, wedang jahe hangat..." class="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-nbc-green"></textarea>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div class="sm:col-span-2">
+              <label for="rec-anjuran" class="block text-xs font-semibold text-slate-700 mb-1">Anjuran Pola Makan, Istirahat &amp; Edukasi</label>
+              <input id="rec-anjuran" type="text" placeholder="Hindari minuman es & gorengan, mandi air hangat setelah bekam..." class="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-nbc-green">
+            </div>
+            <div>
+              <label for="rec-kontrol" class="block text-xs font-semibold text-slate-700 mb-1">Jadwal Kontrol Berikutnya</label>
+              <input id="rec-kontrol" type="date" class="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-nbc-green">
+            </div>
+          </div>
+        </div>
+
+        <!-- Opsi WhatsApp & Submit -->
+        <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 pt-2 border-t border-slate-200">
+          <label class="inline-flex items-center gap-2 text-sm text-slate-700 cursor-pointer">
+            <input id="rec-send-wa" type="checkbox" class="h-4 w-4 accent-nbc-green">
+            <span>Kirim ringkasan terapi &amp; jadwal kontrol via <strong>WhatsApp</strong></span>
+          </label>
+          <button id="btn-submit-record" type="submit" class="w-full sm:w-auto px-6 py-2.5 rounded-lg bg-nbc-green hover:bg-nbc-dark disabled:opacity-60 text-white font-bold text-sm transition flex items-center justify-center gap-2">
+            <span>Simpan Rekam Medis</span>
+          </button>
+        </div>
+      </form>
+    </section>
+
+    <!-- TAB: RIWAYAT -->
+    <section id="tab-riwayat" class="tab-panel hidden space-y-4">
+      <div class="bg-white rounded-xl border border-slate-200 p-4 flex flex-col sm:flex-row gap-3">
+        <input id="search-records" type="search" placeholder="Cari nama pasien, keluhan, sindrom TCM, layanan..." class="flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-nbc-green">
+        <button id="btn-search-records" type="button" class="px-4 py-2 rounded-lg bg-nbc-green text-white text-sm font-semibold hover:bg-nbc-dark transition">Cari</button>
+      </div>
+      <div id="records-list" class="space-y-3">
+        <p class="bg-white rounded-xl border border-slate-200 p-6 text-center text-sm text-slate-400">Belum ada data rekam medis.</p>
+      </div>
+    </section>
+
+    <!-- TAB: PASIEN -->
+    <section id="tab-pasien" class="tab-panel hidden space-y-4">
+      <div class="bg-white rounded-xl border border-slate-200 p-4 flex flex-col sm:flex-row gap-3">
+        <input id="search-patients" type="search" placeholder="Cari nama, No. RM, atau nomor WhatsApp..." class="flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-nbc-green">
+        <button id="btn-open-patient-modal" type="button" class="px-4 py-2 rounded-lg bg-nbc-green text-white text-sm font-bold hover:bg-nbc-dark transition">+ Pasien Baru</button>
+      </div>
+      <div id="patients-list" class="grid grid-cols-1 md:grid-cols-2 gap-3">
+        <p class="md:col-span-2 bg-white rounded-xl border border-slate-200 p-6 text-center text-sm text-slate-400">Belum ada data pasien.</p>
+      </div>
+    </section>
+
+  </main>
+
+  <footer class="max-w-5xl w-full mx-auto px-4 pb-6 pt-2 text-center text-xs text-slate-400 no-print">
+    Rumah Sehat NBC • Jl. Raya Serang Cibarusah, Serang Baru, Bekasi • Decoupled GAS REST API
+  </footer>
+
+  <!-- MODAL: TAMBAH PASIEN BARU -->
+  <div id="modal-patient" class="fixed inset-0 z-40 hidden bg-slate-900/50 p-4 items-center justify-center no-print">
+    <div class="bg-white rounded-2xl shadow-xl max-w-lg w-full overflow-hidden">
+      <div class="px-5 py-3.5 bg-nbc-green text-white flex items-center justify-between">
+        <h3 class="font-bold text-sm sm:text-base">Registrasi Pasien Baru</h3>
+        <button type="button" data-close-modal="modal-patient" class="text-white/80 hover:text-white text-xl leading-none">&times;</button>
+      </div>
+      <form id="form-patient" class="p-5 space-y-3.5">
+        <div>
+          <label for="pat-nama" class="block text-xs font-semibold text-slate-700 mb-1">Nama Lengkap *</label>
+          <input id="pat-nama" type="text" required class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-nbc-green">
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label for="pat-wa" class="block text-xs font-semibold text-slate-700 mb-1">No. WhatsApp *</label>
+            <input id="pat-wa" type="tel" required placeholder="0812xxxxxxxx" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-nbc-green">
+          </div>
+          <div>
+            <label for="pat-jk" class="block text-xs font-semibold text-slate-700 mb-1">Jenis Kelamin</label>
+            <select id="pat-jk" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-nbc-green">
+              <option value="L">Laki-laki</option>
+              <option value="P">Perempuan</option>
+            </select>
+          </div>
+        </div>
+        <div>
+          <label for="pat-lahir" class="block text-xs font-semibold text-slate-700 mb-1">Tanggal Lahir</label>
+          <input id="pat-lahir" type="date" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-nbc-green">
+        </div>
+        <div>
+          <label for="pat-alamat" class="block text-xs font-semibold text-slate-700 mb-1">Alamat</label>
+          <input id="pat-alamat" type="text" placeholder="Kecamatan / Perumahan" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-nbc-green">
+        </div>
+        <div>
+          <label for="pat-alergi" class="block text-xs font-semibold text-slate-700 mb-1">Riwayat Alergi / Kontraindikasi (Bekam/Herbal)</label>
+          <input id="pat-alergi" type="text" placeholder="Contoh: Pengencer darah, alergi madu/dingin, hipertensi berat" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-nbc-red">
+        </div>
+        <div class="flex justify-end gap-2 pt-2">
+          <button type="button" data-close-modal="modal-patient" class="px-4 py-2 rounded-lg border border-slate-300 text-xs font-semibold hover:bg-slate-50">Batal</button>
+          <button id="btn-submit-patient" type="submit" class="px-5 py-2 rounded-lg bg-nbc-green hover:bg-nbc-dark disabled:opacity-60 text-white text-xs font-bold">Simpan Pasien</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: PENGATURAN API -->
+  <div id="modal-settings" class="fixed inset-0 z-40 hidden bg-slate-900/50 p-4 items-center justify-center no-print">
+    <div class="bg-white rounded-2xl shadow-xl max-w-lg w-full overflow-hidden">
+      <div class="px-5 py-3.5 bg-slate-900 text-white flex items-center justify-between">
+        <h3 class="font-bold text-sm sm:text-base">Pengaturan Koneksi Backend GAS</h3>
+        <button type="button" data-close-modal="modal-settings" class="text-white/80 hover:text-white text-xl leading-none">&times;</button>
+      </div>
+      <form id="form-settings" class="p-5 space-y-4">
+        <div class="rounded-lg bg-yellow-50 border border-yellow-200 p-3 text-xs text-yellow-900">
+          URL &amp; token disimpan di <strong>localStorage</strong> perangkat ini saja. Jangan pernah menyimpan key Supabase atau token WhatsApp di frontend.
+        </div>
+        <div>
+          <label for="set-api-url" class="block text-xs font-semibold text-slate-700 mb-1">URL Web App GAS (<code class="text-[11px]">/exec</code>)</label>
+          <input id="set-api-url" type="url" required placeholder="https://script.google.com/macros/s/DEPLOYMENT_ID/exec" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-nbc-green">
+        </div>
+        <div>
+          <label for="set-api-token" class="block text-xs font-semibold text-slate-700 mb-1">APP_API_TOKEN (sesuai Script Properties GAS)</label>
+          <input id="set-api-token" type="password" required placeholder="Masukkan token akses klinik" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-nbc-green">
+        </div>
+        <div id="ping-result" class="hidden text-xs rounded-lg p-2.5 border"></div>
+        <div class="flex flex-wrap justify-between gap-2 pt-2">
+          <button id="btn-test-ping" type="button" class="px-4 py-2 rounded-lg border border-slate-300 text-xs font-semibold hover:bg-slate-50">Uji Koneksi (Ping)</button>
+          <div class="flex gap-2">
+            <button type="button" data-close-modal="modal-settings" class="px-4 py-2 rounded-lg border border-slate-300 text-xs font-semibold hover:bg-slate-50">Tutup</button>
+            <button type="submit" class="px-5 py-2 rounded-lg bg-nbc-green hover:bg-nbc-dark text-white text-xs font-bold">Simpan &amp; Muat Data</button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- AREA DETAIL & CETAK A4/A5 HEMAT TINTA -->
+  <div id="print-area" class="fixed inset-0 z-50 hidden bg-slate-900/50 p-4 overflow-y-auto items-start justify-center">
+    <div class="bg-white rounded-2xl shadow-xl max-w-2xl w-full p-6 my-6 border border-slate-200">
+      <div class="flex items-center justify-between gap-3 pb-3 mb-4 border-b-2 border-black no-print">
+        <h3 class="font-bold text-base text-slate-900">Detail &amp; Cetak Resume Medis</h3>
+        <div class="flex items-center gap-2">
+          <button id="btn-print-now" type="button" class="px-3.5 py-1.5 rounded-lg bg-nbc-green text-white text-xs font-bold hover:bg-nbc-dark">Cetak / Simpan PDF</button>
+          <button id="btn-close-print" type="button" class="px-3 py-1.5 rounded-lg border border-slate-300 text-xs font-semibold hover:bg-slate-100">Tutup</button>
+        </div>
+      </div>
+      <div id="print-content" class="text-sm text-black space-y-4"></div>
+    </div>
+  </div>
+
+  <!-- Toast -->
+  <div id="toast" class="fixed bottom-4 right-4 z-50 hidden max-w-sm rounded-xl px-4 py-3 text-xs sm:text-sm font-semibold shadow-lg text-white no-print"></div>
+
+  <script src="./app.js"></script>
+</body>
+</html>

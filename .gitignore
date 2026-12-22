@@ -1,0 +1,12 @@
+.env
+.env.*
+*.secret
+*.pem
+*.key
+secrets/
+backup-pasien/
+*.csv
+node_modules/
+dist/
+.DS_Store
+Thumbs.db

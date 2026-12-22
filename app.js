@@ -1,0 +1,650 @@
+/**
+ * Rekam Medis Rumah Sehat NBC (TCM & Thibun Nabawi)
+ * Decoupled Frontend - bebas iframe & bebas CORS untuk GitHub Pages
+ */
+
+// Opsional: isi default deployment ID Anda di sini (TANPA menaruh token/secret!)
+const DEFAULT_API_URL = 'https://script.google.com/macros/s/AKfycbxKs4zwX041sQPvjZsEUqfGqt9GT367BiazzQyQkW1BYhxQIwpOMx1lesF-9WPoEXg-/exec';
+
+const STORAGE_KEYS = {
+  apiUrl: 'nbc_rm_api_url',
+  apiToken: 'nbc_rm_api_token'
+};
+
+const state = {
+  patients: [],
+  records: [],
+  dashboard: null
+};
+
+// ---------------- Utilitas Umum ----------------
+function $(id) {
+  return document.getElementById(id);
+}
+
+function getConfig() {
+  return {
+    apiUrl: (localStorage.getItem(STORAGE_KEYS.apiUrl) || DEFAULT_API_URL).trim(),
+    token: (localStorage.getItem(STORAGE_KEYS.apiToken) || '').trim()
+  };
+}
+
+function isConfigured() {
+  const { apiUrl, token } = getConfig();
+  return Boolean(apiUrl && !apiUrl.includes('GANTI_DEPLOYMENT_ID') && token);
+}
+
+function escapeHtml(val) {
+  return String(val ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function normalizePhone(phone) {
+  let clean = String(phone || '').replace(/\D/g, '');
+  if (!clean) return '';
+  if (clean.startsWith('0')) clean = '62' + clean.slice(1);
+  if (clean.startsWith('8')) clean = '62' + clean;
+  return clean;
+}
+
+function todayISO() {
+  const d = new Date();
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+function formatDateId(value) {
+  if (!value) return '-';
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return String(value);
+  return d.toLocaleDateString('id-ID', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric'
+  });
+}
+
+let toastTimer = null;
+function showToast(msg, type = 'success') {
+  const el = $('toast');
+  el.textContent = msg;
+  el.className = 'fixed bottom-4 right-4 z-50 max-w-sm rounded-xl px-4 py-3 text-xs sm:text-sm font-semibold shadow-lg text-white no-print ' + (
+    type === 'error' ? 'bg-nbc-red' :
+    type === 'warning' ? 'bg-amber-600' : 'bg-nbc-green'
+  );
+  el.classList.remove('hidden');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.add('hidden'), 3800);
+}
+
+function setLoadingButton(btn, isLoading, loadingText = 'Memproses...') {
+  if (!btn) return;
+  if (isLoading) {
+    btn.dataset.origText = btn.textContent.trim();
+    btn.disabled = true;
+    btn.textContent = loadingText;
+  } else {
+    btn.disabled = false;
+    btn.textContent = btn.dataset.origText || 'Simpan';
+  }
+}
+
+// ---------------- Helper Fetch Bebas CORS ----------------
+async function apiGet(params = {}) {
+  const { apiUrl, token } = getConfig();
+  if (!apiUrl || apiUrl.includes('GANTI_DEPLOYMENT_ID')) {
+    throw new Error('URL Web App GAS belum diatur di menu Pengaturan.');
+  }
+  const merged = { ...params };
+  if (params.action !== 'ping' && token) {
+    merged.token = token;
+  }
+  const query = new URLSearchParams(merged).toString();
+  const res = await fetch(`${apiUrl}?${query}`, {
+    method: 'GET',
+    redirect: 'follow'
+  });
+  const text = await res.text();
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new Error('Respons server bukan JSON. Pastikan akses Web App GAS diset "Anyone" dan tidak ada error runtime.');
+  }
+}
+
+async function apiPost(payload) {
+  const { apiUrl, token } = getConfig();
+  if (!apiUrl || apiUrl.includes('GANTI_DEPLOYMENT_ID')) {
+    throw new Error('URL Web App GAS belum diatur di menu Pengaturan.');
+  }
+  const res = await fetch(apiUrl, {
+    method: 'POST',
+    redirect: 'follow',
+    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+    body: JSON.stringify({ ...payload, token })
+  });
+  const text = await res.text();
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new Error('Respons POST bukan JSON. Periksa Code.gs atau deployment versi terbaru.');
+  }
+}
+
+// ---------------- Navigasi & Modal ----------------
+function switchTab(tabName) {
+  document.querySelectorAll('.tab-panel').forEach(p => p.classList.add('hidden'));
+  document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('tab-active'));
+  const targetPanel = $(`tab-${tabName}`);
+  const targetBtn = document.querySelector(`.tab-btn[data-tab="${tabName}"]`);
+  if (targetPanel) targetPanel.classList.remove('hidden');
+  if (targetBtn) targetBtn.classList.add('tab-active');
+}
+
+function openModal(id) {
+  const el = $(id);
+  if (!el) return;
+  el.classList.remove('hidden');
+  el.classList.add('flex');
+}
+
+function closeModal(id) {
+  const el = $(id);
+  if (!el) return;
+  el.classList.add('hidden');
+  el.classList.remove('flex');
+}
+
+function updateConnectionBadge(connected, dbMode = '') {
+  const badge = $('conn-badge');
+  const alert = $('setup-alert');
+  if (connected) {
+    badge.className = 'hidden sm:inline-flex items-center gap-1.5 text-xs font-medium px-2.5 py-1 rounded-full bg-white/20 text-white border border-white/30';
+    badge.innerHTML = `<span class="w-2 h-2 rounded-full bg-nbc-yellow"></span>Terhubung${dbMode ? ` (${escapeHtml(dbMode)})` : ''}`;
+    alert.classList.add('hidden');
+  } else {
+    badge.className = 'hidden sm:inline-flex items-center gap-1.5 text-xs font-medium px-2.5 py-1 rounded-full bg-yellow-400/20 text-yellow-200 border border-yellow-300/40';
+    badge.innerHTML = '<span class="w-2 h-2 rounded-full bg-nbc-yellow"></span>Belum Terhubung';
+    alert.classList.remove('hidden');
+  }
+}
+
+// ---------------- Muat Data dari API ----------------
+async function refreshAll(searchRec = '', searchPat = '') {
+  if (!isConfigured()) {
+    updateConnectionBadge(false);
+    return;
+  }
+  try {
+    const [dashRes, patRes, recRes] = await Promise.all([
+      apiGet({ action: 'dashboard' }),
+      apiGet({ action: 'list_patients', q: searchPat }),
+      apiGet({ action: 'list_records', q: searchRec })
+    ]);
+
+    if (!dashRes.ok) throw new Error(dashRes.error || 'Gagal memuat dashboard.');
+    if (!patRes.ok) throw new Error(patRes.error || 'Gagal memuat pasien.');
+    if (!recRes.ok) throw new Error(recRes.error || 'Gagal memuat rekam medis.');
+
+    state.dashboard = dashRes.data;
+    state.patients = patRes.data || [];
+    state.records = recRes.data || [];
+
+    updateConnectionBadge(true, state.dashboard.dbMode);
+    renderDashboard();
+    renderPatientOptions();
+    renderPatients();
+    renderRecords();
+  } catch (err) {
+    updateConnectionBadge(false);
+    showToast(err.message, 'error');
+  }
+}
+
+// ---------------- Render UI ----------------
+function renderDashboard() {
+  const d = state.dashboard || {};
+  $('stat-patients').textContent = d.totalPasien ?? 0;
+  $('stat-records').textContent = d.totalKunjungan ?? 0;
+  $('stat-month').textContent = d.kunjunganBulanIni ?? 0;
+  $('stat-dbmode').textContent = d.dbMode || '-';
+
+  const recentBox = $('dashboard-recent');
+  const recent = state.records.slice(0, 5);
+  if (!recent.length) {
+    recentBox.innerHTML = '<p class="p-4 text-slate-400 text-center text-xs sm:text-sm">Belum ada kunjungan tercatat.</p>';
+    return;
+  }
+  recentBox.innerHTML = recent.map(r => `
+    <div class="px-4 py-3 flex items-center justify-between gap-3 hover:bg-slate-50">
+      <div class="min-w-0">
+        <p class="font-semibold text-slate-900 truncate">${escapeHtml(r.nama_pasien)} <span class="text-xs font-normal text-slate-500">(${escapeHtml(r.no_rm)})</span></p>
+        <p class="text-xs text-slate-500 truncate">${escapeHtml(r.keluhan_utama)} • ${escapeHtml(r.layanan || '-')}</p>
+      </div>
+      <div class="text-right shrink-0">
+        <p class="text-xs font-medium text-slate-600">${formatDateId(r.tanggal_kunjungan)}</p>
+        <button type="button" data-action="detail-record" data-id="${escapeHtml(r.id)}" class="text-xs font-bold text-nbc-green hover:underline">Detail</button>
+      </div>
+    </div>
+  `).join('');
+}
+
+function renderPatientOptions(selectedId = '') {
+  const sel = $('rec-patient-select');
+  const prev = selectedId || sel.value;
+  sel.innerHTML = '<option value="">-- Pilih pasien terdaftar --</option>' +
+    state.patients.map(p =>
+      `<option value="${escapeHtml(p.id)}">${escapeHtml(p.nama)} — ${escapeHtml(p.no_rm)} (${escapeHtml(p.no_wa)})</option>`
+    ).join('');
+  if (prev) sel.value = prev;
+  updateAllergyNotice();
+}
+
+function updateAllergyNotice() {
+  const id = $('rec-patient-select').value;
+  const note = $('rec-allergy-note');
+  const pat = state.patients.find(p => String(p.id) === String(id));
+  if (pat && pat.riwayat_alergi) {
+    note.textContent = `Perhatian Alergi / Kontraindikasi: ${pat.riwayat_alergi}`;
+    note.classList.remove('hidden');
+  } else {
+    note.textContent = '';
+    note.classList.add('hidden');
+  }
+}
+
+function renderPatients() {
+  const list = $('patients-list');
+  if (!state.patients.length) {
+    list.innerHTML = '<p class="md:col-span-2 bg-white rounded-xl border border-slate-200 p-6 text-center text-sm text-slate-400">Belum ada pasien ditemukan.</p>';
+    return;
+  }
+  list.innerHTML = state.patients.map(p => `
+    <div class="bg-white rounded-xl border border-slate-200 p-4 flex flex-col justify-between gap-3">
+      <div>
+        <div class="flex items-start justify-between gap-2">
+          <h3 class="font-bold text-slate-900 text-sm">${escapeHtml(p.nama)}</h3>
+          <span class="text-[11px] font-semibold bg-green-50 text-nbc-green border border-green-200 rounded px-2 py-0.5">${escapeHtml(p.no_rm)}</span>
+        </div>
+        <p class="text-xs text-slate-500 mt-1">WA: ${escapeHtml(p.no_wa)} • ${p.jenis_kelamin === 'P' ? 'Perempuan' : 'Laki-laki'}</p>
+        ${p.alamat ? `<p class="text-xs text-slate-500 mt-0.5">${escapeHtml(p.alamat)}</p>` : ''}
+        ${p.riwayat_alergi ? `<p class="text-xs font-semibold text-nbc-red bg-red-50 border border-red-200 rounded px-2 py-1 mt-2">Alergi: ${escapeHtml(p.riwayat_alergi)}</p>` : ''}
+      </div>
+      <div class="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+        <button type="button" data-action="new-rm-for-patient" data-id="${escapeHtml(p.id)}" class="px-3 py-1.5 rounded-lg bg-nbc-green text-white text-xs font-bold hover:bg-nbc-dark transition">Buat RM</button>
+      </div>
+    </div>
+  `).join('');
+}
+
+function renderRecords() {
+  const list = $('records-list');
+  if (!state.records.length) {
+    list.innerHTML = '<p class="bg-white rounded-xl border border-slate-200 p-6 text-center text-sm text-slate-400">Belum ada rekam medis ditemukan.</p>';
+    return;
+  }
+  list.innerHTML = state.records.map(r => {
+    const waBadge = r.wa_terkirim
+      ? '<span class="text-[11px] font-semibold bg-green-50 text-nbc-green border border-green-200 px-2 py-0.5 rounded-full">WA Terkirim</span>'
+      : '<span class="text-[11px] font-medium bg-slate-100 text-slate-500 border border-slate-200 px-2 py-0.5 rounded-full">WA Belum</span>';
+    const kontrolBadge = r.jadwal_kontrol
+      ? `<span class="text-[11px] font-semibold bg-yellow-50 text-amber-800 border border-yellow-300 px-2 py-0.5 rounded-full">Kontrol: ${formatDateId(r.jadwal_kontrol)}</span>`
+      : '';
+    return `
+      <article class="bg-white rounded-xl border border-slate-200 p-4 space-y-2.5">
+        <div class="flex flex-wrap items-start justify-between gap-2">
+          <div>
+            <h3 class="font-bold text-slate-900 text-sm">${escapeHtml(r.nama_pasien)} <span class="text-xs font-normal text-slate-500">• ${escapeHtml(r.no_rm)}</span></h3>
+            <p class="text-xs text-slate-500">${formatDateId(r.tanggal_kunjungan)} • Terapis: ${escapeHtml(r.terapis || '-')}</p>
+          </div>
+          <div class="flex flex-wrap gap-1.5">${waBadge}${kontrolBadge}</div>
+        </div>
+        <div class="text-xs sm:text-sm text-slate-700 space-y-1">
+          <p><strong>Keluhan:</strong> ${escapeHtml(r.keluhan_utama)}</p>
+          ${r.tcm_diferensiasi_sindrom ? `<p><strong>Sindrom TCM:</strong> ${escapeHtml(r.tcm_diferensiasi_sindrom)}</p>` : ''}
+          ${r.layanan ? `<p><strong>Layanan:</strong> ${escapeHtml(r.layanan)}</p>` : ''}
+        </div>
+        <div class="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-slate-100">
+          <button type="button" data-action="detail-record" data-id="${escapeHtml(r.id)}" class="px-3 py-1.5 rounded-lg border border-slate-300 text-slate-700 text-xs font-semibold hover:bg-slate-50">Detail / Cetak</button>
+          <button type="button" data-action="send-wa" data-id="${escapeHtml(r.id)}" class="px-3 py-1.5 rounded-lg bg-nbc-yellow text-slate-900 text-xs font-bold hover:bg-yellow-300">Kirim WA</button>
+          <button type="button" data-action="delete-record" data-id="${escapeHtml(r.id)}" class="px-3 py-1.5 rounded-lg border border-red-200 text-nbc-red text-xs font-semibold hover:bg-red-50">Hapus</button>
+        </div>
+      </article>
+    `;
+  }).join('');
+}
+
+function buildWaMessage(rec) {
+  const lines = [
+    `*Resume Terapi — Rumah Sehat NBC*`,
+    `Jl. Raya Serang Cibarusah, Serang Baru, Bekasi`,
+    ``,
+    `Assalamu'alaikum Bapak/Ibu *${rec.nama_pasien}*,`,
+    `No. RM: ${rec.no_rm}`,
+    `Tanggal: ${formatDateId(rec.tanggal_kunjungan)}`,
+    `Layanan: ${rec.layanan || '-'}`,
+    rec.tcm_diferensiasi_sindrom ? `Catatan TCM: ${rec.tcm_diferensiasi_sindrom}` : '',
+    rec.resep_herbal ? `Herbal / Thibun Nabawi: ${rec.resep_herbal}` : '',
+    rec.anjuran_edukasi ? `Anjuran: ${rec.anjuran_edukasi}` : '',
+    rec.jadwal_kontrol ? `Jadwal Kontrol: ${formatDateId(rec.jadwal_kontrol)}` : '',
+    ``,
+    `Semoga Allah memberikan kesembuhan yang sempurna (Syafakallah/Syafakillah).`
+  ];
+  return lines.filter(Boolean).join('\n');
+}
+
+function openRecordPrint(recId) {
+  const rec = state.records.find(r => String(r.id) === String(recId));
+  if (!rec) return;
+  const html = `
+    <div style="border-bottom: 2px solid #000; padding-bottom: 8px; margin-bottom: 12px; display:flex; justify-content:space-between; align-items:flex-end;">
+      <div>
+        <h2 style="font-size:18px; font-weight:700; margin:0;">RUMAH SEHAT NBC</h2>
+        <p style="font-size:11px; margin:2px 0 0;">Klinik Akupunktur, Bekam, Totok Punggung, Massage &amp; Herbal</p>
+        <p style="font-size:11px; margin:0;">Jl. Raya Serang Cibarusah, Serang Baru, Bekasi</p>
+      </div>
+      <div style="text-align:right; font-size:11px;">
+        <strong>RESUME REKAM MEDIS</strong><br>
+        No. RM: ${escapeHtml(rec.no_rm)}<br>
+        Tanggal: ${formatDateId(rec.tanggal_kunjungan)}
+      </div>
+    </div>
+
+    <table style="width:100%; border-collapse:collapse; font-size:12px; margin-bottom:12px;">
+      <tr><td style="width:28%; padding:3px 0;"><strong>Nama Pasien</strong></td><td>: ${escapeHtml(rec.nama_pasien)}</td><td style="width:20%;"><strong>Tensi / Nadi</strong></td><td>: ${escapeHtml(rec.vital_tensi || '-')} mmHg / ${escapeHtml(rec.vital_nadi_bpm || '-')} BPM</td></tr>
+      <tr><td style="padding:3px 0;"><strong>No. WhatsApp</strong></td><td>: ${escapeHtml(rec.no_wa || '-')}</td><td><strong>Terapis</strong></td><td>: ${escapeHtml(rec.terapis || '-')}</td></tr>
+      <tr><td style="padding:3px 0;"><strong>Keluhan Utama</strong></td><td colspan="3">: ${escapeHtml(rec.keluhan_utama)}</td></tr>
+    </table>
+
+    <div style="border:1px solid #000; padding:10px; margin-bottom:10px; font-size:12px;">
+      <p style="margin:0 0 6px; font-weight:700; text-transform:uppercase; font-size:11px;">Pemeriksaan TCM &amp; Thibun Nabawi</p>
+      <p style="margin:2px 0;"><strong>Wang (Lidah/Raut):</strong> ${escapeHtml(rec.tcm_wang_lidah || '-')}</p>
+      <p style="margin:2px 0;"><strong>Wen (Suara/Aroma):</strong> ${escapeHtml(rec.tcm_wen_suara || '-')}</p>
+      <p style="margin:2px 0;"><strong>Wen (Anamnesis):</strong> ${escapeHtml(rec.tcm_wen_tanya || '-')}</p>
+      <p style="margin:2px 0;"><strong>Qie (Nadi/Palpasi):</strong> ${escapeHtml(rec.tcm_qie_nadi || '-')}</p>
+      <p style="margin:2px 0;"><strong>Diferensiasi Sindrom:</strong> ${escapeHtml(rec.tcm_diferensiasi_sindrom || '-')}</p>
+      <p style="margin:2px 0;"><strong>Mizaj:</strong> ${escapeHtml(rec.thibun_mizaj || '-')}</p>
+    </div>
+
+    <div style="border:1px solid #000; padding:10px; margin-bottom:14px; font-size:12px;">
+      <p style="margin:0 0 6px; font-weight:700; text-transform:uppercase; font-size:11px;">Tindakan Terapi &amp; Resep</p>
+      <p style="margin:2px 0;"><strong>Layanan:</strong> ${escapeHtml(rec.layanan || '-')}</p>
+      <p style="margin:2px 0;"><strong>Titik Terapi / Sunnah:</strong> ${escapeHtml(rec.titik_terapi || '-')}</p>
+      <p style="margin:2px 0;"><strong>Resep Herbal / Thibun Nabawi:</strong> ${escapeHtml(rec.resep_herbal || '-')}</p>
+      <p style="margin:2px 0;"><strong>Anjuran / Edukasi:</strong> ${escapeHtml(rec.anjuran_edukasi || '-')}</p>
+      <p style="margin:6px 0 0;"><strong>Jadwal Kontrol Berikutnya:</strong> ${rec.jadwal_kontrol ? formatDateId(rec.jadwal_kontrol) : '-'}</p>
+    </div>
+
+    <div style="display:flex; justify-content:space-between; font-size:11px; margin-top:24px;">
+      <div style="text-align:center; width:160px;">Pasien,<br><br><br>( ${escapeHtml(rec.nama_pasien)} )</div>
+      <div style="text-align:center; width:160px;">Terapis / Sinshe,<br><br><br>( ${escapeHtml(rec.terapis || 'Rumah Sehat NBC')} )</div>
+    </div>
+  `;
+  $('print-content').innerHTML = html;
+  openModal('print-area');
+}
+
+// ---------------- Event Handlers ----------------
+async function handlePatientSubmit(e) {
+  e.preventDefault();
+  if (!isConfigured()) {
+    showToast('Atur URL API & token terlebih dahulu di Pengaturan.', 'warning');
+    openModal('modal-settings');
+    return;
+  }
+  const btn = $('btn-submit-patient');
+  setLoadingButton(btn, true, 'Menyimpan...');
+  try {
+    const data = {
+      nama: $('pat-nama').value.trim(),
+      no_wa: normalizePhone($('pat-wa').value),
+      jenis_kelamin: $('pat-jk').value,
+      tgl_lahir: $('pat-lahir').value || null,
+      alamat: $('pat-alamat').value.trim(),
+      riwayat_alergi: $('pat-alergi').value.trim()
+    };
+    if (!data.no_wa) throw new Error('Nomor WhatsApp tidak valid.');
+    const res = await apiPost({ action: 'create_patient', data });
+    if (!res.ok) throw new Error(res.error || 'Gagal menyimpan pasien.');
+
+    const created = res.data;
+    state.patients.unshift(created);
+    renderPatientOptions(created.id);
+    renderPatients();
+    e.target.reset();
+    closeModal('modal-patient');
+    showToast(`Pasien ${created.nama} (${created.no_rm}) tersimpan.`);
+  } catch (err) {
+    showToast(err.message, 'error');
+  } finally {
+    setLoadingButton(btn, false);
+  }
+}
+
+async function handleRecordSubmit(e) {
+  e.preventDefault();
+  if (!isConfigured()) {
+    showToast('Atur URL API & token terlebih dahulu di Pengaturan.', 'warning');
+    openModal('modal-settings');
+    return;
+  }
+  const patId = $('rec-patient-select').value;
+  const pat = state.patients.find(p => String(p.id) === String(patId));
+  if (!pat) {
+    showToast('Silakan pilih pasien terlebih dahulu.', 'warning');
+    return;
+  }
+  const layananArr = [...document.querySelectorAll('input[name="layanan"]:checked')].map(cb => cb.value);
+  const sendWa = $('rec-send-wa').checked;
+  const btn = $('btn-submit-record');
+  setLoadingButton(btn, true, sendWa ? 'Menyimpan & Kirim WA...' : 'Menyimpan...');
+
+  try {
+    const data = {
+      patient_id: pat.id,
+      no_rm: pat.no_rm,
+      nama_pasien: pat.nama,
+      no_wa: pat.no_wa,
+      tanggal_kunjungan: $('rec-tanggal').value || todayISO(),
+      terapis: $('rec-terapis').value.trim(),
+      keluhan_utama: $('rec-keluhan').value.trim(),
+      tcm_wang_lidah: $('rec-wang-lidah').value.trim(),
+      tcm_wen_suara: $('rec-wen-suara').value.trim(),
+      tcm_wen_tanya: $('rec-wen-tanya').value.trim(),
+      tcm_qie_nadi: $('rec-qie-nadi').value.trim(),
+      tcm_diferensiasi_sindrom: $('rec-sindrom').value.trim(),
+      thibun_mizaj: $('rec-mizaj').value,
+      vital_tensi: $('rec-tensi').value.trim(),
+      vital_nadi_bpm: $('rec-bpm').value.trim(),
+      layanan: layananArr.join(', '),
+      titik_terapi: $('rec-titik').value.trim(),
+      resep_herbal: $('rec-herbal').value.trim(),
+      anjuran_edukasi: $('rec-anjuran').value.trim(),
+      jadwal_kontrol: $('rec-kontrol').value || null
+    };
+    const waMessage = sendWa ? buildWaMessage(data) : '';
+    const res = await apiPost({ action: 'create_record', sendWa, waMessage, data });
+    if (!res.ok) throw new Error(res.error || 'Gagal menyimpan rekam medis.');
+
+    if (sendWa && res.waResult && res.waResult.skipped) {
+      showToast('RM tersimpan, tapi WA API belum diatur di Script Properties.', 'warning');
+    } else if (sendWa && res.waResult && !res.waResult.ok) {
+      showToast('RM tersimpan, namun kirim WA gagal.', 'warning');
+    } else {
+      showToast(sendWa ? 'Rekam medis tersimpan & WhatsApp terkirim.' : 'Rekam medis berhasil disimpan.');
+    }
+
+    e.target.reset();
+    $('rec-tanggal').value = todayISO();
+    updateAllergyNotice();
+    await refreshAll();
+    switchTab('riwayat');
+  } catch (err) {
+    showToast(err.message, 'error');
+  } finally {
+    setLoadingButton(btn, false);
+  }
+}
+
+async function handleSendWaForRecord(recId) {
+  const rec = state.records.find(r => String(r.id) === String(recId));
+  if (!rec) return;
+  try {
+    showToast('Mengirim ringkasan ke WhatsApp...', 'warning');
+    const res = await apiPost({
+      action: 'notify_wa',
+      target: normalizePhone(rec.no_wa),
+      message: buildWaMessage(rec),
+      recordId: rec.id
+    });
+    if (res.skipped) {
+      showToast('WA_API_URL / WA_API_TOKEN belum diatur di Script Properties GAS.', 'warning');
+      return;
+    }
+    if (!res.ok) throw new Error(res.error || `Gagal kirim WA (HTTP ${res.status || '-'})`);
+    rec.wa_terkirim = true;
+    renderRecords();
+    showToast(`Ringkasan WA terkirim ke ${rec.nama_pasien}.`);
+  } catch (err) {
+    showToast(err.message, 'error');
+  }
+}
+
+async function handleDeleteRecord(recId) {
+  const rec = state.records.find(r => String(r.id) === String(recId));
+  if (!rec) return;
+  if (!confirm(`Hapus rekam medis ${rec.nama_pasien} tanggal ${formatDateId(rec.tanggal_kunjungan)}?`)) return;
+  try {
+    const res = await apiPost({ action: 'delete_record', id: recId });
+    if (!res.ok) throw new Error(res.error || 'Gagal menghapus data.');
+    showToast('Rekam medis dihapus.');
+    await refreshAll($('search-records').value.trim(), $('search-patients').value.trim());
+  } catch (err) {
+    showToast(err.message, 'error');
+  }
+}
+
+async function handleTestPing() {
+  const url = $('set-api-url').value.trim();
+  const box = $('ping-result');
+  if (!url) {
+    box.className = 'text-xs rounded-lg p-2.5 border border-red-200 bg-red-50 text-nbc-red';
+    box.textContent = 'Isi URL Web App GAS terlebih dahulu.';
+    box.classList.remove('hidden');
+    return;
+  }
+  box.className = 'text-xs rounded-lg p-2.5 border border-slate-200 bg-slate-50 text-slate-600';
+  box.textContent = 'Menguji endpoint ?action=ping ...';
+  box.classList.remove('hidden');
+
+  try {
+    const res = await fetch(`${url}?action=ping`, { method: 'GET', redirect: 'follow' });
+    const data = await res.json();
+    if (!data.ok) throw new Error(data.error || 'Ping gagal');
+    box.className = 'text-xs rounded-lg p-2.5 border border-green-200 bg-green-50 text-nbc-dark';
+    box.textContent = `OK! ${data.service || 'REST API siap'} | DB Mode: ${data.dbMode || '-'}`;
+  } catch (err) {
+    box.className = 'text-xs rounded-lg p-2.5 border border-red-200 bg-red-50 text-nbc-red';
+    box.textContent = `Gagal ping: ${err.message}`;
+  }
+}
+
+// ---------------- Inisialisasi Aplikasi ----------------
+document.addEventListener('DOMContentLoaded', () => {
+  $('rec-tanggal').value = todayISO();
+
+  // Muat pengaturan ke modal
+  const cfg = getConfig();
+  $('set-api-url').value = cfg.apiUrl;
+  $('set-api-token').value = cfg.token;
+
+  // Navigasi tab
+  document.querySelectorAll('.tab-btn').forEach(btn => {
+    btn.addEventListener('click', () => switchTab(btn.dataset.tab));
+  });
+  document.querySelectorAll('[data-tab-jump]').forEach(btn => {
+    btn.addEventListener('click', () => switchTab(btn.dataset.tabJump));
+  });
+
+  // Tombol cepat & modal
+  $('btn-open-settings').addEventListener('click', () => openModal('modal-settings'));
+  $('btn-setup-alert-open').addEventListener('click', () => openModal('modal-settings'));
+  $('btn-open-patient-modal').addEventListener('click', () => openModal('modal-patient'));
+  $('btn-quick-new-patient').addEventListener('click', () => openModal('modal-patient'));
+  $('btn-modal-patient-inline').addEventListener('click', () => openModal('modal-patient'));
+  $('btn-quick-new-record').addEventListener('click', () => switchTab('input'));
+  $('btn-refresh').addEventListener('click', () => refreshAll($('search-records').value.trim(), $('search-patients').value.trim()));
+  $('btn-print-now').addEventListener('click', () => window.print());
+  $('btn-close-print').addEventListener('click', () => closeModal('print-area'));
+  $('btn-test-ping').addEventListener('click', handleTestPing);
+
+  document.querySelectorAll('[data-close-modal]').forEach(btn => {
+    btn.addEventListener('click', () => closeModal(btn.dataset.closeModal));
+  });
+
+  // Form submit
+  $('form-patient').addEventListener('submit', handlePatientSubmit);
+  $('form-record').addEventListener('submit', handleRecordSubmit);
+  $('form-settings').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    localStorage.setItem(STORAGE_KEYS.apiUrl, $('set-api-url').value.trim());
+    localStorage.setItem(STORAGE_KEYS.apiToken, $('set-api-token').value.trim());
+    closeModal('modal-settings');
+    showToast('Pengaturan disimpan. Memuat data...');
+    await refreshAll();
+  });
+
+  $('rec-patient-select').addEventListener('change', updateAllergyNotice);
+
+  // Pencarian
+  $('btn-search-records').addEventListener('click', () => {
+    refreshAll($('search-records').value.trim(), $('search-patients').value.trim());
+  });
+  $('search-records').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      refreshAll($('search-records').value.trim(), $('search-patients').value.trim());
+    }
+  });
+  let patSearchTimer = null;
+  $('search-patients').addEventListener('input', () => {
+    clearTimeout(patSearchTimer);
+    patSearchTimer = setTimeout(() => {
+      const q = $('search-patients').value.trim().toLowerCase();
+      if (!isConfigured()) return;
+      apiGet({ action: 'list_patients', q }).then(res => {
+        if (res.ok) {
+          state.patients = res.data || [];
+          renderPatients();
+        }
+      }).catch(() => {});
+    }, 350);
+  });
+
+  // Event delegation untuk aksi kartu (aman dari karakter kutip/XSS)
+  document.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-action]');
+    if (!btn) return;
+    const { action, id } = btn.dataset;
+    if (action === 'detail-record') openRecordPrint(id);
+    if (action === 'send-wa') handleSendWaForRecord(id);
+    if (action === 'delete-record') handleDeleteRecord(id);
+    if (action === 'new-rm-for-patient') {
+      renderPatientOptions(id);
+      switchTab('input');
+    }
+  });
+
+  // Jalankan pemuatan awal
+  if (isConfigured()) {
+    refreshAll();
+  } else {
+    updateConnectionBadge(false);
+  }
+});
