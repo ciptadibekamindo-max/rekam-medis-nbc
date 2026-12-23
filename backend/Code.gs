@@ -761,6 +761,13 @@ function sendWhatsApp_(target, message) {
     payload = { target: phone, message: message };
   }
 
+  // Gateway multi-perangkat (mis. WooWa versi baru) wajib tahu nomor/perangkat pengirim
+  const deviceId = getProp_('WA_DEVICE_ID');
+  if (deviceId) {
+    headers['x-device-id'] = deviceId;
+    payload.device_id = deviceId;
+  }
+
   let res;
   try {
     res = UrlFetchApp.fetch(url, {
@@ -783,6 +790,9 @@ function sendWhatsApp_(target, message) {
   const result = { ok: ok, status: status, body: waSafeText_(body, token) };
   if (!ok) {
     result.error = `Gateway WA menolak (HTTP ${status}): ${waSafeText_(body, token) || '(tanpa isi)'}`;
+    if (!deviceId && /device.?id/i.test(body)) {
+      result.error += ' → Isi WA_DEVICE_ID di Script Properties dengan ID perangkat dari dashboard WooWa.';
+    }
   }
   return result;
 }

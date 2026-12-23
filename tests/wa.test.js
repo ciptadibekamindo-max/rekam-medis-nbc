@@ -94,3 +94,35 @@ test('Isi jawaban dirapikan: baris baru jadi spasi, huruf "s" tidak hilang', () 
   gas.onFetch(() => ({ code: 500, body: 'session\n  expired' }));
   assert.match(notify(gas).error, /session expired/);
 });
+
+test('WA_DEVICE_ID diisi → dikirim sebagai header x-device-id dan field device_id', () => {
+  const gas = gasWithWa('woowa', { WA_DEVICE_ID: 'dev-123' });
+  gas.onFetch(() => ({ code: 200, body: 'Success' }));
+  notify(gas);
+  const call = gas.fetchCalls[0];
+  assert.equal(call.opts.headers['x-device-id'], 'dev-123');
+  assert.equal(JSON.parse(call.opts.payload).device_id, 'dev-123');
+});
+
+test('WA_DEVICE_ID kosong → tidak ada header/field device', () => {
+  const gas = gasWithWa('woowa');
+  gas.onFetch(() => ({ code: 200, body: 'Success' }));
+  notify(gas);
+  const call = gas.fetchCalls[0];
+  assert.equal(call.opts.headers['x-device-id'], undefined);
+  assert.equal(JSON.parse(call.opts.payload).device_id, undefined);
+});
+
+test('Gateway minta device id → pesan error memberi petunjuk mengisi WA_DEVICE_ID', () => {
+  const gas = gasWithWa('woowa');
+  gas.onFetch(() => ({ code: 400, body: '{"success":false,"status":false,"message":"Either deviceId or device_id or x-device-id is required","data":{}}' }));
+  const res = notify(gas);
+  assert.equal(res.ok, false);
+  assert.match(res.error, /WA_DEVICE_ID/);
+});
+
+test('Jawaban JSON success:true dianggap berhasil (WooWa versi baru)', () => {
+  const gas = gasWithWa('woowa', { WA_DEVICE_ID: 'dev-123' });
+  gas.onFetch(() => ({ code: 200, body: '{"success":true,"status":true,"message":"Message sent","data":{}}' }));
+  assert.equal(notify(gas).ok, true);
+});
