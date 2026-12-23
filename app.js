@@ -14,7 +14,9 @@ const STORAGE_KEYS = {
 const state = {
   patients: [],
   records: [],
-  dashboard: null
+  dashboard: null,
+  editingRecordId: null,
+  editingPatientId: null
 };
 
 // ---------------- Utilitas Umum ----------------
@@ -53,6 +55,20 @@ function normalizePhone(phone) {
 
 function todayISO() {
   const d = new Date();
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+// Nilai untuk <input type="date">: 'yyyy-MM-dd' menurut zona waktu perangkat.
+// Sheets mengirim tanggal sebagai ISO UTC (mis. 23 Des WIB → '2026-12-22T17:00:00.000Z').
+function toInputDate(value) {
+  if (!value) return '';
+  const s = String(value);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+  const d = new Date(s);
+  if (Number.isNaN(d.getTime())) return '';
   const y = d.getFullYear();
   const m = String(d.getMonth() + 1).padStart(2, '0');
   const day = String(d.getDate()).padStart(2, '0');
@@ -313,6 +329,7 @@ function renderRecords() {
         <div class="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-slate-100">
           <button type="button" data-action="detail-record" data-id="${escapeHtml(r.id)}" class="px-3 py-1.5 rounded-lg border border-slate-300 text-slate-700 text-xs font-semibold hover:bg-slate-50">Detail / Cetak</button>
           <button type="button" data-action="send-wa" data-id="${escapeHtml(r.id)}" class="px-3 py-1.5 rounded-lg bg-nbc-yellow text-slate-900 text-xs font-bold hover:bg-yellow-300">Kirim WA</button>
+          <button type="button" data-action="edit-record" data-id="${escapeHtml(r.id)}" class="px-3 py-1.5 rounded-lg border border-nbc-green text-nbc-green text-xs font-semibold hover:bg-green-50">Edit</button>
           <button type="button" data-action="delete-record" data-id="${escapeHtml(r.id)}" class="px-3 py-1.5 rounded-lg border border-red-200 text-nbc-red text-xs font-semibold hover:bg-red-50">Hapus</button>
         </div>
       </article>
@@ -390,6 +407,65 @@ function openRecordPrint(recId) {
   openModal('print-area');
 }
 
+// ---------------- Mode Edit Rekam Medis ----------------
+const RECORD_FIELD_INPUTS = {
+  tanggal_kunjungan: 'rec-tanggal',
+  terapis: 'rec-terapis',
+  vital_tensi: 'rec-tensi',
+  vital_nadi_bpm: 'rec-bpm',
+  keluhan_utama: 'rec-keluhan',
+  tcm_wang_lidah: 'rec-wang-lidah',
+  tcm_wen_suara: 'rec-wen-suara',
+  tcm_wen_tanya: 'rec-wen-tanya',
+  tcm_qie_nadi: 'rec-qie-nadi',
+  tcm_diferensiasi_sindrom: 'rec-sindrom',
+  thibun_mizaj: 'rec-mizaj',
+  titik_terapi: 'rec-titik',
+  resep_herbal: 'rec-herbal',
+  anjuran_edukasi: 'rec-anjuran',
+  jadwal_kontrol: 'rec-kontrol'
+};
+const DATE_FIELDS = ['tanggal_kunjungan', 'jadwal_kontrol'];
+
+function setRecordFormMode(isEdit) {
+  $('rec-form-title').textContent = isEdit ? 'Edit Rekam Medis Pasien' : 'Input Rekam Medis Pasien';
+  const submitText = isEdit ? 'Simpan Perubahan' : 'Simpan Rekam Medis';
+  // origText juga diubah karena setLoadingButton() memulihkan teks dari sana
+  $('btn-submit-record').textContent = submitText;
+  $('btn-submit-record').dataset.origText = submitText;
+  $('btn-cancel-edit-record').classList.toggle('hidden', !isEdit);
+  $('rec-send-wa-label').classList.toggle('hidden', isEdit);
+  if (isEdit) $('rec-send-wa').checked = false;
+}
+
+function startEditRecord(recId) {
+  const rec = state.records.find(r => String(r.id) === String(recId));
+  if (!rec) return;
+  const form = $('form-record');
+  form.reset();
+  Object.entries(RECORD_FIELD_INPUTS).forEach(([field, inputId]) => {
+    const val = rec[field];
+    $(inputId).value = DATE_FIELDS.includes(field) ? toInputDate(val) : String(val ?? '');
+  });
+  const layananSet = new Set(String(rec.layanan || '').split(',').map(s => s.trim()).filter(Boolean));
+  document.querySelectorAll('input[name="layanan"]').forEach(cb => {
+    cb.checked = layananSet.has(cb.value);
+  });
+  renderPatientOptions(rec.patient_id || '');
+  state.editingRecordId = rec.id;
+  setRecordFormMode(true);
+  switchTab('input');
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+
+function resetRecordForm() {
+  $('form-record').reset();
+  $('rec-tanggal').value = todayISO();
+  state.editingRecordId = null;
+  setRecordFormMode(false);
+  updateAllergyNotice();
+}
+
 // ---------------- Event Handlers ----------------
 async function handlePatientSubmit(e) {
   e.preventDefault();
@@ -441,7 +517,8 @@ async function handleRecordSubmit(e) {
     return;
   }
   const layananArr = [...document.querySelectorAll('input[name="layanan"]:checked')].map(cb => cb.value);
-  const sendWa = $('rec-send-wa').checked;
+  const editingId = state.editingRecordId;
+  const sendWa = !editingId && $('rec-send-wa').checked;
   const btn = $('btn-submit-record');
   setLoadingButton(btn, true, sendWa ? 'Menyimpan & Kirim WA...' : 'Menyimpan...');
 
@@ -468,6 +545,17 @@ async function handleRecordSubmit(e) {
       anjuran_edukasi: $('rec-anjuran').value.trim(),
       jadwal_kontrol: $('rec-kontrol').value || null
     };
+
+    if (editingId) {
+      const upd = await apiPost({ action: 'update_record', id: editingId, data });
+      if (!upd.ok) throw new Error(upd.error || 'Gagal memperbarui rekam medis.');
+      showToast('Rekam medis diperbarui.');
+      resetRecordForm();
+      await refreshAll($('search-records').value.trim(), $('search-patients').value.trim());
+      switchTab('riwayat');
+      return;
+    }
+
     const waMessage = sendWa ? buildWaMessage(data) : '';
     const res = await apiPost({ action: 'create_record', sendWa, waMessage, data });
     if (!res.ok) throw new Error(res.error || 'Gagal menyimpan rekam medis.');
@@ -480,9 +568,7 @@ async function handleRecordSubmit(e) {
       showToast(sendWa ? 'Rekam medis tersimpan & WhatsApp terkirim.' : 'Rekam medis berhasil disimpan.');
     }
 
-    e.target.reset();
-    $('rec-tanggal').value = todayISO();
-    updateAllergyNotice();
+    resetRecordForm();
     await refreshAll();
     switchTab('riwayat');
   } catch (err) {
@@ -583,6 +669,10 @@ document.addEventListener('DOMContentLoaded', () => {
   $('btn-print-now').addEventListener('click', () => window.print());
   $('btn-close-print').addEventListener('click', () => closeModal('print-area'));
   $('btn-test-ping').addEventListener('click', handleTestPing);
+  $('btn-cancel-edit-record').addEventListener('click', () => {
+    resetRecordForm();
+    switchTab('riwayat');
+  });
 
   document.querySelectorAll('[data-close-modal]').forEach(btn => {
     btn.addEventListener('click', () => closeModal(btn.dataset.closeModal));
@@ -635,6 +725,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (action === 'detail-record') openRecordPrint(id);
     if (action === 'send-wa') handleSendWaForRecord(id);
     if (action === 'delete-record') handleDeleteRecord(id);
+    if (action === 'edit-record') startEditRecord(id);
     if (action === 'new-rm-for-patient') {
       renderPatientOptions(id);
       switchTab('input');
