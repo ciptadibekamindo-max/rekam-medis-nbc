@@ -76,6 +76,38 @@ function toInputDate(value) {
   return `${y}-${m}-${day}`;
 }
 
+// ---------------- Cek Darah ----------------
+// Status nilai cek darah: '' (kosong/bukan angka) | 'rendah' | 'normal' | 'batas' | 'tinggi'.
+// opts.jenis (gula): 'sewaktu' (default) | 'puasa' | '2jpp'; opts.jk: 'L' | 'P' | ''.
+// Batas mengikuti docs/superpowers/specs/2026-12-23-cek-darah-design.md
+function labStatus(kind, value, opts = {}) {
+  const s = String(value ?? '').trim().replace(',', '.');
+  if (!s) return '';
+  const v = Number(s);
+  if (!Number.isFinite(v)) return '';
+  const jk = opts.jk;
+  if (kind === 'gula') {
+    if (v < 70) return 'rendah';
+    if (opts.jenis === 'puasa') return v >= 126 ? 'tinggi' : v >= 100 ? 'batas' : 'normal';
+    if (opts.jenis === '2jpp') return v >= 200 ? 'tinggi' : v >= 140 ? 'batas' : 'normal';
+    return v >= 200 ? 'tinggi' : 'normal';
+  }
+  if (kind === 'asam_urat') {
+    // jk tidak diketahui → batas laki-laki (paling longgar)
+    return v > (jk === 'P' ? 6 : 7) ? 'tinggi' : 'normal';
+  }
+  if (kind === 'kolesterol') {
+    return v >= 240 ? 'tinggi' : v >= 200 ? 'batas' : 'normal';
+  }
+  if (kind === 'hemoglobin') {
+    // jk tidak diketahui → batas bawah perempuan, batas atas laki-laki (paling longgar)
+    const low = jk === 'L' ? 13 : 12;
+    const high = jk === 'P' ? 15 : 17;
+    return v < low ? 'rendah' : v > high ? 'tinggi' : 'normal';
+  }
+  return '';
+}
+
 function formatDateId(value) {
   if (!value) return '-';
   const d = new Date(value);
