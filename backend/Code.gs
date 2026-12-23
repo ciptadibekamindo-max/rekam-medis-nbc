@@ -117,6 +117,29 @@ function updateSheetFieldById_(name, headers, id, field, value) {
   return false;
 }
 
+// Menimpa beberapa kolom pada baris dengan `id` tertentu, berdasarkan nama header
+// baris 1 (bukan posisi). Field yang tidak ada di header diabaikan; tidak menambah kolom.
+function updateSheetRowById_(name, headers, id, fields) {
+  const sheet = getOrCreateSheet_(name, headers);
+  const values = sheet.getDataRange().getValues();
+  if (values.length <= 1) return false;
+  const head = values[0];
+  const idIdx = head.indexOf('id');
+  if (idIdx < 0) return false;
+  for (let r = values.length - 1; r >= 1; r--) {
+    if (String(values[r][idIdx]) === String(id)) {
+      Object.keys(fields).forEach(field => {
+        const colIdx = head.indexOf(field);
+        if (colIdx < 0 || field === 'id') return;
+        const val = fields[field];
+        sheet.getRange(r + 1, colIdx + 1).setValue(val !== undefined && val !== null ? val : '');
+      });
+      return true;
+    }
+  }
+  return false;
+}
+
 function deleteSheetRowById_(name, headers, id) {
   const sheet = getOrCreateSheet_(name, headers);
   const values = sheet.getDataRange().getValues();
@@ -205,6 +228,33 @@ function sendWhatsApp_(target, message) {
 }
 
 // ---------------- Operasi Data Terpadu ----------------
+// Field rekam medis yang berasal dari input form (dipakai create & update).
+// Tidak memuat id, created_at, dan wa_terkirim.
+function buildRecordFields_(d) {
+  return {
+    patient_id: d.patient_id || null,
+    no_rm: String(d.no_rm || ''),
+    nama_pasien: String(d.nama_pasien || '').trim(),
+    no_wa: normalizePhone_(d.no_wa),
+    tanggal_kunjungan: d.tanggal_kunjungan || Utilities.formatDate(new Date(), 'Asia/Jakarta', 'yyyy-MM-dd'),
+    terapis: String(d.terapis || '').trim(),
+    keluhan_utama: String(d.keluhan_utama || '').trim(),
+    tcm_wang_lidah: String(d.tcm_wang_lidah || '').trim(),
+    tcm_wen_suara: String(d.tcm_wen_suara || '').trim(),
+    tcm_wen_tanya: String(d.tcm_wen_tanya || '').trim(),
+    tcm_qie_nadi: String(d.tcm_qie_nadi || '').trim(),
+    tcm_diferensiasi_sindrom: String(d.tcm_diferensiasi_sindrom || '').trim(),
+    thibun_mizaj: String(d.thibun_mizaj || '').trim(),
+    vital_tensi: String(d.vital_tensi || '').trim(),
+    vital_nadi_bpm: String(d.vital_nadi_bpm || '').trim(),
+    layanan: String(d.layanan || '').trim(),
+    titik_terapi: String(d.titik_terapi || '').trim(),
+    resep_herbal: String(d.resep_herbal || '').trim(),
+    anjuran_edukasi: String(d.anjuran_edukasi || '').trim(),
+    jadwal_kontrol: d.jadwal_kontrol || null
+  };
+}
+
 function listPatients_(q) {
   const mode = getDbMode_();
   let rows = mode === 'supabase'
@@ -337,31 +387,10 @@ function doPost(e) {
       if (!d.nama_pasien || !d.keluhan_utama) {
         return jsonResponse_({ ok: false, error: 'Nama pasien dan keluhan utama wajib diisi.' });
       }
-      const row = {
+      const row = Object.assign({
         id: Utilities.getUuid(),
-        created_at: new Date().toISOString(),
-        patient_id: d.patient_id || null,
-        no_rm: String(d.no_rm || ''),
-        nama_pasien: String(d.nama_pasien).trim(),
-        no_wa: normalizePhone_(d.no_wa),
-        tanggal_kunjungan: d.tanggal_kunjungan || Utilities.formatDate(new Date(), 'Asia/Jakarta', 'yyyy-MM-dd'),
-        terapis: String(d.terapis || '').trim(),
-        keluhan_utama: String(d.keluhan_utama).trim(),
-        tcm_wang_lidah: String(d.tcm_wang_lidah || '').trim(),
-        tcm_wen_suara: String(d.tcm_wen_suara || '').trim(),
-        tcm_wen_tanya: String(d.tcm_wen_tanya || '').trim(),
-        tcm_qie_nadi: String(d.tcm_qie_nadi || '').trim(),
-        tcm_diferensiasi_sindrom: String(d.tcm_diferensiasi_sindrom || '').trim(),
-        thibun_mizaj: String(d.thibun_mizaj || '').trim(),
-        vital_tensi: String(d.vital_tensi || '').trim(),
-        vital_nadi_bpm: String(d.vital_nadi_bpm || '').trim(),
-        layanan: String(d.layanan || '').trim(),
-        titik_terapi: String(d.titik_terapi || '').trim(),
-        resep_herbal: String(d.resep_herbal || '').trim(),
-        anjuran_edukasi: String(d.anjuran_edukasi || '').trim(),
-        jadwal_kontrol: d.jadwal_kontrol || null,
-        wa_terkirim: false
-      };
+        created_at: new Date().toISOString()
+      }, buildRecordFields_(d), { wa_terkirim: false });
 
       let saved = row;
       if (mode === 'supabase') {
@@ -385,6 +414,24 @@ function doPost(e) {
       }
 
       return jsonResponse_({ ok: true, data: saved, waResult: waResult });
+    }
+
+    if (action === 'update_record') {
+      const d = body.data || {};
+      if (!body.id) return jsonResponse_({ ok: false, error: 'Parameter id wajib diisi.' });
+      if (!String(d.nama_pasien || '').trim() || !String(d.keluhan_utama || '').trim()) {
+        return jsonResponse_({ ok: false, error: 'Nama pasien dan keluhan utama wajib diisi.' });
+      }
+      const fields = buildRecordFields_(d);
+      if (mode === 'supabase') {
+        const updated = supabaseRequest_(`medical_records?id=eq.${encodeURIComponent(body.id)}`, 'PATCH', fields);
+        if (!updated || !updated.length) return jsonResponse_({ ok: false, error: 'Data tidak ditemukan.' });
+        return jsonResponse_({ ok: true, data: updated[0] });
+      }
+      if (!updateSheetRowById_('RekamMedis', RECORD_HEADERS, body.id, fields)) {
+        return jsonResponse_({ ok: false, error: 'Data tidak ditemukan.' });
+      }
+      return jsonResponse_({ ok: true, data: Object.assign({ id: body.id }, fields) });
     }
 
     if (action === 'notify_wa') {
