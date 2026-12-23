@@ -792,6 +792,9 @@ function sendWhatsApp_(target, message) {
     result.error = `Gateway WA menolak (HTTP ${status}): ${waSafeText_(body, token) || '(tanpa isi)'}`;
     if (!deviceId && /device.?id/i.test(body)) {
       result.error += ' → Isi WA_DEVICE_ID di Script Properties dengan ID perangkat dari dashboard WooWa.';
+    } else if (status >= 500) {
+      // Server gateway tidak menjawab tepat waktu; pesan kadang tetap terkirim belakangan
+      result.error += ' → Server WA tidak merespons. Pastikan nomor WA klinik masih terhubung di dashboard WooWa. Cek HP pasien dulu sebelum kirim ulang agar tidak dobel.';
     }
   }
   return result;

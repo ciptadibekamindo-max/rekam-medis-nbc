@@ -126,3 +126,13 @@ test('Jawaban JSON success:true dianggap berhasil (WooWa versi baru)', () => {
   gas.onFetch(() => ({ code: 200, body: '{"success":true,"status":true,"message":"Message sent","data":{}}' }));
   assert.equal(notify(gas).ok, true);
 });
+
+test('Gateway 5xx (mis. 504) → petunjuk cek perangkat & jangan langsung kirim ulang', () => {
+  const gas = gasWithWa('woowa', { WA_DEVICE_ID: 'dev-123' });
+  gas.onFetch(() => ({ code: 504, body: 'error code: 504' }));
+  const res = notify(gas);
+  assert.equal(res.ok, false);
+  assert.match(res.error, /HTTP 504/);
+  assert.match(res.error, /terhubung/);
+  assert.match(res.error, /cek HP pasien/i);
+});
