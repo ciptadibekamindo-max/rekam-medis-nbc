@@ -28,6 +28,13 @@ const USER_HEADERS = [
   'role', 'jenis', 'no_wa', 'tampil_terapis', 'aktif'
 ];
 const SESSION_DAYS = 7;
+
+// Antrean kunjungan harian (sheet Kunjungan)
+const VISIT_HEADERS = [
+  'id', 'created_at', 'tanggal', 'patient_id', 'no_rm', 'nama_pasien', 'status', 'terapis',
+  'record_id', 'jam_registrasi', 'jam_konsultasi', 'jam_terapi', 'jam_selesai', 'diubah_oleh'
+];
+const VISIT_STEPS = ['registrasi', 'konsultasi', 'terapi', 'selesai'];
 const LOGIN_MAX_FAIL = 5;
 // Kunci bertahap per 5 kali gagal berturut-turut: 15 menit, 1 jam, lalu 24 jam
 const LOGIN_LOCK_STEPS_MS = [15 * 60 * 1000, 60 * 60 * 1000, 24 * 60 * 60 * 1000];
@@ -470,6 +477,96 @@ function handleImportPatients_(body) {
   return jsonResponse_({ ok: true, data: { results: results, counts: counts } });
 }
 
+// ---------------- Antrean Kunjungan (Status Pasien) ----------------
+function todayWib_() {
+  return Utilities.formatDate(new Date(), 'Asia/Jakarta', 'yyyy-MM-dd');
+}
+
+// Tanggal kunjungan sebagai yyyy-MM-dd. Bila Sheets sempat mengubahnya menjadi
+// Date (dibaca sebagai ISO oleh sheetToObjects_), dikembalikan ke tanggal WIB.
+function visitDate_(v) {
+  const s = String(v === undefined || v === null ? '' : v).trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+  const d = new Date(s);
+  return s && !isNaN(d.getTime()) ? Utilities.formatDate(d, 'Asia/Jakarta', 'yyyy-MM-dd') : '';
+}
+
+function listVisitsRaw_() {
+  return sheetToObjects_('Kunjungan', VISIT_HEADERS).map(v => Object.assign(v, {
+    tanggal: visitDate_(v.tanggal),
+    no_rm: normRm_(v.no_rm),
+    status: VISIT_STEPS.indexOf(v.status) >= 0 ? v.status : 'registrasi'
+  }));
+}
+
+function visitsOnlySheetsError_() {
+  return jsonResponse_({ ok: false, error: 'Antrean pasien hanya tersedia untuk mode Google Sheets.' });
+}
+
+function listVisits_(tanggal) {
+  const day = /^\d{4}-\d{2}-\d{2}$/.test(String(tanggal || '')) ? tanggal : todayWib_();
+  return listVisitsRaw_()
+    .filter(v => v.tanggal === day)
+    .sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)));
+}
+
+function handleCreateVisit_(body, user) {
+  const patient = sheetToObjects_('Pasien', PATIENT_HEADERS).find(p => String(p.id) === String(body.patient_id));
+  if (!body.patient_id || !patient) return jsonResponse_({ ok: false, error: 'Pasien tidak ditemukan.' });
+  const day = todayWib_();
+  const active = listVisitsRaw_().some(v =>
+    v.tanggal === day && String(v.patient_id) === String(patient.id) && v.status !== 'selesai');
+  if (active) return jsonResponse_({ ok: false, error: `${patient.nama} sudah ada di antrean hari ini.` });
+  const now = new Date().toISOString();
+  const visit = {
+    id: Utilities.getUuid(),
+    created_at: now,
+    tanggal: day,
+    patient_id: patient.id,
+    no_rm: normRm_(patient.no_rm),
+    nama_pasien: String(patient.nama || ''),
+    status: 'registrasi',
+    terapis: '',
+    record_id: '',
+    jam_registrasi: now,
+    jam_konsultasi: '',
+    jam_terapi: '',
+    jam_selesai: '',
+    diubah_oleh: user.nama
+  };
+  appendObjectsToSheet_('Kunjungan', VISIT_HEADERS, [visit], ['tanggal', 'no_rm']);
+  return jsonResponse_({ ok: true, data: visit });
+}
+
+function handleMoveVisit_(body, user) {
+  const visit = listVisitsRaw_().find(v => String(v.id) === String(body.id));
+  if (!body.id || !visit) return jsonResponse_({ ok: false, error: 'Kunjungan tidak ditemukan.' });
+  const from = VISIT_STEPS.indexOf(body.from);
+  const to = VISIT_STEPS.indexOf(body.to);
+  if (from < 0 || to < 0 || Math.abs(to - from) !== 1) {
+    return jsonResponse_({ ok: false, error: 'Status hanya bisa maju atau mundur satu tahap.' });
+  }
+  if (visit.status !== body.from) {
+    return jsonResponse_({ ok: false, code: 'CONFLICT', error: `Status ${visit.nama_pasien} sudah diubah petugas lain. Daftar dimuat ulang.` });
+  }
+  const fields = { status: body.to, diubah_oleh: user.nama };
+  if (to > from) fields[`jam_${body.to}`] = new Date().toISOString();
+  else fields[`jam_${body.from}`] = '';
+  const terapis = String(body.terapis || '').trim();
+  if (terapis) fields.terapis = terapis;
+  updateSheetRowById_('Kunjungan', VISIT_HEADERS, visit.id, fields);
+  return jsonResponse_({ ok: true, data: Object.assign(visit, fields) });
+}
+
+// RM yang dibuat dari antrean menutup kunjungannya (dari status apa pun)
+function finishVisitWithRecord_(visitId, recordId, user) {
+  const visit = listVisitsRaw_().find(v => String(v.id) === String(visitId));
+  if (!visit) return false;
+  const fields = { status: 'selesai', record_id: recordId, diubah_oleh: user.nama };
+  if (visit.status !== 'selesai') fields.jam_selesai = new Date().toISOString();
+  return updateSheetRowById_('Kunjungan', VISIT_HEADERS, visit.id, fields);
+}
+
 // ---------------- Adapter Google Sheets ----------------
 function getSpreadsheet_() {
   const id = getProp_('SPREADSHEET_ID');
@@ -813,6 +910,10 @@ function doGet(e) {
     if (action === 'list_records') {
       return jsonResponse_({ ok: true, data: listRecords_(p.q || '', p.patient_id || '') });
     }
+    if (action === 'list_visits') {
+      if (getDbMode_() !== 'sheets') return visitsOnlySheetsError_();
+      return jsonResponse_({ ok: true, data: listVisits_(p.tanggal || '') });
+    }
 
     return jsonResponse_({ ok: false, error: `Action GET tidak dikenali: ${action}` });
   } catch (err) {
@@ -838,7 +939,7 @@ function doPost(e) {
     }
 
     // Aksi khusus admin
-    const ADMIN_ACTIONS = ['create_user', 'update_user', 'reset_pin', 'delete_record', 'import_patients'];
+    const ADMIN_ACTIONS = ['create_user', 'update_user', 'reset_pin', 'delete_record', 'import_patients', 'delete_visit'];
     if (ADMIN_ACTIONS.indexOf(action) >= 0 && user.role !== 'admin') return forbiddenError_();
     if (USER_ADMIN_ACTIONS.indexOf(action) >= 0 && user.id === 'legacy') return legacyForbiddenError_();
     if (action === 'create_user') return handleCreateUser_(body);
@@ -847,6 +948,15 @@ function doPost(e) {
     if (action === 'import_patients') return handleImportPatients_(body);
 
     const mode = getDbMode_();
+
+    if (['create_visit', 'move_visit', 'delete_visit'].indexOf(action) >= 0) {
+      if (mode !== 'sheets') return visitsOnlySheetsError_();
+      if (action === 'create_visit') return handleCreateVisit_(body, user);
+      if (action === 'move_visit') return handleMoveVisit_(body, user);
+      if (!body.id) return jsonResponse_({ ok: false, error: 'Parameter id wajib diisi.' });
+      deleteSheetRowById_('Kunjungan', VISIT_HEADERS, body.id);
+      return jsonResponse_({ ok: true, id: body.id });
+    }
 
     if (action === 'create_patient') {
       const d = body.data || {};
@@ -888,6 +998,7 @@ function doPost(e) {
         saved = inserted[0];
       } else {
         appendObjectToSheet_('RekamMedis', RECORD_HEADERS, row);
+        if (body.visit_id) finishVisitWithRecord_(body.visit_id, row.id, user);
       }
 
       let waResult = null;
