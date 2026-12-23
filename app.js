@@ -16,6 +16,7 @@ const state = {
   records: [],
   dashboard: null,
   editingRecordId: null,
+  editingRecordPatient: null,
   editingPatientId: null
 };
 
@@ -251,11 +252,25 @@ function renderDashboard() {
   `).join('');
 }
 
+// Pasien yang bisa dipilih di form RM: daftar pasien (bisa terfilter pencarian)
+// ditambah pasien dari rekam medis yang sedang diedit bila tidak ada di daftar.
+function recordFormPatients() {
+  const extra = state.editingRecordPatient;
+  if (extra && !state.patients.some(p => String(p.id) === String(extra.id))) {
+    return [extra, ...state.patients];
+  }
+  return state.patients;
+}
+
+function findRecordFormPatient(id) {
+  return recordFormPatients().find(p => String(p.id) === String(id));
+}
+
 function renderPatientOptions(selectedId = '') {
   const sel = $('rec-patient-select');
   const prev = selectedId || sel.value;
   sel.innerHTML = '<option value="">-- Pilih pasien terdaftar --</option>' +
-    state.patients.map(p =>
+    recordFormPatients().map(p =>
       `<option value="${escapeHtml(p.id)}">${escapeHtml(p.nama)} — ${escapeHtml(p.no_rm)} (${escapeHtml(p.no_wa)})</option>`
     ).join('');
   if (prev) sel.value = prev;
@@ -265,7 +280,7 @@ function renderPatientOptions(selectedId = '') {
 function updateAllergyNotice() {
   const id = $('rec-patient-select').value;
   const note = $('rec-allergy-note');
-  const pat = state.patients.find(p => String(p.id) === String(id));
+  const pat = findRecordFormPatient(id);
   if (pat && pat.riwayat_alergi) {
     note.textContent = `Perhatian Alergi / Kontraindikasi: ${pat.riwayat_alergi}`;
     note.classList.remove('hidden');
@@ -427,6 +442,7 @@ const RECORD_FIELD_INPUTS = {
   jadwal_kontrol: 'rec-kontrol'
 };
 const DATE_FIELDS = ['tanggal_kunjungan', 'jadwal_kontrol'];
+const LEGACY_PATIENT_OPTION = '__tanpa_id__';
 
 function setRecordFormMode(isEdit) {
   $('rec-form-title').textContent = isEdit ? 'Edit Rekam Medis Pasien' : 'Input Rekam Medis Pasien';
@@ -452,7 +468,18 @@ function startEditRecord(recId) {
   document.querySelectorAll('input[name="layanan"]').forEach(cb => {
     cb.checked = layananSet.has(cb.value);
   });
-  renderPatientOptions(rec.patient_id || '');
+  // Pasien rekam medis ini mungkin tidak ada di daftar (terfilter pencarian,
+  // batas 200, atau data lama tanpa patient_id): sediakan opsi dari data rekam medis.
+  const inList = rec.patient_id && state.patients.some(p => String(p.id) === String(rec.patient_id));
+  state.editingRecordPatient = inList ? null : {
+    id: rec.patient_id || LEGACY_PATIENT_OPTION,
+    legacy: !rec.patient_id,
+    nama: rec.nama_pasien,
+    no_rm: rec.no_rm,
+    no_wa: rec.no_wa,
+    riwayat_alergi: ''
+  };
+  renderPatientOptions(rec.patient_id || LEGACY_PATIENT_OPTION);
   state.editingRecordId = rec.id;
   setRecordFormMode(true);
   switchTab('input');
@@ -463,8 +490,9 @@ function resetRecordForm() {
   $('form-record').reset();
   $('rec-tanggal').value = todayISO();
   state.editingRecordId = null;
+  state.editingRecordPatient = null;
   setRecordFormMode(false);
-  updateAllergyNotice();
+  renderPatientOptions();
 }
 
 // ---------------- Mode Edit Pasien ----------------
@@ -561,7 +589,7 @@ async function handleRecordSubmit(e) {
     return;
   }
   const patId = $('rec-patient-select').value;
-  const pat = state.patients.find(p => String(p.id) === String(patId));
+  const pat = findRecordFormPatient(patId);
   if (!pat) {
     showToast('Silakan pilih pasien terlebih dahulu.', 'warning');
     return;
@@ -574,7 +602,7 @@ async function handleRecordSubmit(e) {
 
   try {
     const data = {
-      patient_id: pat.id,
+      patient_id: pat.legacy ? null : pat.id,
       no_rm: pat.no_rm,
       nama_pasien: pat.nama,
       no_wa: pat.no_wa,
@@ -714,7 +742,10 @@ document.addEventListener('DOMContentLoaded', () => {
   $('btn-open-patient-modal').addEventListener('click', openNewPatientModal);
   $('btn-quick-new-patient').addEventListener('click', openNewPatientModal);
   $('btn-modal-patient-inline').addEventListener('click', openNewPatientModal);
-  $('btn-quick-new-record').addEventListener('click', () => switchTab('input'));
+  $('btn-quick-new-record').addEventListener('click', () => {
+    if (state.editingRecordId) resetRecordForm();
+    switchTab('input');
+  });
   $('btn-refresh').addEventListener('click', () => refreshAll($('search-records').value.trim(), $('search-patients').value.trim()));
   $('btn-print-now').addEventListener('click', () => window.print());
   $('btn-close-print').addEventListener('click', () => closeModal('print-area'));
@@ -778,6 +809,8 @@ document.addEventListener('DOMContentLoaded', () => {
     if (action === 'edit-record') startEditRecord(id);
     if (action === 'edit-patient') startEditPatient(id);
     if (action === 'new-rm-for-patient') {
+      // Keluar dari mode edit dulu agar RM baru tidak menimpa RM yang sedang diedit
+      if (state.editingRecordId) resetRecordForm();
       renderPatientOptions(id);
       switchTab('input');
     }
