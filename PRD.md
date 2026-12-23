@@ -26,12 +26,12 @@
 
 ## 4. Kontrak Endpoint REST API (`Code.gs`)
 - Semua aksi selain `ping` dan `login` wajib mengirim `token` sesi. Token tidak valid/kedaluwarsa → `{ ok: false, code: "AUTH" }`; aksi khusus admin oleh terapis → `{ ok: false, code: "FORBIDDEN" }`.
-- `POST { action: "login", username, pin }` → `{ ok, data: { token, expiresAt, user } }` (sesi 7 hari; 5x PIN salah → dikunci 15 menit).
+- `POST { action: "login", username, pin }` → `{ ok, data: { token, expiresAt, user } }` (sesi 7 hari; tiap 5x PIN salah berturut-turut → dikunci bertahap 15 menit, 1 jam, lalu 24 jam; reset PIN oleh admin membuka kunci).
 - `POST { action: "logout", token }` → hapus sesi.
 - `GET ?action=me&token=...` → profil pengguna yang masuk.
 - `GET ?action=list_terapis&token=...` → `[{ id, nama, jenis }]` pengguna aktif dengan `tampil_terapis`.
 - `GET ?action=list_users&token=...` (admin) → daftar pengguna tanpa data PIN.
-- `POST { action: "create_user" | "update_user" | "reset_pin", token, ... }` (admin) → kelola akun; tidak ada hapus akun; minimal satu admin aktif.
+- `POST { action: "create_user" | "update_user" | "reset_pin", token, ... }` (admin) → kelola akun; tidak ada hapus akun; minimal satu admin aktif. Nama pengguna diawali huruf. Token lama `APP_API_TOKEN` **tidak** boleh mengelola pengguna.
 - `GET ?action=ping` → `{ ok: true, service, dbMode, timestamp }` (publik untuk health check).
 - `GET ?action=dashboard&token=...` → ringkasan total pasien, kunjungan, kunjungan bulan ini.
 - `GET ?action=list_patients&q=...&token=...` → daftar pasien.
@@ -47,7 +47,8 @@
 - **Semua secret wajib disimpan di GAS Script Properties** (`SUPABASE_URL`, `SUPABASE_SECRET_KEY`, `SPREADSHEET_ID`, `WA_API_URL`, `WA_API_TOKEN`, `WA_PROVIDER`, `ADMIN_USERNAME`, `ADMIN_PIN`, serta `APP_API_TOKEN` selama masa peralihan).
 - Dilarang menaruh key rahasia (`sb_secret_...` atau legacy `service_role`) di frontend maupun repositori GitHub.
 - Semua `POST` dari frontend wajib memakai `Content-Type: text/plain;charset=utf-8` dan `redirect: 'follow'` untuk menghindari preflight CORS.
-- Akun admin pertama dibuat otomatis dari `ADMIN_USERNAME` / `ADMIN_PIN` saat masuk pertama kali bila sheet `Pengguna` masih kosong.
+- Akun admin pertama dibuat otomatis dari `ADMIN_USERNAME` / `ADMIN_PIN` saat masuk pertama kali bila sheet `Pengguna` masih kosong. Setelah berhasil masuk, hapus `ADMIN_PIN` dari Script Properties.
+- Saat keluar atau sesi berakhir, semua data pasien/RM dihapus dari layar perangkat.
 - Token sesi disimpan di `localStorage` perangkat; Pengaturan hanya berisi URL Web App.
 - Masa peralihan: `APP_API_TOKEN` lama masih diterima backend sebagai admin agar aplikasi versi lama tidak rusak. Hapus property ini setelah semua perangkat memakai akun.
 - RLS diaktifkan di Supabase tanpa policy publik `anon`, sehingga seluruh akses hanya melalui proxy server GAS.

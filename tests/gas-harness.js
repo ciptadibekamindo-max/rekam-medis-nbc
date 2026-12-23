@@ -7,13 +7,14 @@ const crypto = require('node:crypto');
 
 const CODE_PATH = path.join(__dirname, '..', 'backend', 'Code.gs');
 
-function makeSheet(data) {
+function makeSheet(data, name, formats) {
   const ensureRow = (r) => { while (data.length < r) data.push([]); };
   const range = (row, col, numRows = 1, numCols = 1) => ({
     setValue(v) {
       ensureRow(row);
       data[row - 1][col - 1] = v;
     },
+    setNumberFormat(fmt) { if (formats) formats.push({ sheet: name, col, format: fmt }); return this; },
     setValues(vals) {
       for (let i = 0; i < numRows; i++) {
         ensureRow(row + i);
@@ -29,6 +30,7 @@ function makeSheet(data) {
       }
     }),
     getRange: range,
+    getMaxRows: () => Math.max(data.length, 1000),
     appendRow: (row) => { data.push(row.slice()); },
     deleteRow: (r) => { data.splice(r - 1, 1); }
   };
@@ -41,6 +43,7 @@ function loadGas({ props = {}, sheets = {} } = {}) {
 
   let uuidCounter = 0;
   const cache = {};
+  const formats = [];
   const fetchCalls = [];
   const ctx = {
     console,
@@ -80,8 +83,8 @@ function loadGas({ props = {}, sheets = {} } = {}) {
     },
     SpreadsheetApp: {
       getActiveSpreadsheet: () => ({
-        getSheetByName: (name) => (store[name] ? makeSheet(store[name]) : null),
-        insertSheet: (name) => { store[name] = []; return makeSheet(store[name]); }
+        getSheetByName: (name) => (store[name] ? makeSheet(store[name], name, formats) : null),
+        insertSheet: (name) => { store[name] = []; return makeSheet(store[name], name, formats); }
       })
     },
     UrlFetchApp: {
@@ -104,6 +107,7 @@ function loadGas({ props = {}, sheets = {} } = {}) {
     get: (params) => JSON.parse(ctx.doGet({ parameter: params }).text),
     sheet: (name) => store[name],
     props: allProps,
+    formats,
     cache
   };
 }

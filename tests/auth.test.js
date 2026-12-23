@@ -102,3 +102,53 @@ test('akun nonaktif (teks FALSE dari Sheets) tidak bisa login dan sesinya ditola
   assert.equal(res.error, 'Akun nonaktif. Hubungi admin.');
 });
 
+
+// ---------------- Perbaikan review akhir ----------------
+test('ADMIN_USERNAME / ADMIN_PIN tidak valid → pesan jelas, admin tidak dibuat', () => {
+  const gas1 = loadGas({ props: { ADMIN_USERNAME: 'Admin NBC', ADMIN_PIN: '123456' } });
+  const r1 = login(gas1, 'admin nbc', '123456');
+  assert.equal(r1.ok, false);
+  assert.match(r1.error, /ADMIN_USERNAME atau ADMIN_PIN di Script Properties tidak valid/);
+  const gas2 = loadGas({ props: { ADMIN_USERNAME: 'admin', ADMIN_PIN: '1234' } });
+  assert.match(login(gas2, 'admin', '1234').error, /tidak valid/);
+  assert.equal((gas2.sheet('Pengguna') || []).length <= 1, true);
+});
+
+test('penguncian bertahap: 15 menit, lalu 1 jam, lalu 24 jam', () => {
+  const gas = withUsers(g => [userRow(g)]);
+  const key = 'loginfail_ani';
+  const lockSeconds = () => Math.round((JSON.parse(gas.props[key]).lockUntil - Date.now()) / 1000);
+  const fail5 = () => { for (let i = 0; i < 5; i++) login(gas, 'ani', '999999'); };
+  const expire = () => { const s = JSON.parse(gas.props[key]); s.lockUntil = Date.now() - 1; gas.props[key] = JSON.stringify(s); };
+
+  fail5();
+  assert.ok(Math.abs(lockSeconds() - 15 * 60) < 5);
+  assert.match(login(gas, 'ani', '111111').error, /Terlalu banyak percobaan/);
+  expire();
+  fail5();
+  assert.ok(Math.abs(lockSeconds() - 60 * 60) < 5);
+  expire();
+  fail5();
+  assert.ok(Math.abs(lockSeconds() - 24 * 60 * 60) < 5);
+  expire();
+  assert.equal(login(gas, 'ani', '111111').ok, true);
+  assert.equal(key in gas.props, false);
+});
+
+test('reset PIN oleh admin membuka kunci akun', () => {
+  const gas = withUsers(g => [
+    userRow(g, { id: 'u-adm', username: 'adm', pin: '222222', pin_salt: 's-adm', role: 'admin' }),
+    userRow(g)
+  ]);
+  for (let i = 0; i < 5; i++) login(gas, 'ani', '999999');
+  const admin = login(gas, 'adm', '222222').data.token;
+  assert.equal(gas.post({ action: 'reset_pin', token: admin, id: 'u-ter', pin: '555555' }).ok, true);
+  assert.equal(login(gas, 'ani', '555555').ok, true);
+});
+
+test('nama pengguna tidak valid ditolak tanpa mencatat percobaan', () => {
+  const gas = withUsers(g => [userRow(g)]);
+  const res = login(gas, 'x'.repeat(300), '111111');
+  assert.equal(res.error, 'Nama pengguna atau PIN salah.');
+  assert.equal(Object.keys(gas.props).some(k => k.startsWith('loginfail_')), false);
+});

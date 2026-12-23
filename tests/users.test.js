@@ -49,8 +49,8 @@ test('validasi username dan PIN saat menambah pengguna', () => {
   const { gas, admin } = setup();
   const post = (data) => gas.post({ action: 'create_user', token: admin, data: newUser(data) });
   assert.equal(post({ username: 'ANI' }).error, 'Nama pengguna sudah dipakai.');
-  assert.equal(post({ username: 'ab' }).error, 'Nama pengguna 3–30 karakter: huruf kecil, angka, titik, atau garis bawah.');
-  assert.equal(post({ username: 'budi santoso' }).error, 'Nama pengguna 3–30 karakter: huruf kecil, angka, titik, atau garis bawah.');
+  assert.equal(post({ username: 'ab' }).error, 'Nama pengguna 3–30 karakter, diawali huruf: huruf kecil, angka, titik, atau garis bawah.');
+  assert.equal(post({ username: 'budi santoso' }).error, 'Nama pengguna 3–30 karakter, diawali huruf: huruf kecil, angka, titik, atau garis bawah.');
   assert.equal(post({ pin: '12345' }).error, 'PIN harus 6 digit angka.');
   assert.equal(post({ pin: '12a456' }).error, 'PIN harus 6 digit angka.');
   assert.equal(post({ nama: '  ' }).error, 'Nama wajib diisi.');
@@ -142,3 +142,29 @@ test('admin boleh menghapus RM', () => {
 });
 
 void USER_HEADERS;
+
+// ---------------- Perbaikan review akhir ----------------
+test('token lama tidak boleh mengelola pengguna, tapi tetap boleh hapus RM', () => {
+  const gas = withUsers(g => [userRow(g)]);
+  const c = gas.post({ action: 'create_user', token: 't', data: newUser({ role: 'admin' }) });
+  assert.equal(c.code, 'FORBIDDEN');
+  assert.equal(c.error, 'Token lama tidak boleh mengelola pengguna. Masuk dengan akun admin.');
+  assert.equal(gas.get({ action: 'list_users', token: 't' }).code, 'FORBIDDEN');
+  assert.equal(gas.post({ action: 'update_user', token: 't', id: 'u-ter', data: { role: 'admin' } }).code, 'FORBIDDEN');
+  assert.equal(gas.post({ action: 'reset_pin', token: 't', id: 'u-ter', pin: '123456' }).code, 'FORBIDDEN');
+  assert.equal(gas.post({ action: 'delete_record', token: 't', id: 'rec-x' }).ok, true);
+});
+
+test('nama pengguna harus diawali huruf (Sheets tidak mengubahnya jadi angka)', () => {
+  const { gas, admin } = setup();
+  const msg = 'Nama pengguna 3–30 karakter, diawali huruf: huruf kecil, angka, titik, atau garis bawah.';
+  assert.equal(gas.post({ action: 'create_user', token: admin, data: newUser({ username: '007' }) }).error, msg);
+  assert.equal(gas.post({ action: 'create_user', token: admin, data: newUser({ username: '1e5' }) }).error, msg);
+  assert.equal(gas.post({ action: 'create_user', token: admin, data: newUser({ username: 'budi.2' }) }).ok, true);
+});
+
+test('kolom username di sheet Pengguna diformat teks', () => {
+  const { gas, admin } = setup();
+  gas.post({ action: 'create_user', token: admin, data: newUser() });
+  assert.ok(gas.formats.some(f => f.sheet === 'Pengguna' && f.col === USER_HEADERS.indexOf('username') + 1 && f.format === '@'));
+});

@@ -29,7 +29,8 @@ const USER_HEADERS = [
 ];
 const SESSION_DAYS = 7;
 const LOGIN_MAX_FAIL = 5;
-const LOGIN_LOCK_SECONDS = 15 * 60;
+// Kunci bertahap per 5 kali gagal berturut-turut: 15 menit, 1 jam, lalu 24 jam
+const LOGIN_LOCK_STEPS_MS = [15 * 60 * 1000, 60 * 60 * 1000, 24 * 60 * 60 * 1000];
 
 function getProp_(key) {
   return (PropertiesService.getScriptProperties().getProperty(key) || '').trim();
@@ -143,23 +144,68 @@ function authError_() {
   return jsonResponse_({ ok: false, code: 'AUTH', error: 'Sesi berakhir atau tidak valid. Silakan masuk kembali.' });
 }
 
+// Token lama bersama tidak boleh membuat/mengubah akun: akun yang dibuat lewat
+// token lama akan tetap hidup setelah token itu dihapus.
+const USER_ADMIN_ACTIONS = ['create_user', 'update_user', 'reset_pin'];
+
+function legacyForbiddenError_() {
+  return jsonResponse_({ ok: false, code: 'FORBIDDEN', error: 'Token lama tidak boleh mengelola pengguna. Masuk dengan akun admin.' });
+}
+
 function forbiddenError_() {
   return jsonResponse_({ ok: false, code: 'FORBIDDEN', error: 'Hanya admin yang boleh melakukan ini.' });
 }
 
-const USERNAME_RE = /^[a-z0-9._]{3,30}$/;
+// Diawali huruf agar Sheets tidak mengubahnya menjadi angka (mis. "007" → 7)
+const USERNAME_RE = /^[a-z][a-z0-9._]{2,29}$/;
+const USERNAME_ERROR = 'Nama pengguna 3–30 karakter, diawali huruf: huruf kecil, angka, titik, atau garis bawah.';
 const PIN_RE = /^\d{6}$/;
+// Saat masuk cukup batasi panjang & karakter (akun lama berupa angka tetap bisa masuk)
+const LOGIN_NAME_RE = /^[a-z0-9._]{1,30}$/;
 
 // Validasi data pengguna; mengembalikan pesan error atau '' bila valid
 function validateUser_(u, users) {
   if (!String(u.nama || '').trim()) return 'Nama wajib diisi.';
-  if (!USERNAME_RE.test(u.username)) {
-    return 'Nama pengguna 3–30 karakter: huruf kecil, angka, titik, atau garis bawah.';
-  }
+  if (!USERNAME_RE.test(u.username)) return USERNAME_ERROR;
   if (users.some(x => x.username === u.username && String(x.id) !== String(u.id))) {
     return 'Nama pengguna sudah dipakai.';
   }
   return '';
+}
+
+// Kolom username dipaksa format teks agar Sheets tidak menafsirkannya
+function formatUserSheet_() {
+  const sheet = getOrCreateSheet_('Pengguna', USER_HEADERS);
+  const head = ensureHeaders_(sheet, USER_HEADERS);
+  const col = head.indexOf('username') + 1;
+  if (col > 0) sheet.getRange(1, col, sheet.getMaxRows(), 1).setNumberFormat('@');
+}
+
+// Catatan gagal masuk disimpan di Script Properties (tahan lama, tidak hilang seperti cache)
+function loginFailKey_(username) {
+  return `loginfail_${username}`;
+}
+
+function readLoginFail_(username) {
+  try {
+    return JSON.parse(scriptProps_().getProperty(loginFailKey_(username)) || 'null') || { fails: 0, lockUntil: 0 };
+  } catch (e) {
+    return { fails: 0, lockUntil: 0 };
+  }
+}
+
+function recordLoginFail_(username) {
+  const rec = readLoginFail_(username);
+  rec.fails = (rec.fails || 0) + 1;
+  if (rec.fails % LOGIN_MAX_FAIL === 0) {
+    const cycle = rec.fails / LOGIN_MAX_FAIL;
+    rec.lockUntil = Date.now() + LOGIN_LOCK_STEPS_MS[Math.min(cycle, LOGIN_LOCK_STEPS_MS.length) - 1];
+  }
+  scriptProps_().setProperty(loginFailKey_(username), JSON.stringify(rec));
+}
+
+function clearLoginFail_(username) {
+  scriptProps_().deleteProperty(loginFailKey_(username));
 }
 
 function countActiveAdmins_(users) {
@@ -187,6 +233,7 @@ function handleCreateUser_(body) {
   if (!PIN_RE.test(pin)) return jsonResponse_({ ok: false, error: 'PIN harus 6 digit angka.' });
   u.pin_salt = Utilities.getUuid();
   u.pin_hash = hashPin_(pin, u.pin_salt);
+  formatUserSheet_();
   appendObjectToSheet_('Pengguna', USER_HEADERS, u);
   return jsonResponse_({ ok: true, data: publicUser_(u) });
 }
@@ -212,6 +259,7 @@ function handleUpdateUser_(body) {
   if (countActiveAdmins_(after) === 0) {
     return jsonResponse_({ ok: false, error: 'Harus ada minimal satu admin aktif.' });
   }
+  formatUserSheet_();
   updateSheetRowById_('Pengguna', USER_HEADERS, merged.id, {
     nama: merged.nama,
     username: merged.username,
@@ -233,6 +281,7 @@ function handleResetPin_(body) {
   const salt = Utilities.getUuid();
   updateSheetRowById_('Pengguna', USER_HEADERS, user.id, { pin_salt: salt, pin_hash: hashPin_(pin, salt) });
   purgeSessions_(user.id);
+  clearLoginFail_(user.username); // reset PIN oleh admin sekaligus membuka kunci
   return jsonResponse_({ ok: true });
 }
 
@@ -242,19 +291,28 @@ function handleLogin_(body) {
   if (!username || !pin) {
     return jsonResponse_({ ok: false, error: 'Nama pengguna dan PIN wajib diisi.' });
   }
-  const cache = CacheService.getScriptCache();
-  const failKey = `loginfail_${username}`;
-  const fails = Number(cache.get(failKey) || 0);
-  if (fails >= LOGIN_MAX_FAIL) {
-    return jsonResponse_({ ok: false, error: 'Terlalu banyak percobaan. Coba lagi dalam 15 menit.' });
+  const wrong = () => jsonResponse_({ ok: false, error: 'Nama pengguna atau PIN salah.' });
+  let users = listUsersRaw_();
+  const adminUser = normUsername_(getProp_('ADMIN_USERNAME'));
+  const adminPin = getProp_('ADMIN_PIN');
+  if (!users.length && adminUser && adminPin && (!USERNAME_RE.test(adminUser) || !PIN_RE.test(adminPin))) {
+    return jsonResponse_({
+      ok: false,
+      error: `ADMIN_USERNAME atau ADMIN_PIN di Script Properties tidak valid. ${USERNAME_ERROR} PIN harus 6 digit angka.`
+    });
+  }
+  // Nama pengguna yang mustahil valid ditolak tanpa mencatat apa pun
+  if (!LOGIN_NAME_RE.test(username)) return wrong();
+  const fail = readLoginFail_(username);
+  if (fail.lockUntil > Date.now()) {
+    const minutes = Math.ceil((fail.lockUntil - Date.now()) / 60000);
+    return jsonResponse_({ ok: false, error: `Terlalu banyak percobaan. Coba lagi dalam ${minutes} menit, atau minta admin mereset PIN.` });
   }
 
-  let users = listUsersRaw_();
   if (!users.length) {
     // Admin pertama dari Script Properties (hanya saat belum ada pengguna sama sekali)
-    const adminUser = normUsername_(getProp_('ADMIN_USERNAME'));
-    const adminPin = getProp_('ADMIN_PIN');
     if (adminUser && adminPin && username === adminUser && pin === adminPin) {
+      formatUserSheet_();
       const salt = Utilities.getUuid();
       appendObjectToSheet_('Pengguna', USER_HEADERS, {
         id: Utilities.getUuid(),
@@ -275,13 +333,13 @@ function handleLogin_(body) {
 
   const user = users.find(u => u.username === username);
   if (!user || hashPin_(pin, user.pin_salt) !== String(user.pin_hash)) {
-    cache.put(failKey, String(fails + 1), LOGIN_LOCK_SECONDS);
-    return jsonResponse_({ ok: false, error: 'Nama pengguna atau PIN salah.' });
+    recordLoginFail_(username);
+    return wrong();
   }
   if (!user.aktif) {
     return jsonResponse_({ ok: false, error: 'Akun nonaktif. Hubungi admin.' });
   }
-  cache.remove(failKey);
+  clearLoginFail_(username);
   purgeSessions_();
   const sess = createSession_(user.id);
   return jsonResponse_({
@@ -618,6 +676,7 @@ function doGet(e) {
     }
     if (action === 'list_users') {
       if (user.role !== 'admin') return forbiddenError_();
+      if (user.id === 'legacy') return legacyForbiddenError_();
       return jsonResponse_({ ok: true, data: listUsersRaw_().map(publicUser_) });
     }
     if (action === 'dashboard') {
@@ -656,6 +715,7 @@ function doPost(e) {
     // Aksi khusus admin
     const ADMIN_ACTIONS = ['create_user', 'update_user', 'reset_pin', 'delete_record'];
     if (ADMIN_ACTIONS.indexOf(action) >= 0 && user.role !== 'admin') return forbiddenError_();
+    if (USER_ADMIN_ACTIONS.indexOf(action) >= 0 && user.id === 'legacy') return legacyForbiddenError_();
     if (action === 'create_user') return handleCreateUser_(body);
     if (action === 'update_user') return handleUpdateUser_(body);
     if (action === 'reset_pin') return handleResetPin_(body);

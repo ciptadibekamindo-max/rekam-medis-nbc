@@ -87,9 +87,31 @@ function applyRole() {
 }
 
 // Dipanggil saat server membalas code AUTH (sesi habis / akun dinonaktifkan)
+// Hapus semua data pasien/RM dari memori & layar saat keluar atau sesi berakhir,
+// agar tidak terlihat atau ikut tercetak oleh pengguna berikutnya di perangkat yang sama.
+function wipeUserData() {
+  ['modal-patient', 'modal-user', 'print-area'].forEach(closeModal);
+  $('print-content').innerHTML = '';
+  state.patients = [];
+  state.records = [];
+  state.users = [];
+  state.terapis = [];
+  state.dashboard = null;
+  state.editingPatientId = null;
+  state.editingUserId = null;
+  resetRecordForm(); // isian milik pengguna sebelumnya tidak terbawa ke akun berikutnya
+  renderDashboard();
+  renderPatients();
+  renderRecords();
+  renderUsers();
+  $('search-records').value = '';
+  $('search-patients').value = '';
+  switchTab('dashboard');
+}
+
 function handleAuthExpired(message) {
   clearSession();
-  resetRecordForm(); // isian milik pengguna sebelumnya tidak terbawa ke akun berikutnya
+  wipeUserData();
   applyRole();
   showLogin(message || 'Sesi berakhir. Silakan masuk kembali.');
 }
@@ -924,9 +946,7 @@ async function handleLogout() {
     // Tetap keluar walau server tidak bisa dihubungi
   }
   clearSession();
-  state.patients = [];
-  state.records = [];
-  resetRecordForm(); // isian milik pengguna sebelumnya tidak terbawa ke akun berikutnya
+  wipeUserData();
   applyRole();
   showLogin();
 }
