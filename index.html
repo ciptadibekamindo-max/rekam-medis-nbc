@@ -181,6 +181,40 @@
           </div>
         </div>
 
+        <!-- Cek Darah (opsional) -->
+        <fieldset class="rounded-xl border border-slate-200 p-4 space-y-3">
+          <legend class="px-1 text-sm font-bold text-slate-900">Cek Darah <span class="font-normal text-xs text-slate-500">(opsional, bila ada indikasi)</span></legend>
+          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <div>
+              <label for="rec-gula" class="block text-xs font-semibold text-slate-700 mb-1">Gula Darah (mg/dL)</label>
+              <div class="flex gap-2">
+                <select id="rec-gula-jenis" aria-label="Jenis pemeriksaan gula darah" class="w-28 shrink-0 rounded-lg border border-slate-300 bg-white px-2 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-nbc-green">
+                  <option value="sewaktu">Sewaktu</option>
+                  <option value="puasa">Puasa</option>
+                  <option value="2jpp">2 jam PP</option>
+                </select>
+                <input id="rec-gula" type="text" inputmode="decimal" placeholder="110" class="lab-input w-full min-w-0 rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-nbc-green">
+              </div>
+              <p id="rec-gula-status" class="lab-status mt-1 text-[11px] font-semibold"></p>
+            </div>
+            <div>
+              <label for="rec-asam-urat" class="block text-xs font-semibold text-slate-700 mb-1">Asam Urat (mg/dL)</label>
+              <input id="rec-asam-urat" type="text" inputmode="decimal" placeholder="5.5" class="lab-input w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-nbc-green">
+              <p id="rec-asam-urat-status" class="lab-status mt-1 text-[11px] font-semibold"></p>
+            </div>
+            <div>
+              <label for="rec-kolesterol" class="block text-xs font-semibold text-slate-700 mb-1">Kolesterol Total (mg/dL)</label>
+              <input id="rec-kolesterol" type="text" inputmode="decimal" placeholder="180" class="lab-input w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-nbc-green">
+              <p id="rec-kolesterol-status" class="lab-status mt-1 text-[11px] font-semibold"></p>
+            </div>
+            <div>
+              <label for="rec-hb" class="block text-xs font-semibold text-slate-700 mb-1">Hemoglobin (g/dL)</label>
+              <input id="rec-hb" type="text" inputmode="decimal" placeholder="13.5" class="lab-input w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-nbc-green">
+              <p id="rec-hb-status" class="lab-status mt-1 text-[11px] font-semibold"></p>
+            </div>
+          </div>
+        </fieldset>
+
         <div>
           <label for="rec-keluhan" class="block text-xs font-semibold text-slate-700 mb-1">Keluhan Utama &amp; Lama Keluhan *</label>
           <textarea id="rec-keluhan" rows="2" required placeholder="Contoh: Nyeri pinggang bawah menjalar ke kaki kanan sejak 2 minggu, mudah lelah..." class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-nbc-green"></textarea>

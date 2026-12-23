@@ -77,3 +77,19 @@ for (const [kind, value, opts, expected] of cases) {
     assert.equal(app.labStatus(kind, value, opts), expected);
   });
 }
+
+// ---------------- formatLabSummary ----------------
+test('formatLabSummary merangkum hanya nilai yang diisi, dengan status', () => {
+  const rec = { lab_gula_darah: '130', lab_gula_jenis: 'puasa', lab_asam_urat: '7.5', lab_kolesterol: '', lab_hemoglobin: '' };
+  assert.equal(app.formatLabSummary(rec, 'L'), 'Gula darah puasa 130 mg/dL (Tinggi); Asam urat 7.5 mg/dL (Tinggi)');
+});
+
+test('formatLabSummary menerima angka dari Sheets dan jenis 2jpp', () => {
+  const rec = { lab_gula_darah: 150, lab_gula_jenis: '2jpp', lab_kolesterol: 180, lab_hemoglobin: 11.5 };
+  assert.equal(app.formatLabSummary(rec, 'P'), 'Gula darah 2 jam PP 150 mg/dL (Batas); Kolesterol 180 mg/dL (Normal); Hb 11.5 g/dL (Rendah)');
+});
+
+test('formatLabSummary kosong bila tidak ada cek darah', () => {
+  assert.equal(app.formatLabSummary({}, 'L'), '');
+  assert.equal(app.formatLabSummary({ lab_gula_darah: '', lab_hemoglobin: null }, 'L'), '');
+});

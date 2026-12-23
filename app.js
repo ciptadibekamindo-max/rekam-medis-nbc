@@ -108,6 +108,32 @@ function labStatus(kind, value, opts = {}) {
   return '';
 }
 
+const LAB_FIELDS = [
+  { key: 'lab_gula_darah', kind: 'gula', label: 'Gula darah', unit: 'mg/dL', input: 'rec-gula' },
+  { key: 'lab_asam_urat', kind: 'asam_urat', label: 'Asam urat', unit: 'mg/dL', input: 'rec-asam-urat' },
+  { key: 'lab_kolesterol', kind: 'kolesterol', label: 'Kolesterol', unit: 'mg/dL', input: 'rec-kolesterol' },
+  { key: 'lab_hemoglobin', kind: 'hemoglobin', label: 'Hb', unit: 'g/dL', input: 'rec-hb' }
+];
+const GULA_JENIS_LABEL = { sewaktu: 'sewaktu', puasa: 'puasa', '2jpp': '2 jam PP' };
+const LAB_STATUS_LABEL = { rendah: 'Rendah', normal: 'Normal', batas: 'Batas', tinggi: 'Tinggi' };
+
+function labLabel(field, rec) {
+  if (field.kind !== 'gula') return field.label;
+  const jenis = GULA_JENIS_LABEL[rec.lab_gula_jenis];
+  return jenis ? `${field.label} ${jenis}` : field.label;
+}
+
+// Ringkasan teks cek darah, mis. "Gula darah puasa 130 mg/dL (Tinggi); Hb 11.5 g/dL (Rendah)".
+// '' bila tidak ada nilai. Teks mentah: wajib escapeHtml() bila dimasukkan ke HTML.
+function formatLabSummary(rec, jk) {
+  return LAB_FIELDS.map(f => {
+    const raw = String(rec[f.key] ?? '').trim();
+    if (!raw) return '';
+    const st = labStatus(f.kind, raw, { jenis: rec.lab_gula_jenis, jk });
+    return `${labLabel(f, rec)} ${raw} ${f.unit}${st ? ` (${LAB_STATUS_LABEL[st]})` : ''}`;
+  }).filter(Boolean).join('; ');
+}
+
 function formatDateId(value) {
   if (!value) return '-';
   const d = new Date(value);
@@ -309,7 +335,39 @@ function renderPatientOptions(selectedId = '') {
   updateAllergyNotice();
 }
 
+// Jenis kelamin pasien terpilih di form RM ('' bila tidak diketahui)
+function currentFormJk() {
+  const pat = findRecordFormPatient($('rec-patient-select').value);
+  return (pat && pat.jenis_kelamin) || '';
+}
+
+// Jenis kelamin pasien pemilik rekam medis ('' bila tidak diketahui)
+function recordJk(rec) {
+  const pat = state.patients.find(p => String(p.id) === String(rec.patient_id));
+  return (pat && pat.jenis_kelamin) || '';
+}
+
+const LAB_STATUS_CLASS = {
+  normal: 'text-nbc-green',
+  batas: 'text-amber-700',
+  rendah: 'text-amber-700',
+  tinggi: 'text-nbc-red'
+};
+
+// Perbarui penanda status di bawah tiap input cek darah
+function updateLabStatuses() {
+  const jk = currentFormJk();
+  const jenis = $('rec-gula-jenis').value;
+  LAB_FIELDS.forEach(f => {
+    const st = labStatus(f.kind, $(f.input).value, { jenis, jk });
+    const el = $(`${f.input}-status`);
+    el.textContent = st ? LAB_STATUS_LABEL[st] : '';
+    el.className = `lab-status mt-1 text-[11px] font-semibold ${LAB_STATUS_CLASS[st] || ''}`;
+  });
+}
+
 function updateAllergyNotice() {
+  updateLabStatuses();
   const id = $('rec-patient-select').value;
   const note = $('rec-allergy-note');
   const pat = findRecordFormPatient(id);
@@ -360,6 +418,7 @@ function renderRecords() {
     const kontrolBadge = r.jadwal_kontrol
       ? `<span class="text-[11px] font-semibold bg-yellow-50 text-amber-800 border border-yellow-300 px-2 py-0.5 rounded-full">Kontrol: ${formatDateId(r.jadwal_kontrol)}</span>`
       : '';
+    const labLine = formatLabSummary(r, recordJk(r));
     return `
       <article class="bg-white rounded-xl border border-slate-200 p-4 space-y-2.5">
         <div class="flex flex-wrap items-start justify-between gap-2">
@@ -373,6 +432,7 @@ function renderRecords() {
           <p><strong>Keluhan:</strong> ${escapeHtml(r.keluhan_utama)}</p>
           ${r.tcm_diferensiasi_sindrom ? `<p><strong>Sindrom TCM:</strong> ${escapeHtml(r.tcm_diferensiasi_sindrom)}</p>` : ''}
           ${r.layanan ? `<p><strong>Layanan:</strong> ${escapeHtml(r.layanan)}</p>` : ''}
+          ${labLine ? `<p><strong>Cek darah:</strong> ${escapeHtml(labLine)}</p>` : ''}
         </div>
         <div class="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-slate-100">
           <button type="button" data-action="detail-record" data-id="${escapeHtml(r.id)}" class="px-3 py-1.5 rounded-lg border border-slate-300 text-slate-700 text-xs font-semibold hover:bg-slate-50">Detail / Cetak</button>
@@ -394,6 +454,7 @@ function buildWaMessage(rec) {
     `No. RM: ${rec.no_rm}`,
     `Tanggal: ${formatDateId(rec.tanggal_kunjungan)}`,
     `Layanan: ${rec.layanan || '-'}`,
+    formatLabSummary(rec, recordJk(rec)) ? `Cek darah: ${formatLabSummary(rec, recordJk(rec))}` : '',
     rec.tcm_diferensiasi_sindrom ? `Catatan TCM: ${rec.tcm_diferensiasi_sindrom}` : '',
     rec.resep_herbal ? `Herbal / Thibun Nabawi: ${rec.resep_herbal}` : '',
     rec.anjuran_edukasi ? `Anjuran: ${rec.anjuran_edukasi}` : '',
@@ -407,6 +468,7 @@ function buildWaMessage(rec) {
 function openRecordPrint(recId) {
   const rec = state.records.find(r => String(r.id) === String(recId));
   if (!rec) return;
+  const labLine = formatLabSummary(rec, recordJk(rec));
   const html = `
     <div style="border-bottom: 2px solid #000; padding-bottom: 8px; margin-bottom: 12px; display:flex; justify-content:space-between; align-items:flex-end;">
       <div>
@@ -425,6 +487,7 @@ function openRecordPrint(recId) {
       <tr><td style="width:28%; padding:3px 0;"><strong>Nama Pasien</strong></td><td>: ${escapeHtml(rec.nama_pasien)}</td><td style="width:20%;"><strong>Tensi / Nadi</strong></td><td>: ${escapeHtml(rec.vital_tensi || '-')} mmHg / ${escapeHtml(rec.vital_nadi_bpm || '-')} BPM</td></tr>
       <tr><td style="padding:3px 0;"><strong>No. WhatsApp</strong></td><td>: ${escapeHtml(rec.no_wa || '-')}</td><td><strong>Terapis</strong></td><td>: ${escapeHtml(rec.terapis || '-')}</td></tr>
       <tr><td style="padding:3px 0;"><strong>Keluhan Utama</strong></td><td colspan="3">: ${escapeHtml(rec.keluhan_utama)}</td></tr>
+      ${labLine ? `<tr><td style="padding:3px 0;"><strong>Cek Darah</strong></td><td colspan="3">: ${escapeHtml(labLine)}</td></tr>` : ''}
     </table>
 
     <div style="border:1px solid #000; padding:10px; margin-bottom:10px; font-size:12px;">
@@ -471,7 +534,12 @@ const RECORD_FIELD_INPUTS = {
   titik_terapi: 'rec-titik',
   resep_herbal: 'rec-herbal',
   anjuran_edukasi: 'rec-anjuran',
-  jadwal_kontrol: 'rec-kontrol'
+  jadwal_kontrol: 'rec-kontrol',
+  lab_gula_darah: 'rec-gula',
+  lab_gula_jenis: 'rec-gula-jenis',
+  lab_asam_urat: 'rec-asam-urat',
+  lab_kolesterol: 'rec-kolesterol',
+  lab_hemoglobin: 'rec-hb'
 };
 const DATE_FIELDS = ['tanggal_kunjungan', 'jadwal_kontrol'];
 const LEGACY_PATIENT_OPTION = '__tanpa_id__';
@@ -496,6 +564,7 @@ function startEditRecord(recId) {
     const val = rec[field];
     $(inputId).value = DATE_FIELDS.includes(field) ? toInputDate(val) : String(val ?? '');
   });
+  if (!$('rec-gula-jenis').value) $('rec-gula-jenis').value = 'sewaktu';
   const layananSet = new Set(String(rec.layanan || '').split(',').map(s => s.trim()).filter(Boolean));
   document.querySelectorAll('input[name="layanan"]').forEach(cb => {
     cb.checked = layananSet.has(cb.value);
@@ -653,8 +722,23 @@ async function handleRecordSubmit(e) {
       titik_terapi: $('rec-titik').value.trim(),
       resep_herbal: $('rec-herbal').value.trim(),
       anjuran_edukasi: $('rec-anjuran').value.trim(),
-      jadwal_kontrol: $('rec-kontrol').value || null
+      jadwal_kontrol: $('rec-kontrol').value || null,
+      lab_gula_darah: $('rec-gula').value.trim(),
+      lab_gula_jenis: $('rec-gula').value.trim() ? $('rec-gula-jenis').value : '',
+      lab_asam_urat: $('rec-asam-urat').value.trim(),
+      lab_kolesterol: $('rec-kolesterol').value.trim(),
+      lab_hemoglobin: $('rec-hb').value.trim()
     };
+
+    // Peringatan keamanan bekam (tidak memblokir)
+    const jk = pat.jenis_kelamin || '';
+    const gulaNum = Number(String(data.lab_gula_darah).replace(',', '.'));
+    const warnings = [];
+    if (data.lab_gula_darah && Number.isFinite(gulaNum) && gulaNum >= 200) warnings.push(`gula darah ${data.lab_gula_darah} mg/dL`);
+    if (labStatus('hemoglobin', data.lab_hemoglobin, { jk }) === 'rendah') warnings.push(`Hb rendah (${data.lab_hemoglobin} g/dL)`);
+    if (warnings.length && !confirm(`Perhatian: ${warnings.join(' dan ')}. Pertimbangkan sebelum bekam.\n\nTetap simpan rekam medis?`)) {
+      return;
+    }
 
     if (editingId) {
       const upd = await apiPost({ action: 'update_record', id: editingId, data });
@@ -804,6 +888,10 @@ document.addEventListener('DOMContentLoaded', () => {
   });
 
   $('rec-patient-select').addEventListener('change', updateAllergyNotice);
+  $('rec-gula-jenis').addEventListener('change', updateLabStatuses);
+  document.addEventListener('input', (e) => {
+    if (e.target.classList && e.target.classList.contains('lab-input')) updateLabStatuses();
+  });
 
   // Pencarian
   $('btn-search-records').addEventListener('click', () => {
