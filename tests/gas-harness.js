@@ -31,6 +31,7 @@ function makeSheet(data, name, formats) {
     }),
     getRange: range,
     getMaxRows: () => Math.max(data.length, 1000),
+    getLastRow: () => data.length,
     appendRow: (row) => { data.push(row.slice()); },
     deleteRow: (r) => { data.splice(r - 1, 1); }
   };
