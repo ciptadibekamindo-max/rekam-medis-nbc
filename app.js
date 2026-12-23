@@ -16,6 +16,8 @@ const STORAGE_KEYS = {
 const state = {
   user: null,
   terapis: [],
+  users: [],
+  editingUserId: null,
   patients: [],
   records: [],
   dashboard: null,
@@ -80,6 +82,8 @@ function applyRole() {
   const u = state.user;
   $('user-badge').textContent = u ? `${u.nama} • ${u.role === 'admin' ? 'Admin' : 'Terapis'}` : '';
   document.querySelectorAll('.admin-only').forEach(el => el.classList.toggle('hidden', !isAdmin()));
+  // Bukan admin tapi sedang di menu Pengguna (mis. setelah ganti akun) → kembali ke Dashboard
+  if (!isAdmin() && !$('tab-pengguna').classList.contains('hidden')) switchTab('dashboard');
 }
 
 // Dipanggil saat server membalas code AUTH (sesi habis / akun dinonaktifkan)
@@ -290,6 +294,7 @@ function switchTab(tabName) {
   const targetBtn = document.querySelector(`.tab-btn[data-tab="${tabName}"]`);
   if (targetPanel) targetPanel.classList.remove('hidden');
   if (targetBtn) targetBtn.classList.add('tab-active');
+  if (tabName === 'pengguna' && isAdmin()) loadUsers();
 }
 
 function openModal(id) {
@@ -697,6 +702,149 @@ function startEditPatient(patId) {
   openModal('modal-patient');
 }
 
+// ---------------- Kelola Pengguna (khusus admin) ----------------
+async function loadUsers() {
+  try {
+    const res = await apiGet({ action: 'list_users' });
+    if (!res.ok) throw new Error(res.error || 'Gagal memuat pengguna.');
+    state.users = res.data || [];
+    renderUsers();
+  } catch (err) {
+    showToast(err.message, 'error');
+  }
+}
+
+function renderUsers() {
+  const list = $('users-list');
+  if (!state.users.length) {
+    list.innerHTML = '<p class="md:col-span-2 bg-white rounded-xl border border-slate-200 p-6 text-center text-sm text-slate-400">Belum ada pengguna.</p>';
+    return;
+  }
+  list.innerHTML = state.users.map(u => {
+    const isSelf = state.user && String(state.user.id) === String(u.id);
+    const roleBadge = u.role === 'admin'
+      ? '<span class="text-[11px] font-semibold bg-yellow-50 text-amber-800 border border-yellow-300 rounded px-2 py-0.5">Admin</span>'
+      : '<span class="text-[11px] font-semibold bg-green-50 text-nbc-green border border-green-200 rounded px-2 py-0.5">Terapis</span>';
+    const statusBadge = u.aktif
+      ? ''
+      : '<span class="text-[11px] font-semibold bg-red-50 text-nbc-red border border-red-200 rounded px-2 py-0.5">Nonaktif</span>';
+    return `
+      <div class="bg-white rounded-xl border border-slate-200 p-4 flex flex-col justify-between gap-3 ${u.aktif ? '' : 'opacity-70'}">
+        <div>
+          <div class="flex items-start justify-between gap-2">
+            <h3 class="font-bold text-slate-900 text-sm">${escapeHtml(u.nama)}${isSelf ? ' <span class="text-xs font-normal text-slate-500">(Anda)</span>' : ''}</h3>
+            <div class="flex gap-1.5">${roleBadge}${statusBadge}</div>
+          </div>
+          <p class="text-xs text-slate-500 mt-1">@${escapeHtml(u.username)} • ${u.jenis === 'freelance' ? 'Freelance' : 'Tetap'}${u.no_wa ? ` • WA: ${escapeHtml(u.no_wa)}` : ''}</p>
+          <p class="text-xs text-slate-500 mt-0.5">${u.tampil_terapis ? 'Muncul di daftar terapis' : 'Tidak muncul di daftar terapis'}</p>
+        </div>
+        <div class="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-slate-100">
+          <button type="button" data-action="edit-user" data-id="${escapeHtml(u.id)}" class="px-3 py-1.5 rounded-lg border border-nbc-green text-nbc-green text-xs font-semibold hover:bg-green-50">Edit</button>
+          <button type="button" data-action="reset-pin" data-id="${escapeHtml(u.id)}" class="px-3 py-1.5 rounded-lg border border-slate-300 text-slate-700 text-xs font-semibold hover:bg-slate-50">Reset PIN</button>
+          <button type="button" data-action="toggle-user" data-id="${escapeHtml(u.id)}" class="px-3 py-1.5 rounded-lg border ${u.aktif ? 'border-red-200 text-nbc-red hover:bg-red-50' : 'border-green-200 text-nbc-green hover:bg-green-50'} text-xs font-semibold">${u.aktif ? 'Nonaktifkan' : 'Aktifkan'}</button>
+        </div>
+      </div>`;
+  }).join('');
+}
+
+function openUserModal(userId = null) {
+  const u = userId ? state.users.find(x => String(x.id) === String(userId)) : null;
+  $('form-user').reset();
+  state.editingUserId = u ? u.id : null;
+  $('modal-user-title').textContent = u ? 'Edit Pengguna' : 'Pengguna Baru';
+  const submitText = u ? 'Simpan Perubahan' : 'Simpan Pengguna';
+  $('btn-submit-user').textContent = submitText;
+  $('btn-submit-user').dataset.origText = submitText;
+  // PIN hanya diisi saat membuat akun; perubahan PIN lewat tombol Reset PIN
+  $('user-pin-wrap').classList.toggle('hidden', !!u);
+  $('user-pin').required = !u;
+  $('user-nama').value = u ? u.nama : '';
+  $('user-username').value = u ? u.username : '';
+  $('user-role').value = u ? u.role : 'terapis';
+  $('user-jenis').value = u ? (u.jenis === 'freelance' ? 'freelance' : 'tetap') : 'tetap';
+  $('user-wa').value = u ? u.no_wa : '';
+  $('user-tampil').checked = u ? !!u.tampil_terapis : true;
+  openModal('modal-user');
+}
+
+async function handleUserSubmit(e) {
+  e.preventDefault();
+  const btn = $('btn-submit-user');
+  setLoadingButton(btn, true, 'Menyimpan...');
+  try {
+    const data = {
+      nama: $('user-nama').value.trim(),
+      username: $('user-username').value.trim().toLowerCase(),
+      role: $('user-role').value,
+      jenis: $('user-jenis').value,
+      no_wa: $('user-wa').value.trim(),
+      tampil_terapis: $('user-tampil').checked
+    };
+    const editingId = state.editingUserId;
+    let res;
+    if (editingId) {
+      res = await apiPost({ action: 'update_user', id: editingId, data });
+    } else {
+      data.pin = $('user-pin').value.trim();
+      res = await apiPost({ action: 'create_user', data });
+    }
+    if (!res.ok) throw new Error(res.error || 'Gagal menyimpan pengguna.');
+    // Bila admin mengubah akunnya sendiri, perbarui profil sesi
+    if (editingId && state.user && String(state.user.id) === String(editingId)) {
+      saveSession(getConfig().token, res.data);
+      applyRole();
+    }
+    closeModal('modal-user');
+    showToast(editingId ? 'Data pengguna diperbarui.' : `Pengguna ${res.data.nama} ditambahkan.`);
+    await loadUsers();
+    await loadTerapis();
+  } catch (err) {
+    showToast(err.message, 'error');
+  } finally {
+    setLoadingButton(btn, false);
+  }
+}
+
+async function handleResetPin(userId) {
+  const u = state.users.find(x => String(x.id) === String(userId));
+  if (!u) return;
+  const pin = prompt(`PIN baru (6 digit angka) untuk ${u.nama}:`);
+  if (pin === null) return;
+  if (!/^\d{6}$/.test(pin.trim())) {
+    showToast('PIN harus 6 digit angka.', 'warning');
+    return;
+  }
+  try {
+    const res = await apiPost({ action: 'reset_pin', id: u.id, pin: pin.trim() });
+    if (!res.ok) throw new Error(res.error || 'Gagal mereset PIN.');
+    showToast(`PIN ${u.nama} sudah diganti. Beritahukan PIN baru secara langsung.`);
+  } catch (err) {
+    showToast(err.message, 'error');
+  }
+}
+
+async function handleToggleUser(userId) {
+  const u = state.users.find(x => String(x.id) === String(userId));
+  if (!u) return;
+  const next = !u.aktif;
+  const question = next
+    ? `Aktifkan kembali akun ${u.nama}?`
+    : `Nonaktifkan akun ${u.nama}? Ia tidak bisa masuk lagi dan langsung keluar dari semua perangkat.`;
+  if (!confirm(question)) return;
+  try {
+    const res = await apiPost({ action: 'update_user', id: u.id, data: { aktif: next } });
+    if (!res.ok) throw new Error(res.error || 'Gagal mengubah status akun.');
+    showToast(next ? 'Akun diaktifkan.' : 'Akun dinonaktifkan.');
+    await loadUsers();
+    await loadTerapis();
+  } catch (err) {
+    showToast(err.message, 'error');
+  }
+}
+
+// Daftar terapis untuk dropdown form RM (diisi di langkah dropdown terapis)
+async function loadTerapis() {}
+
 // ---------------- Masuk & Keluar ----------------
 async function handleLoginSubmit(e) {
   e.preventDefault();
@@ -1006,6 +1154,13 @@ document.addEventListener('DOMContentLoaded', () => {
   $('btn-login-settings').addEventListener('click', () => openModal('modal-settings'));
   $('btn-logout').addEventListener('click', handleLogout);
 
+  // Kelola pengguna
+  $('btn-add-user').addEventListener('click', () => openUserModal());
+  $('form-user').addEventListener('submit', handleUserSubmit);
+  $('user-role').addEventListener('change', () => {
+    if (!state.editingUserId) $('user-tampil').checked = $('user-role').value === 'terapis';
+  });
+
   $('rec-patient-select').addEventListener('change', updateAllergyNotice);
   $('rec-gula-jenis').addEventListener('change', updateLabStatuses);
   document.addEventListener('input', (e) => {
@@ -1047,6 +1202,9 @@ document.addEventListener('DOMContentLoaded', () => {
     if (action === 'delete-record') handleDeleteRecord(id);
     if (action === 'edit-record') startEditRecord(id);
     if (action === 'edit-patient') startEditPatient(id);
+    if (action === 'edit-user') openUserModal(id);
+    if (action === 'reset-pin') handleResetPin(id);
+    if (action === 'toggle-user') handleToggleUser(id);
     if (action === 'new-rm-for-patient') {
       // Keluar dari mode edit dulu agar RM baru tidak menimpa RM yang sedang diedit
       if (state.editingRecordId) resetRecordForm();

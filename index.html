@@ -111,11 +111,12 @@
 
     <!-- Navigation Tabs -->
     <nav class="bg-white border-b border-slate-200 text-slate-600">
-      <div class="max-w-5xl mx-auto px-2 sm:px-4 py-2 grid grid-cols-4 gap-1.5 sm:gap-2">
+      <div class="max-w-5xl mx-auto px-2 sm:px-4 py-2 grid grid-flow-col auto-cols-fr gap-1.5 sm:gap-2">
         <button type="button" data-tab="dashboard" class="tab-btn tab-active px-2 py-2 rounded-lg text-xs sm:text-sm font-semibold transition">Dashboard</button>
         <button type="button" data-tab="input" class="tab-btn px-2 py-2 rounded-lg text-xs sm:text-sm font-semibold hover:bg-slate-100 transition">+ Input RM</button>
         <button type="button" data-tab="riwayat" class="tab-btn px-2 py-2 rounded-lg text-xs sm:text-sm font-semibold hover:bg-slate-100 transition">Riwayat</button>
         <button type="button" data-tab="pasien" class="tab-btn px-2 py-2 rounded-lg text-xs sm:text-sm font-semibold hover:bg-slate-100 transition">Pasien</button>
+        <button type="button" data-tab="pengguna" class="tab-btn admin-only hidden px-2 py-2 rounded-lg text-xs sm:text-sm font-semibold hover:bg-slate-100 transition">Pengguna</button>
       </div>
     </nav>
   </header>
@@ -376,11 +377,80 @@
       </div>
     </section>
 
+    <!-- TAB: PENGGUNA (khusus admin) -->
+    <section id="tab-pengguna" class="tab-panel hidden space-y-4">
+      <div class="bg-white rounded-xl border border-slate-200 p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+        <div>
+          <h2 class="font-bold text-slate-900">Kelola Pengguna</h2>
+          <p class="text-xs text-slate-500">Akun admin &amp; terapis. Akun nonaktif tidak bisa masuk dan tidak muncul di daftar terapis.</p>
+        </div>
+        <button id="btn-add-user" type="button" class="px-4 py-2 rounded-lg bg-nbc-green text-white text-sm font-bold hover:bg-nbc-dark transition">+ Pengguna Baru</button>
+      </div>
+      <div id="users-list" class="grid grid-cols-1 md:grid-cols-2 gap-3">
+        <p class="md:col-span-2 bg-white rounded-xl border border-slate-200 p-6 text-center text-sm text-slate-400">Memuat daftar pengguna...</p>
+      </div>
+    </section>
+
   </main>
 
   <footer class="max-w-5xl w-full mx-auto px-4 pb-6 pt-2 text-center text-xs text-slate-400 no-print">
     Rumah Sehat NBC • Jl. Raya Serang Cibarusah, Serang Baru, Bekasi • Decoupled GAS REST API
   </footer>
+
+  <!-- MODAL: PENGGUNA -->
+  <div id="modal-user" class="fixed inset-0 z-40 hidden bg-slate-900/50 p-4 items-center justify-center no-print">
+    <div class="bg-white rounded-2xl shadow-xl max-w-lg w-full overflow-hidden">
+      <div class="px-5 py-3.5 bg-nbc-green text-white flex items-center justify-between">
+        <h3 id="modal-user-title" class="font-bold text-sm sm:text-base">Pengguna Baru</h3>
+        <button type="button" data-close-modal="modal-user" class="text-white/80 hover:text-white text-xl leading-none">&times;</button>
+      </div>
+      <form id="form-user" class="p-5 space-y-3.5">
+        <div>
+          <label for="user-nama" class="block text-xs font-semibold text-slate-700 mb-1">Nama Lengkap *</label>
+          <input id="user-nama" type="text" required class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-nbc-green">
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label for="user-username" class="block text-xs font-semibold text-slate-700 mb-1">Nama Pengguna *</label>
+            <input id="user-username" type="text" required autocapitalize="none" spellcheck="false" placeholder="mis. ani" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-nbc-green">
+            <p class="mt-1 text-[11px] text-slate-500">Huruf kecil, angka, titik, garis bawah (3–30).</p>
+          </div>
+          <div id="user-pin-wrap">
+            <label for="user-pin" class="block text-xs font-semibold text-slate-700 mb-1">PIN Awal (6 digit) *</label>
+            <input id="user-pin" type="password" inputmode="numeric" pattern="\d{6}" maxlength="6" autocomplete="new-password" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm tracking-widest focus:outline-none focus:ring-2 focus:ring-nbc-green">
+          </div>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label for="user-role" class="block text-xs font-semibold text-slate-700 mb-1">Peran</label>
+            <select id="user-role" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-nbc-green">
+              <option value="terapis">Terapis</option>
+              <option value="admin">Admin</option>
+            </select>
+          </div>
+          <div>
+            <label for="user-jenis" class="block text-xs font-semibold text-slate-700 mb-1">Jenis</label>
+            <select id="user-jenis" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-nbc-green">
+              <option value="tetap">Tetap</option>
+              <option value="freelance">Freelance</option>
+            </select>
+          </div>
+        </div>
+        <div>
+          <label for="user-wa" class="block text-xs font-semibold text-slate-700 mb-1">No. WhatsApp</label>
+          <input id="user-wa" type="tel" placeholder="0812xxxxxxxx" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-nbc-green">
+        </div>
+        <label class="inline-flex items-center gap-2 text-sm text-slate-700 cursor-pointer">
+          <input id="user-tampil" type="checkbox" class="h-4 w-4 accent-nbc-green">
+          <span>Muncul di daftar terapis (form Input RM)</span>
+        </label>
+        <div class="flex justify-end gap-2 pt-2">
+          <button type="button" data-close-modal="modal-user" class="px-4 py-2 rounded-lg border border-slate-300 text-xs font-semibold hover:bg-slate-50">Batal</button>
+          <button id="btn-submit-user" type="submit" class="px-5 py-2 rounded-lg bg-nbc-green hover:bg-nbc-dark disabled:opacity-60 text-white text-xs font-bold">Simpan Pengguna</button>
+        </div>
+      </form>
+    </div>
+  </div>
 
   <!-- MODAL: TAMBAH PASIEN BARU -->
   <div id="modal-patient" class="fixed inset-0 z-40 hidden bg-slate-900/50 p-4 items-center justify-center no-print">
