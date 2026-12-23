@@ -153,6 +153,22 @@
         </div>
       </div>
 
+      <!-- ANTREAN HARI INI (status pasien) -->
+      <div class="bg-white rounded-xl border border-slate-200 overflow-hidden">
+        <div class="px-4 py-3 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 class="font-bold text-slate-900">Antrean Hari Ini</h2>
+            <p id="visit-updated" class="text-[11px] text-slate-500">Diperbarui otomatis tiap 30 detik.</p>
+          </div>
+          <div class="flex gap-2">
+            <button type="button" id="btn-visit-refresh" class="px-3 py-2 rounded-lg border border-slate-300 text-xs font-semibold hover:bg-slate-50 transition">Muat ulang</button>
+            <button type="button" id="btn-visit-arrive" class="px-3.5 py-2 rounded-lg bg-nbc-green text-white text-xs font-bold hover:bg-nbc-dark transition">+ Pasien Datang</button>
+          </div>
+        </div>
+        <p id="visit-message" class="hidden px-4 py-2 text-xs text-nbc-red bg-red-50 border-b border-red-100"></p>
+        <div id="visit-board" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 p-3 bg-slate-50"></div>
+      </div>
+
       <div class="bg-white rounded-xl border border-slate-200 p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div>
           <h2 class="font-bold text-slate-900">Aksi Cepat Klinik</h2>
@@ -423,6 +439,45 @@
         <div class="flex justify-end gap-2 pt-2 border-t border-slate-100">
           <button type="button" data-close-modal="modal-import" class="px-4 py-2 rounded-lg border border-slate-300 text-xs font-semibold hover:bg-slate-50">Tutup</button>
           <button id="btn-run-import" type="button" disabled class="px-5 py-2 rounded-lg bg-nbc-green hover:bg-nbc-dark disabled:opacity-50 text-white text-xs font-bold">Import</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: PASIEN DATANG (masuk antrean) -->
+  <div id="modal-visit-arrive" class="fixed inset-0 z-40 hidden bg-slate-900/50 p-4 overflow-y-auto items-start justify-center no-print">
+    <div class="bg-white rounded-2xl shadow-xl max-w-lg w-full overflow-hidden my-6">
+      <div class="px-5 py-3.5 bg-nbc-green text-white flex items-center justify-between">
+        <h3 class="font-bold text-sm sm:text-base">Pasien Datang</h3>
+        <button type="button" data-close-modal="modal-visit-arrive" class="text-white/80 hover:text-white text-xl leading-none">&times;</button>
+      </div>
+      <div class="p-5 space-y-3">
+        <input id="arrive-search" type="search" placeholder="Cari nama, No RM, atau No WA..." class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-nbc-green">
+        <div id="arrive-results" class="max-h-80 overflow-y-auto divide-y divide-slate-100 rounded-lg border border-slate-200 text-sm"></div>
+        <div class="flex items-center justify-between gap-2 pt-2 border-t border-slate-100">
+          <p class="text-xs text-slate-500">Belum terdaftar?</p>
+          <button id="btn-arrive-new-patient" type="button" class="px-4 py-2 rounded-lg border border-nbc-green text-nbc-green text-xs font-bold hover:bg-green-50">+ Pasien Baru</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: PILIH TERAPIS (Registrasi → Konsultasi) -->
+  <div id="modal-visit-terapis" class="fixed inset-0 z-40 hidden bg-slate-900/50 p-4 items-center justify-center no-print">
+    <div class="bg-white rounded-2xl shadow-xl max-w-sm w-full overflow-hidden">
+      <div class="px-5 py-3.5 bg-nbc-green text-white flex items-center justify-between">
+        <h3 class="font-bold text-sm sm:text-base">Mulai Konsultasi</h3>
+        <button type="button" data-close-modal="modal-visit-terapis" class="text-white/80 hover:text-white text-xl leading-none">&times;</button>
+      </div>
+      <div class="p-5 space-y-3">
+        <p id="visit-terapis-patient" class="text-sm font-semibold text-slate-900"></p>
+        <div>
+          <label for="visit-terapis-select" class="block text-xs font-semibold text-slate-700 mb-1">Terapis</label>
+          <select id="visit-terapis-select" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-nbc-green"></select>
+        </div>
+        <div class="flex justify-end gap-2 pt-2 border-t border-slate-100">
+          <button type="button" data-close-modal="modal-visit-terapis" class="px-4 py-2 rounded-lg border border-slate-300 text-xs font-semibold hover:bg-slate-50">Batal</button>
+          <button id="btn-visit-terapis-ok" type="button" class="px-5 py-2 rounded-lg bg-nbc-green hover:bg-nbc-dark disabled:opacity-60 text-white text-xs font-bold">Mulai Konsultasi</button>
         </div>
       </div>
     </div>

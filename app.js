@@ -24,7 +24,15 @@ const state = {
   dashboard: null,
   editingRecordId: null,
   editingRecordPatient: null,
-  editingPatientId: null
+  editingPatientId: null,
+  visits: [],
+  visitSeq: 0,
+  visitBusy: false,
+  pendingVisitMove: null,
+  recordVisit: null,        // kunjungan antrean yang sedang dibuatkan RM
+  visitAfterPatient: false, // pasien baru dari "Pasien Datang" langsung masuk antrean
+  arrivePatients: [],
+  arriveSeq: 0
 };
 
 // ---------------- Utilitas Umum ----------------
@@ -91,7 +99,7 @@ function applyRole() {
 // Hapus semua data pasien/RM dari memori & layar saat keluar atau sesi berakhir,
 // agar tidak terlihat atau ikut tercetak oleh pengguna berikutnya di perangkat yang sama.
 function wipeUserData() {
-  ['modal-patient', 'modal-user', 'modal-import', 'print-area'].forEach(closeModal);
+  ['modal-patient', 'modal-user', 'modal-import', 'print-area', 'modal-visit-arrive', 'modal-visit-terapis'].forEach(closeModal);
   resetImportModal();
   $('print-content').innerHTML = '';
   state.patients = [];
@@ -101,6 +109,13 @@ function wipeUserData() {
   state.dashboard = null;
   state.editingPatientId = null;
   state.editingUserId = null;
+  state.visits = [];
+  state.visitSeq += 1; // jawaban antrean yang masih di jalan diabaikan
+  state.visitAfterPatient = false;
+  state.pendingVisitMove = null;
+  state.arrivePatients = [];
+  setVisitMessage('');
+  renderVisits();
   resetRecordForm(); // isian milik pengguna sebelumnya tidak terbawa ke akun berikutnya
   renderDashboard();
   renderPatients();
@@ -458,6 +473,7 @@ function switchTab(tabName) {
   if (targetPanel) targetPanel.classList.remove('hidden');
   if (targetBtn) targetBtn.classList.add('tab-active');
   if (tabName === 'pengguna' && isAdmin()) loadUsers();
+  if (tabName === 'dashboard' && state.user) loadVisits({ silent: true });
 }
 
 function openModal(id) {
@@ -517,6 +533,7 @@ async function refreshAll(searchRec = '', searchPat = '') {
     syncTerapisOptions();
     renderPatients();
     renderRecords();
+    await loadVisits();
   } catch (err) {
     updateConnectionBadge(false);
     showToast(err.message, 'error');
@@ -791,6 +808,7 @@ function setRecordFormMode(isEdit) {
   // origText juga diubah karena setLoadingButton() memulihkan teks dari sana
   $('btn-submit-record').textContent = submitText;
   $('btn-submit-record').dataset.origText = submitText;
+  $('btn-cancel-edit-record').textContent = 'Batal Edit';
   $('btn-cancel-edit-record').classList.toggle('hidden', !isEdit);
   $('rec-send-wa-label').classList.toggle('hidden', isEdit);
   if (isEdit) $('rec-send-wa').checked = false;
@@ -834,6 +852,7 @@ function resetRecordForm() {
   $('rec-tanggal').value = todayISO();
   state.editingRecordId = null;
   state.editingRecordPatient = null;
+  state.recordVisit = null;
   setRecordFormMode(false);
   renderPatientOptions();
   renderTerapisOptions(defaultTerapisName());
@@ -848,9 +867,11 @@ function setPatientFormMode(isEdit) {
 }
 
 // Buka modal pasien dalam mode tambah (form bersih)
-function openNewPatientModal() {
+// fromVisit === true hanya dari modal "Pasien Datang" (listener lain mengirim objek event)
+function openNewPatientModal(fromVisit) {
   $('form-patient').reset();
   state.editingPatientId = null;
+  state.visitAfterPatient = fromVisit === true;
   setPatientFormMode(false);
   openModal('modal-patient');
 }
@@ -858,6 +879,7 @@ function openNewPatientModal() {
 function startEditPatient(patId) {
   const p = state.patients.find(x => String(x.id) === String(patId));
   if (!p) return;
+  state.visitAfterPatient = false;
   $('form-patient').reset();
   $('pat-nama').value = p.nama || '';
   $('pat-wa').value = p.no_wa || '';
@@ -1048,6 +1070,256 @@ function renderTerapisOptions(selected) {
 function syncTerapisOptions() {
   const current = $('rec-terapis').value;
   renderTerapisOptions(state.editingRecordId ? current : (current || defaultTerapisName()));
+}
+
+// ---------------- Antrean Hari Ini (tampilan) ----------------
+const VISIT_COLUMN_CLASS = {
+  registrasi: 'border-t-nbc-yellow',
+  konsultasi: 'border-t-nbc-green',
+  terapi: 'border-t-nbc-dark',
+  selesai: 'border-t-slate-400'
+};
+
+function currentTab() {
+  const btn = document.querySelector('.tab-btn.tab-active');
+  return btn ? btn.dataset.tab : '';
+}
+
+function findVisit(id) {
+  return state.visits.find(v => String(v.id) === String(id));
+}
+
+function setVisitMessage(msg) {
+  const box = $('visit-message');
+  box.textContent = msg || '';
+  box.classList.toggle('hidden', !msg);
+}
+
+function renderVisitCard(v) {
+  const { prev, next } = visitNeighbors(v.status);
+  const id = escapeHtml(v.id);
+  const info = [v.no_rm, `datang ${formatTimeId(v.jam_registrasi || v.created_at)}`, v.terapis].filter(Boolean);
+  const btnBase = 'px-2 py-1 rounded-md text-[11px] font-semibold transition';
+  const buttons = [];
+  if (prev) buttons.push(`<button type="button" data-action="visit-move" data-id="${id}" data-to="${prev}" class="${btnBase} border border-slate-300 text-slate-600 hover:bg-slate-50">← Kembali</button>`);
+  if (next) buttons.push(`<button type="button" data-action="visit-move" data-id="${id}" data-to="${next}" class="${btnBase} bg-nbc-green text-white hover:bg-nbc-dark">${escapeHtml(VISIT_LABEL[next])} →</button>`);
+  if (v.record_id) {
+    buttons.push(`<button type="button" data-action="detail-record" data-id="${escapeHtml(v.record_id)}" class="${btnBase} border border-nbc-green text-nbc-green hover:bg-green-50">Lihat RM</button>`);
+  } else if (v.status === 'konsultasi' || v.status === 'terapi') {
+    buttons.push(`<button type="button" data-action="visit-record" data-id="${id}" class="${btnBase} border border-nbc-green text-nbc-green hover:bg-green-50">Isi RM</button>`);
+  }
+  if (isAdmin()) buttons.push(`<button type="button" data-action="visit-delete" data-id="${id}" class="${btnBase} text-nbc-red hover:bg-red-50">Hapus</button>`);
+  return `
+    <div class="rounded-lg border border-slate-200 bg-white p-2.5 space-y-1.5">
+      <p class="font-semibold text-sm text-slate-900 truncate">${escapeHtml(v.nama_pasien)}</p>
+      <p class="text-[11px] text-slate-500">${info.map(escapeHtml).join(' • ')}</p>
+      <div class="flex flex-wrap gap-1">${buttons.join('')}</div>
+    </div>`;
+}
+
+function renderVisits() {
+  const groups = groupVisits(state.visits);
+  $('visit-board').innerHTML = VISIT_STEPS.map(step => `
+    <div class="rounded-lg bg-white border border-slate-200 border-t-4 ${VISIT_COLUMN_CLASS[step]} p-2 space-y-2 min-h-[6rem]">
+      <p class="text-xs font-bold text-slate-700 flex items-center justify-between">
+        <span>${escapeHtml(VISIT_LABEL[step])}</span>
+        <span class="px-2 py-0.5 rounded-full bg-slate-100 text-slate-600">${groups[step].length}</span>
+      </p>
+      ${groups[step].length ? groups[step].map(renderVisitCard).join('') : '<p class="text-[11px] text-slate-400 text-center py-3">Kosong</p>'}
+    </div>`).join('');
+}
+
+// silent: dipakai polling, galat tidak memunculkan toast berulang
+async function loadVisits({ silent = false } = {}) {
+  if (!state.user || !isConfigured()) return;
+  const seq = ++state.visitSeq;
+  try {
+    const res = await apiGet({ action: 'list_visits' });
+    // Abaikan jawaban usang: ada muatan lebih baru, aksi sedang berjalan, atau sudah keluar
+    if (seq !== state.visitSeq || state.visitBusy || !state.user) return;
+    if (!res.ok) throw new Error(res.error || 'Gagal memuat antrean.');
+    state.visits = res.data || [];
+    setVisitMessage('');
+    $('visit-updated').textContent = `Diperbarui ${formatTimeId(new Date().toISOString())} • otomatis tiap 30 detik.`;
+    renderVisits();
+    renderArriveResults();
+  } catch (err) {
+    if (seq !== state.visitSeq) return;
+    setVisitMessage(err.message);
+    if (!silent) showToast(err.message, 'error');
+  }
+}
+
+async function runVisitAction(btn, loadingText, fn) {
+  if (state.visitBusy) return;
+  state.visitBusy = true;
+  setLoadingButton(btn, true, loadingText);
+  try {
+    await fn();
+  } catch (err) {
+    showToast(err.message, 'error');
+  } finally {
+    setLoadingButton(btn, false);
+    state.visitBusy = false;
+  }
+  await loadVisits({ silent: true });
+}
+
+function createVisit(patientId, btn) {
+  return runVisitAction(btn, 'Memasukkan...', async () => {
+    const res = await apiPost({ action: 'create_visit', patient_id: patientId });
+    if (!res.ok) throw new Error(res.error || 'Gagal memasukkan pasien ke antrean.');
+    state.visits.push(res.data);
+    renderVisits();
+    closeModal('modal-visit-arrive');
+    switchTab('dashboard');
+    showToast(`${res.data.nama_pasien} masuk antrean (Registrasi).`);
+  });
+}
+
+function moveVisit(id, to, btn, terapis = '') {
+  const v = findVisit(id);
+  if (!v) return Promise.resolve();
+  return runVisitAction(btn, 'Memproses...', async () => {
+    const res = await apiPost({ action: 'move_visit', id: v.id, from: v.status, to, terapis });
+    if (res.code === 'CONFLICT') {
+      // Pilihan terapis tidak berlaku lagi untuk status yang sudah berubah
+      closeModal('modal-visit-terapis');
+      showToast(res.error, 'warning');
+      return;
+    }
+    if (!res.ok) throw new Error(res.error || 'Gagal mengubah status.');
+    Object.assign(v, res.data);
+    renderVisits();
+    closeModal('modal-visit-terapis');
+  });
+}
+
+// Registrasi → Konsultasi: pilih terapis dulu
+function openVisitTerapisModal(id) {
+  const v = findVisit(id);
+  if (!v) return;
+  state.pendingVisitMove = v.id;
+  $('visit-terapis-patient').textContent = `${v.nama_pasien} (${v.no_rm})`;
+  const want = v.terapis || defaultTerapisName();
+  const names = state.terapis.map(t => t.nama);
+  if (want && !names.includes(want)) names.unshift(want);
+  $('visit-terapis-select').innerHTML = '<option value="">-- Belum ditentukan --</option>' +
+    names.map(n => `<option value="${escapeHtml(n)}">${escapeHtml(n)}</option>`).join('');
+  $('visit-terapis-select').value = want;
+  openModal('modal-visit-terapis');
+}
+
+function handleVisitMove(id, to, btn) {
+  const v = findVisit(id);
+  if (!v) return;
+  if (v.status === 'registrasi' && to === 'konsultasi') {
+    openVisitTerapisModal(id);
+    return;
+  }
+  moveVisit(id, to, btn);
+}
+
+function handleVisitDelete(id, btn) {
+  const v = findVisit(id);
+  if (!v || !confirm(`Hapus ${v.nama_pasien} dari antrean hari ini?`)) return;
+  runVisitAction(btn, 'Menghapus...', async () => {
+    const res = await apiPost({ action: 'delete_visit', id: v.id });
+    if (!res.ok) throw new Error(res.error || 'Gagal menghapus kunjungan.');
+    state.visits = state.visits.filter(x => x !== v);
+    renderVisits();
+    showToast('Kunjungan dihapus dari antrean.');
+  });
+}
+
+// Buka form RM untuk pasien di antrean; RM yang disimpan menutup kunjungan ini
+async function startRecordFromVisit(id, btn) {
+  const v = findVisit(id);
+  if (!v) return;
+  setLoadingButton(btn, true, 'Membuka...');
+  try {
+    let pat = state.patients.find(p => String(p.id) === String(v.patient_id));
+    if (!pat) {
+      // Pasien mungkin tidak ada di daftar yang sedang terfilter / terbatas
+      const res = await apiGet({ action: 'list_patients', q: v.no_rm || v.nama_pasien });
+      pat = res.ok ? (res.data || []).find(p => String(p.id) === String(v.patient_id)) : null;
+    }
+    resetRecordForm();
+    state.editingRecordPatient = pat || {
+      id: v.patient_id, nama: v.nama_pasien, no_rm: v.no_rm, no_wa: '', riwayat_alergi: ''
+    };
+    state.recordVisit = { id: v.id, patient_id: v.patient_id };
+    renderPatientOptions(v.patient_id);
+    renderTerapisOptions(v.terapis || defaultTerapisName());
+    $('rec-form-title').textContent = `Input Rekam Medis (dari antrean: ${v.nama_pasien})`;
+    $('btn-cancel-edit-record').textContent = 'Batal';
+    $('btn-cancel-edit-record').classList.remove('hidden');
+    updateAllergyNotice();
+    switchTab('input');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  } catch (err) {
+    showToast(err.message, 'error');
+  } finally {
+    setLoadingButton(btn, false);
+  }
+}
+
+// ---- Modal Pasien Datang ----
+function renderArriveResults() {
+  const box = $('arrive-results');
+  if (!box) return;
+  const list = state.arrivePatients.slice(0, 30);
+  if (!list.length) {
+    box.innerHTML = '<p class="p-4 text-slate-400 text-center text-xs">Pasien tidak ditemukan.</p>';
+    return;
+  }
+  const active = new Set(state.visits.filter(v => v.status !== 'selesai').map(v => String(v.patient_id)));
+  box.innerHTML = list.map(p => {
+    const inQueue = active.has(String(p.id));
+    const action = inQueue
+      ? '<span class="text-[11px] font-semibold text-slate-400">Sudah di antrean</span>'
+      : `<button type="button" data-action="visit-create" data-id="${escapeHtml(p.id)}" class="px-3 py-1.5 rounded-lg bg-nbc-green text-white text-xs font-bold hover:bg-nbc-dark">Masukkan</button>`;
+    return `
+      <div class="px-3 py-2 flex items-center justify-between gap-3">
+        <div class="min-w-0">
+          <p class="font-semibold text-slate-900 truncate">${escapeHtml(p.nama)}</p>
+          <p class="text-[11px] text-slate-500">${escapeHtml(p.no_rm)} • ${escapeHtml(p.no_wa || '-')}</p>
+        </div>
+        <div class="shrink-0">${action}</div>
+      </div>`;
+  }).join('');
+}
+
+async function searchArrivePatients() {
+  const q = $('arrive-search').value.trim();
+  const seq = ++state.arriveSeq;
+  try {
+    const res = await apiGet({ action: 'list_patients', q });
+    if (seq !== state.arriveSeq) return;
+    if (!res.ok) throw new Error(res.error || 'Gagal mencari pasien.');
+    state.arrivePatients = res.data || [];
+    renderArriveResults();
+  } catch (err) {
+    showToast(err.message, 'error');
+  }
+}
+
+function openArriveModal() {
+  $('arrive-search').value = '';
+  state.arrivePatients = state.patients.slice();
+  renderArriveResults();
+  openModal('modal-visit-arrive');
+  $('arrive-search').focus();
+}
+
+function pollVisits() {
+  const go = shouldPollVisits({
+    loggedIn: !!state.user && isConfigured(),
+    visible: document.visibilityState === 'visible',
+    tab: currentTab(),
+    busy: state.visitBusy
+  });
+  if (go) loadVisits({ silent: true });
 }
 
 // ---------------- Import Pasien (tampilan) ----------------
@@ -1306,6 +1578,10 @@ async function handlePatientSubmit(e) {
     e.target.reset();
     closeModal('modal-patient');
     showToast(`Pasien ${created.nama} (${created.no_rm}) tersimpan.`);
+    if (state.visitAfterPatient) {
+      state.visitAfterPatient = false;
+      await createVisit(created.id, null);
+    }
   } catch (err) {
     showToast(err.message, 'error');
   } finally {
@@ -1382,7 +1658,10 @@ async function handleRecordSubmit(e) {
     }
 
     const waMessage = sendWa ? buildWaMessage(data) : '';
-    const res = await apiPost({ action: 'create_record', sendWa, waMessage, data });
+    // Tautkan ke antrean hanya bila pasien yang dipilih masih pasien kunjungan tsb
+    const visit = state.recordVisit;
+    const visitId = visit && String(pat.id) === String(visit.patient_id) ? visit.id : '';
+    const res = await apiPost({ action: 'create_record', sendWa, waMessage, data, visit_id: visitId });
     if (!res.ok) throw new Error(res.error || 'Gagal menyimpan rekam medis.');
 
     if (sendWa && res.waResult && res.waResult.skipped) {
@@ -1395,7 +1674,7 @@ async function handleRecordSubmit(e) {
 
     resetRecordForm();
     await refreshAll();
-    switchTab('riwayat');
+    switchTab(visitId ? 'dashboard' : 'riwayat');
   } catch (err) {
     showToast(err.message, 'error');
   } finally {
@@ -1489,7 +1768,7 @@ document.addEventListener('DOMContentLoaded', () => {
   $('btn-quick-new-patient').addEventListener('click', openNewPatientModal);
   $('btn-modal-patient-inline').addEventListener('click', openNewPatientModal);
   $('btn-quick-new-record').addEventListener('click', () => {
-    if (state.editingRecordId) resetRecordForm();
+    if (state.editingRecordId || state.recordVisit) resetRecordForm();
     switchTab('input');
   });
   $('btn-refresh').addEventListener('click', () => refreshAll($('search-records').value.trim(), $('search-patients').value.trim()));
@@ -1497,9 +1776,32 @@ document.addEventListener('DOMContentLoaded', () => {
   $('btn-close-print').addEventListener('click', () => closeModal('print-area'));
   $('btn-test-ping').addEventListener('click', handleTestPing);
   $('btn-cancel-edit-record').addEventListener('click', () => {
+    const fromVisit = !!state.recordVisit;
     resetRecordForm();
-    switchTab('riwayat');
+    switchTab(fromVisit ? 'dashboard' : 'riwayat');
   });
+
+  // Antrean hari ini
+  $('btn-visit-arrive').addEventListener('click', openArriveModal);
+  $('btn-visit-refresh').addEventListener('click', (e) => {
+    const btn = e.currentTarget;
+    setLoadingButton(btn, true, 'Memuat...');
+    loadVisits().finally(() => setLoadingButton(btn, false));
+  });
+  $('btn-arrive-new-patient').addEventListener('click', () => {
+    closeModal('modal-visit-arrive');
+    openNewPatientModal(true);
+  });
+  let arriveTimer = null;
+  $('arrive-search').addEventListener('input', () => {
+    clearTimeout(arriveTimer);
+    arriveTimer = setTimeout(searchArrivePatients, 350);
+  });
+  $('btn-visit-terapis-ok').addEventListener('click', (e) => {
+    if (state.pendingVisitMove) moveVisit(state.pendingVisitMove, 'konsultasi', e.currentTarget, $('visit-terapis-select').value);
+  });
+  setInterval(pollVisits, VISIT_POLL_MS);
+  document.addEventListener('visibilitychange', pollVisits);
 
   document.querySelectorAll('[data-close-modal]').forEach(btn => {
     btn.addEventListener('click', () => closeModal(btn.dataset.closeModal));
@@ -1573,7 +1875,11 @@ document.addEventListener('DOMContentLoaded', () => {
   document.addEventListener('click', (e) => {
     const btn = e.target.closest('[data-action]');
     if (!btn) return;
-    const { action, id } = btn.dataset;
+    const { action, id, to } = btn.dataset;
+    if (action === 'visit-move') handleVisitMove(id, to, btn);
+    if (action === 'visit-delete') handleVisitDelete(id, btn);
+    if (action === 'visit-record') startRecordFromVisit(id, btn);
+    if (action === 'visit-create') createVisit(id, btn);
     if (action === 'detail-record') openRecordPrint(id);
     if (action === 'send-wa') handleSendWaForRecord(id);
     if (action === 'delete-record') handleDeleteRecord(id);
@@ -1584,7 +1890,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (action === 'toggle-user') handleToggleUser(id);
     if (action === 'new-rm-for-patient') {
       // Keluar dari mode edit dulu agar RM baru tidak menimpa RM yang sedang diedit
-      if (state.editingRecordId) resetRecordForm();
+      if (state.editingRecordId || state.recordVisit) resetRecordForm();
       renderPatientOptions(id);
       switchTab('input');
     }

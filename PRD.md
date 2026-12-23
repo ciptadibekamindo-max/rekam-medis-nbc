@@ -24,6 +24,10 @@
 ### Tabel pengguna (Sheet: `Pengguna`)
 `id`, `created_at`, `nama`, `username` (unik, huruf kecil), `pin_salt`, `pin_hash` (`sha256:<hex>`, PIN asli tidak disimpan), `role` (`admin`/`terapis`), `jenis` (`tetap`/`freelance`), `no_wa`, `tampil_terapis` (muncul di dropdown terapis), `aktif`.
 
+### Antrean kunjungan (Sheet: `Kunjungan`, hanya mode Google Sheets)
+`id`, `created_at`, `tanggal` (teks `yyyy-MM-dd` WIB), `patient_id`, `no_rm` (teks), `nama_pasien`, `status` (`registrasi` → `konsultasi` → `terapi` → `selesai`), `terapis`, `record_id`, `jam_registrasi`, `jam_konsultasi`, `jam_terapi`, `jam_selesai`, `diubah_oleh` (nama petugas terakhir).
+- Satu baris per kedatangan. Dashboard hanya menampilkan kunjungan hari ini; data hari sebelumnya tetap tersimpan.
+
 ## 4. Kontrak Endpoint REST API (`Code.gs`)
 - Semua aksi selain `ping` dan `login` wajib mengirim `token` sesi. Token tidak valid/kedaluwarsa → `{ ok: false, code: "AUTH" }`; aksi khusus admin oleh terapis → `{ ok: false, code: "FORBIDDEN" }`.
 - `POST { action: "login", username, pin }` → `{ ok, data: { token, expiresAt, user } }` (sesi 7 hari; tiap 5x PIN salah berturut-turut → dikunci bertahap 15 menit, 1 jam, lalu 24 jam; reset PIN oleh admin membuka kunci).
@@ -38,7 +42,12 @@
 - `GET ?action=list_records&patient_id=...&q=...&token=...` → riwayat rekam medis (terbaru di atas).
 - `POST { action: "create_patient", token, data }` → simpan pasien baru & generate `no_rm` 6 digit berikutnya.
 - `POST { action: "import_patients", token, rows, dryRun }` (admin, mode Sheets) → import pasien dari Excel. `dryRun: true` hanya memeriksa (maks 5000 baris); simpan maks 500 baris per kiriman. Hasil per baris `ok`/`skip`/`error`. Ganda: No RM sama, atau (tanpa No RM) nama + WA sama. WA boleh kosong saat import.
-- `POST { action: "create_record", token, sendWa, data }` → simpan rekam medis & opsional kirim ringkasan ke WhatsApp pasien.
+- `POST { action: "create_record", token, sendWa, data, visit_id? }` → simpan rekam medis & opsional kirim ringkasan ke WhatsApp pasien. Bila `visit_id` diisi (mode Sheets), kunjungan itu menjadi `selesai` dan `record_id` terisi.
+- `GET ?action=list_visits&tanggal=...&token=...` (mode Sheets) → antrean tanggal itu (default hari ini WIB), urut jam datang.
+- `POST { action: "create_visit", token, patient_id }` → pasien masuk antrean (status `registrasi`). Ditolak bila pasien itu masih punya kunjungan hari ini yang belum `selesai`.
+- `POST { action: "move_visit", token, id, from, to, terapis? }` → pindah satu tahap maju/mundur. `from` = status yang dilihat petugas; bila status di server sudah berbeda → `{ ok: false, code: "CONFLICT" }`. Maju mengisi `jam_<to>`; mundur mengosongkan `jam_<from>`.
+- `POST { action: "delete_visit", token, id }` (admin) → hapus kunjungan dari antrean (mis. pasien batal).
+- Frontend menyegarkan antrean otomatis tiap 30 detik selama tab Dashboard terbuka dan halaman terlihat.
 - `POST { action: "notify_wa", token, target, message, recordId }` → kirim notifikasi/pengingat kontrol via API WhatsApp.
 - `POST { action: "delete_record", token, id }` (admin) → hapus data rekam medis berdasarkan ID.
 - `POST { action: "update_patient", token, id, data }` → perbarui data pasien (`no_rm`, `id`, `created_at` tetap); `nama` & `no_wa` baru ikut disalin ke `nama_pasien` & `no_wa` semua rekam medis pasien tersebut. Respons: `{ ok, data, recordsUpdated }`.
