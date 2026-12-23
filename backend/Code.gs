@@ -147,6 +147,95 @@ function forbiddenError_() {
   return jsonResponse_({ ok: false, code: 'FORBIDDEN', error: 'Hanya admin yang boleh melakukan ini.' });
 }
 
+const USERNAME_RE = /^[a-z0-9._]{3,30}$/;
+const PIN_RE = /^\d{6}$/;
+
+// Validasi data pengguna; mengembalikan pesan error atau '' bila valid
+function validateUser_(u, users) {
+  if (!String(u.nama || '').trim()) return 'Nama wajib diisi.';
+  if (!USERNAME_RE.test(u.username)) {
+    return 'Nama pengguna 3–30 karakter: huruf kecil, angka, titik, atau garis bawah.';
+  }
+  if (users.some(x => x.username === u.username && String(x.id) !== String(u.id))) {
+    return 'Nama pengguna sudah dipakai.';
+  }
+  return '';
+}
+
+function countActiveAdmins_(users) {
+  return users.filter(u => u.role === 'admin' && u.aktif).length;
+}
+
+function handleCreateUser_(body) {
+  const d = body.data || {};
+  const users = listUsersRaw_();
+  const role = d.role === 'admin' ? 'admin' : 'terapis';
+  const u = {
+    id: Utilities.getUuid(),
+    created_at: new Date().toISOString(),
+    nama: String(d.nama || '').trim(),
+    username: normUsername_(d.username),
+    role: role,
+    jenis: d.jenis === 'freelance' ? 'freelance' : 'tetap',
+    no_wa: normalizePhone_(d.no_wa),
+    tampil_terapis: d.tampil_terapis === undefined ? role === 'terapis' : toBool_(d.tampil_terapis),
+    aktif: true
+  };
+  const err = validateUser_(u, users);
+  if (err) return jsonResponse_({ ok: false, error: err });
+  const pin = String(d.pin || '').trim();
+  if (!PIN_RE.test(pin)) return jsonResponse_({ ok: false, error: 'PIN harus 6 digit angka.' });
+  u.pin_salt = Utilities.getUuid();
+  u.pin_hash = hashPin_(pin, u.pin_salt);
+  appendObjectToSheet_('Pengguna', USER_HEADERS, u);
+  return jsonResponse_({ ok: true, data: publicUser_(u) });
+}
+
+function handleUpdateUser_(body) {
+  const d = body.data || {};
+  const users = listUsersRaw_();
+  const current = users.find(u => String(u.id) === String(body.id));
+  if (!current) return jsonResponse_({ ok: false, error: 'Pengguna tidak ditemukan.' });
+
+  const merged = Object.assign({}, current);
+  if (d.nama !== undefined) merged.nama = String(d.nama).trim();
+  if (d.username !== undefined) merged.username = normUsername_(d.username);
+  if (d.role !== undefined) merged.role = d.role === 'admin' ? 'admin' : 'terapis';
+  if (d.jenis !== undefined) merged.jenis = d.jenis === 'freelance' ? 'freelance' : 'tetap';
+  if (d.no_wa !== undefined) merged.no_wa = normalizePhone_(d.no_wa);
+  if (d.tampil_terapis !== undefined) merged.tampil_terapis = toBool_(d.tampil_terapis);
+  if (d.aktif !== undefined) merged.aktif = toBool_(d.aktif);
+
+  const err = validateUser_(merged, users);
+  if (err) return jsonResponse_({ ok: false, error: err });
+  const after = users.map(u => (String(u.id) === String(merged.id) ? merged : u));
+  if (countActiveAdmins_(after) === 0) {
+    return jsonResponse_({ ok: false, error: 'Harus ada minimal satu admin aktif.' });
+  }
+  updateSheetRowById_('Pengguna', USER_HEADERS, merged.id, {
+    nama: merged.nama,
+    username: merged.username,
+    role: merged.role,
+    jenis: merged.jenis,
+    no_wa: merged.no_wa,
+    tampil_terapis: merged.tampil_terapis,
+    aktif: merged.aktif
+  });
+  if (!merged.aktif) purgeSessions_(merged.id);
+  return jsonResponse_({ ok: true, data: publicUser_(merged) });
+}
+
+function handleResetPin_(body) {
+  const pin = String(body.pin || '').trim();
+  if (!PIN_RE.test(pin)) return jsonResponse_({ ok: false, error: 'PIN harus 6 digit angka.' });
+  const user = listUsersRaw_().find(u => String(u.id) === String(body.id));
+  if (!user) return jsonResponse_({ ok: false, error: 'Pengguna tidak ditemukan.' });
+  const salt = Utilities.getUuid();
+  updateSheetRowById_('Pengguna', USER_HEADERS, user.id, { pin_salt: salt, pin_hash: hashPin_(pin, salt) });
+  purgeSessions_(user.id);
+  return jsonResponse_({ ok: true });
+}
+
 function handleLogin_(body) {
   const username = normUsername_(body.username);
   const pin = String(body.pin || '').trim();
@@ -521,6 +610,16 @@ function doGet(e) {
     if (action === 'me') {
       return jsonResponse_({ ok: true, data: user });
     }
+    if (action === 'list_terapis') {
+      const terapis = listUsersRaw_()
+        .filter(u => u.aktif && u.tampil_terapis)
+        .map(u => ({ id: u.id, nama: String(u.nama || ''), jenis: String(u.jenis || '') }));
+      return jsonResponse_({ ok: true, data: terapis });
+    }
+    if (action === 'list_users') {
+      if (user.role !== 'admin') return forbiddenError_();
+      return jsonResponse_({ ok: true, data: listUsersRaw_().map(publicUser_) });
+    }
     if (action === 'dashboard') {
       return jsonResponse_({ ok: true, data: getDashboard_() });
     }
@@ -553,6 +652,13 @@ function doPost(e) {
       if (user.id !== 'legacy') scriptProps_().deleteProperty(`sess_${String(body.token).trim()}`);
       return jsonResponse_({ ok: true });
     }
+
+    // Aksi khusus admin
+    const ADMIN_ACTIONS = ['create_user', 'update_user', 'reset_pin', 'delete_record'];
+    if (ADMIN_ACTIONS.indexOf(action) >= 0 && user.role !== 'admin') return forbiddenError_();
+    if (action === 'create_user') return handleCreateUser_(body);
+    if (action === 'update_user') return handleUpdateUser_(body);
+    if (action === 'reset_pin') return handleResetPin_(body);
 
     const mode = getDbMode_();
 
