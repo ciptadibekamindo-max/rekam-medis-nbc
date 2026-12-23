@@ -280,9 +280,14 @@ function buildRecordFields_(d) {
   };
 }
 
-// Nilai cek darah: teks rapi, koma desimal diganti titik ("5,6" → "5.6")
+// Nilai cek darah: koma desimal diganti titik ("5,6" → 5.6). Angka dikembalikan
+// sebagai Number agar Sheets tidak menafsirkan teks menurut locale (mis. "12.5"
+// dibaca sebagai tanggal di locale Indonesia). Selain angka tetap teks; kosong → ''.
 function cleanLabValue_(v) {
-  return String(v === undefined || v === null ? '' : v).trim().replace(',', '.');
+  const s = String(v === undefined || v === null ? '' : v).trim().replace(',', '.');
+  if (!s) return '';
+  const n = Number(s);
+  return Number.isFinite(n) ? n : s;
 }
 
 function listPatients_(q) {

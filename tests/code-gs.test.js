@@ -211,7 +211,7 @@ test('create_record pada sheet lama 23 kolom menambah 5 kolom lab di kanan', () 
   assert.deepEqual(sheet[0], RECORD_HEADERS.concat(LAB_HEADERS));
   assert.deepEqual(sheet[1].slice(0, RECORD_HEADERS.length), oldRow);
   const row = rowObj(sheet[0], sheet[2]);
-  assert.equal(row.lab_gula_darah, '210');
+  assert.strictEqual(row.lab_gula_darah, 210);
   assert.equal(row.lab_gula_jenis, 'sewaktu');
   assert.equal(row.keluhan_utama, 'baru');
 });
@@ -223,7 +223,7 @@ test('create_record menulis berdasarkan header aktual', () => {
   assert.equal(res.ok, true, res.error);
   const row = rowObj(shuffled, gas.sheet('RekamMedis')[1]);
   assert.equal(row.keluhan_utama, 'baru');
-  assert.equal(row.lab_kolesterol, '245');
+  assert.strictEqual(row.lab_kolesterol, 245);
   assert.equal(row.terapis, 'Budi');
 });
 
@@ -234,8 +234,8 @@ test('update_record mengisi kolom lab dan menambah kolom bila belum ada', () => 
   const sheet = gas.sheet('RekamMedis');
   assert.deepEqual(sheet[0], RECORD_HEADERS.concat(LAB_HEADERS));
   const row = rowObj(sheet[0], sheet[1]);
-  assert.equal(row.lab_hemoglobin, '11.5');
-  assert.equal(row.lab_asam_urat, '7.5');
+  assert.strictEqual(row.lab_hemoglobin, 11.5);
+  assert.strictEqual(row.lab_asam_urat, 7.5);
   assert.equal(row.id, 'rec-1');
 });
 
@@ -246,5 +246,27 @@ test('lab_gula_jenis hanya sewaktu/puasa/2jpp dan kosong bila gula kosong', () =
   gas.post({ action: 'create_record', token: 't', data: editData({ lab_gula_darah: ' 130 ', lab_gula_jenis: '2jpp' }) });
   const sheet = gas.sheet('RekamMedis');
   const rows = sheet.slice(1).map(r => rowObj(sheet[0], r));
-  assert.deepEqual(rows.map(r => [r.lab_gula_darah, r.lab_gula_jenis]), [['95', ''], ['', ''], ['130', '2jpp']]);
+  assert.deepEqual(rows.map(r => [r.lab_gula_darah, r.lab_gula_jenis]), [[95, ''], ['', ''], [130, '2jpp']]);
+});
+
+test('nilai cek darah disimpan sebagai angka (aman dari locale Sheets)', () => {
+  const gas = loadGas({ sheets: { RekamMedis: [RECORD_HEADERS.concat(LAB_HEADERS)] } });
+  const res = gas.post({ action: 'create_record', token: 't', data: editData({ lab_gula_darah: '130', lab_gula_jenis: 'puasa', lab_asam_urat: '5,6', lab_kolesterol: ' 245 ', lab_hemoglobin: '12.5' }) });
+  assert.equal(res.ok, true, res.error);
+  const sheet = gas.sheet('RekamMedis');
+  const row = rowObj(sheet[0], sheet[1]);
+  assert.strictEqual(row.lab_gula_darah, 130);
+  assert.strictEqual(row.lab_asam_urat, 5.6);
+  assert.strictEqual(row.lab_kolesterol, 245);
+  assert.strictEqual(row.lab_hemoglobin, 12.5);
+  assert.strictEqual(row.lab_gula_jenis, 'puasa');
+});
+
+test('nilai cek darah bukan angka tetap disimpan sebagai teks', () => {
+  const gas = loadGas({ sheets: { RekamMedis: [RECORD_HEADERS.concat(LAB_HEADERS)] } });
+  gas.post({ action: 'create_record', token: 't', data: editData({ lab_hemoglobin: 'hemolisis', lab_kolesterol: '' }) });
+  const sheet = gas.sheet('RekamMedis');
+  const row = rowObj(sheet[0], sheet[1]);
+  assert.strictEqual(row.lab_hemoglobin, 'hemolisis');
+  assert.strictEqual(row.lab_kolesterol, '');
 });
