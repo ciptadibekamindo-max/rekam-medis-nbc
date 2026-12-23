@@ -368,7 +368,7 @@ function maxNumericRm_(patients) {
   let max = 0;
   patients.forEach(p => {
     const r = normRm_(p.no_rm);
-    if (/^\d+$/.test(r)) max = Math.max(max, Number(r));
+    if (/^\d{6}$/.test(r)) max = Math.max(max, Number(r));
   });
   return max;
 }
@@ -376,14 +376,6 @@ function maxNumericRm_(patients) {
 // Nomor RM berikutnya: RM angka terbesar + 1 (6 digit)
 function nextNoRm_(patients) {
   return String(maxNumericRm_(patients) + 1).padStart(6, '0');
-}
-
-// Kolom no_rm berformat teks agar nol di depan tidak dihapus Sheets
-function formatPatientSheet_() {
-  const sheet = getOrCreateSheet_('Pasien', PATIENT_HEADERS);
-  const head = ensureHeaders_(sheet, PATIENT_HEADERS);
-  const col = head.indexOf('no_rm') + 1;
-  if (col > 0) sheet.getRange(1, col, sheet.getMaxRows(), 1).setNumberFormat('@');
 }
 
 // Kunci pasien ganda tanpa No RM: nama (tanpa beda huruf/spasi) + WA
@@ -408,6 +400,12 @@ function handleImportPatients_(body) {
 
   const existing = sheetToObjects_('Pasien', PATIENT_HEADERS);
   const rmTaken = new Set(existing.map(p => normRm_(p.no_rm)).filter(Boolean));
+  const rmOwner = new Map(existing.map(p => [normRm_(p.no_rm), String(p.nama || '')]));
+  // Pasien bernomor non-angka (mis. NBC-…) dicari lewat nama + WA
+  const legacyByKey = new Map(existing.filter(p => !/^\d{6}$/.test(normRm_(p.no_rm)))
+    .map(p => [patientDupKey_(p.nama, p.no_wa), normRm_(p.no_rm)]));
+  const sameName = (a, b) => String(a || '').toLowerCase().replace(/\s+/g, ' ').trim() ===
+    String(b || '').toLowerCase().replace(/\s+/g, ' ').trim();
   const keyTaken = new Set(existing.map(p => patientDupKey_(p.nama, p.no_wa)));
   const rmInFile = new Set();
   const keyInFile = new Set();
@@ -432,14 +430,20 @@ function handleImportPatients_(body) {
     const key = patientDupKey_(nama, wa);
     let rm = x.rm;
     if (rm) {
+      if (/^\d+$/.test(rm) && rm.length > 6) return done('error', 'No RM angka maksimal 6 digit.');
       if (rmInFile.has(rm)) return done('skip', 'No RM ganda di file.');
-      if (rmTaken.has(rm)) return done('skip', 'No RM sudah terdaftar.');
+      if (rmOwner.has(rm)) {
+        const owner = rmOwner.get(rm);
+        if (sameName(owner, nama)) return done('skip', 'No RM sudah terdaftar.');
+        return done('error', `No RM ${rm} sudah dipakai pasien lain (${owner}).`);
+      }
+      if (legacyByKey.has(key)) return done('skip', `Sudah terdaftar dengan No RM ${legacyByKey.get(key)}.`);
     } else {
       if (keyInFile.has(key)) return done('skip', 'Nama + WA ganda di file.');
       if (keyTaken.has(key)) return done('skip', 'Nama + WA sudah terdaftar.');
       do { max += 1; rm = String(max).padStart(6, '0'); } while (rmTaken.has(rm));
     }
-    if (/^\d+$/.test(rm)) max = Math.max(max, Number(rm));
+    if (/^\d{6}$/.test(rm)) max = Math.max(max, Number(rm));
     rmTaken.add(rm);
     rmInFile.add(rm);
     keyInFile.add(key);
@@ -459,8 +463,7 @@ function handleImportPatients_(body) {
   });
 
   if (!body.dryRun && toWrite.length) {
-    formatPatientSheet_();
-    appendObjectsToSheet_('Pasien', PATIENT_HEADERS, toWrite);
+    appendObjectsToSheet_('Pasien', PATIENT_HEADERS, toWrite, ['no_rm']);
   }
   const counts = { ok: 0, skip: 0, error: 0 };
   results.forEach(r => { counts[r.status] += 1; });
@@ -523,13 +526,22 @@ function appendObjectToSheet_(name, headers, obj) {
   return obj;
 }
 
-// Tambah banyak baris sekaligus (satu kali tulis), berdasarkan header aktual
-function appendObjectsToSheet_(name, headers, objs) {
+// Tambah banyak baris sekaligus (satu kali tulis), berdasarkan header aktual.
+// Baris sheet ditambah bila kurang (getRange tidak menambah baris sendiri).
+// Kolom di `textCols` diformat teks dulu agar nol di depan (mis. No RM) tidak hilang.
+function appendObjectsToSheet_(name, headers, objs, textCols) {
   if (!objs.length) return;
   const sheet = getOrCreateSheet_(name, headers);
   const head = ensureHeaders_(sheet, headers);
   const rows = objs.map(o => head.map(h => (o[h] !== undefined && o[h] !== null ? o[h] : '')));
-  sheet.getRange(sheet.getLastRow() + 1, 1, rows.length, head.length).setValues(rows);
+  const start = sheet.getLastRow() + 1;
+  const need = start + rows.length - 1 - sheet.getMaxRows();
+  if (need > 0) sheet.insertRowsAfter(sheet.getMaxRows(), need);
+  (textCols || []).forEach(c => {
+    const idx = head.indexOf(c);
+    if (idx >= 0) sheet.getRange(start, idx + 1, rows.length, 1).setNumberFormat('@');
+  });
+  sheet.getRange(start, 1, rows.length, head.length).setValues(rows);
 }
 
 function updateSheetFieldById_(name, headers, id, field, value) {
@@ -856,8 +868,7 @@ function doPost(e) {
         const inserted = supabaseRequest_('patients', 'POST', row);
         return jsonResponse_({ ok: true, data: inserted[0] });
       }
-      formatPatientSheet_();
-      appendObjectToSheet_('Pasien', PATIENT_HEADERS, row);
+      appendObjectsToSheet_('Pasien', PATIENT_HEADERS, [row], ['no_rm']);
       return jsonResponse_({ ok: true, data: row });
     }
 

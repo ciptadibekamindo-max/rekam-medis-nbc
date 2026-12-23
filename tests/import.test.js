@@ -72,7 +72,7 @@ test('import menyimpan, melengkapi nol RM, dan merapikan WA', () => {
 test('RM yang sudah terdaftar dan RM ganda di file dilewati', () => {
   const gas = gasWithPatients([patientRow({ no_rm: '000007', nama: 'Lama' })]);
   const res = imp(gas, [
-    { no_rm: '7', nama: 'Orang Lain', no_wa: '0811111111' },
+    { no_rm: '7', nama: 'Lama', no_wa: '0811111111' },
     { no_rm: '000008', nama: 'Dua', no_wa: '' },
     { no_rm: '8', nama: 'Dua Lagi', no_wa: '' }
   ]);
@@ -155,4 +155,52 @@ test('pratinjau (dryRun) boleh sampai 5000 baris sekaligus', () => {
   assert.equal(res.data.results[1199].no_rm, '001200');
   const tooMany = Array.from({ length: 5001 }, (_, i) => ({ nama: 'P' + i }));
   assert.equal(imp(gas, tooMany, true).error, 'Maksimal 5000 baris per file.');
+});
+
+// ---------------- Perbaikan review akhir ----------------
+test('import tetap berhasil saat sheet Pasien hampir penuh (1000 baris)', () => {
+  const existing = Array.from({ length: 995 }, (_, i) => patientRow({ no_rm: String(i + 1).padStart(6, '0'), nama: 'Lama ' + i }));
+  const gas = gasWithPatients(existing);
+  const rows = Array.from({ length: 200 }, (_, i) => ({ nama: 'Baru ' + i, no_wa: '' }));
+  const res = imp(gas, rows);
+  assert.equal(res.ok, true, res.error);
+  assert.equal(res.data.counts.ok, 200);
+  assert.equal(gas.sheet('Pasien').length, 1 + 995 + 200);
+  // format teks diterapkan pada baris yang ditulis
+  assert.ok(gas.formats.some(f => f.sheet === 'Pasien' && f.col === 2 && f.format === '@' && f.row <= 997 && f.row + f.numRows - 1 >= 1196));
+});
+
+test('daftar pasien lewat form tetap berhasil saat sheet penuh', () => {
+  const existing = Array.from({ length: 999 }, (_, i) => patientRow({ no_rm: String(i + 1).padStart(6, '0'), nama: 'Lama ' + i }));
+  const gas = gasWithPatients(existing);
+  const r1 = gas.post({ action: 'create_patient', token: 't', data: { nama: 'A', no_wa: '0811' } });
+  const r2 = gas.post({ action: 'create_patient', token: 't', data: { nama: 'B', no_wa: '0812' } });
+  assert.equal(r1.ok, true, r1.error);
+  assert.equal(r2.ok, true, r2.error);
+  assert.equal(r2.data.no_rm, '001001');
+});
+
+test('No RM sama tapi nama berbeda → error, bukan dilewati diam-diam', () => {
+  const gas = gasWithPatients([patientRow({ no_rm: '000012', nama: 'Pasien Baru Form' })]);
+  const res = imp(gas, [{ no_rm: '12', nama: 'Pasien Lama Asli', no_wa: '' }, { no_rm: '000012', nama: 'pasien baru  form', no_wa: '' }]);
+  assert.equal(res.data.results[0].status, 'error');
+  assert.equal(res.data.results[0].message, 'No RM 000012 sudah dipakai pasien lain (Pasien Baru Form).');
+  assert.equal(res.data.results[1].status, 'skip');
+});
+
+test('pasien NBC-… yang sama (nama + WA) di file ber-No RM dilewati', () => {
+  const gas = gasWithPatients([patientRow({ no_rm: 'NBC-20261201-ABCD', nama: 'Siti', no_wa: '62811111111' })]);
+  const res = imp(gas, [{ no_rm: '000500', nama: 'Siti', no_wa: '0811111111' }]);
+  assert.equal(res.data.results[0].status, 'skip');
+  assert.equal(res.data.results[0].message, 'Sudah terdaftar dengan No RM NBC-20261201-ABCD.');
+});
+
+test('No RM angka lebih dari 6 digit ditolak dan tidak menggeser urutan', () => {
+  const gas = gasWithPatients([patientRow({ no_rm: '81234567890', nama: 'Salah Ketik' }), patientRow({ no_rm: '000010', nama: 'X' })]);
+  const res = imp(gas, [{ no_rm: '81234567899', nama: 'A', no_wa: '' }, { nama: 'B', no_wa: '' }]);
+  assert.equal(res.data.results[0].status, 'error');
+  assert.equal(res.data.results[0].message, 'No RM angka maksimal 6 digit.');
+  assert.equal(res.data.results[1].no_rm, '000011');
+  const p = gas.post({ action: 'create_patient', token: 't', data: { nama: 'C', no_wa: '0811' } });
+  assert.equal(p.data.no_rm, '000012');
 });

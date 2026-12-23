@@ -1114,7 +1114,12 @@ async function handleImportFile() {
   try {
     setImportStatus('Membaca file...');
     const XLSX = await loadSheetJs();
-    const wb = XLSX.read(await file.arrayBuffer(), { cellDates: true });
+    // CSV dibaca sebagai teks apa adanya: SheetJS menafsirkan "05/01/1985" sebagai
+    // bulan/hari (format Amerika), sedangkan aturan aplikasi memakai hari/bulan/tahun.
+    const isCsv = /\.csv$/i.test(file.name);
+    const wb = isCsv
+      ? XLSX.read(await file.text(), { type: 'string', raw: true })
+      : XLSX.read(await file.arrayBuffer(), { cellDates: true });
     const ws = wb.Sheets[wb.SheetNames[0]];
     const parsed = parseImportSheet(XLSX.utils.sheet_to_json(ws, { header: 1, raw: true, defval: '' }));
     if (parsed.error) throw new Error(parsed.error);

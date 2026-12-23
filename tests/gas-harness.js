@@ -8,20 +8,25 @@ const crypto = require('node:crypto');
 const CODE_PATH = path.join(__dirname, '..', 'backend', 'Code.gs');
 
 function makeSheet(data, name, formats) {
+  // Seperti GAS: sheet baru punya 1000 baris; getRange di luar batas melempar error
+  if (data.maxRows === undefined) data.maxRows = Math.max(1000, data.length);
   const ensureRow = (r) => { while (data.length < r) data.push([]); };
-  const range = (row, col, numRows = 1, numCols = 1) => ({
+  const range = (row, col, numRows = 1, numCols = 1) => {
+    if (row + numRows - 1 > data.maxRows) throw new Error('The coordinates of the range are outside the dimensions of the sheet.');
+    return {
     setValue(v) {
       ensureRow(row);
       data[row - 1][col - 1] = v;
     },
-    setNumberFormat(fmt) { if (formats) formats.push({ sheet: name, col, format: fmt }); return this; },
+    setNumberFormat(fmt) { if (formats) formats.push({ sheet: name, col, row, numRows, format: fmt }); return this; },
     setValues(vals) {
       for (let i = 0; i < numRows; i++) {
         ensureRow(row + i);
         for (let j = 0; j < numCols; j++) data[row - 1 + i][col - 1 + j] = vals[i][j];
       }
     }
-  });
+  };
+  };
   return {
     getDataRange: () => ({
       getValues: () => {
@@ -30,9 +35,10 @@ function makeSheet(data, name, formats) {
       }
     }),
     getRange: range,
-    getMaxRows: () => Math.max(data.length, 1000),
+    getMaxRows: () => data.maxRows,
+    insertRowsAfter: (after, n) => { data.maxRows += n; },
     getLastRow: () => data.length,
-    appendRow: (row) => { data.push(row.slice()); },
+    appendRow: (row) => { data.push(row.slice()); if (data.length > data.maxRows) data.maxRows = data.length; },
     deleteRow: (r) => { data.splice(r - 1, 1); }
   };
 }
