@@ -48,3 +48,11 @@ create index if not exists idx_records_patient on public.medical_records (patien
 -- semua akses hanya melewati Google Apps Script dengan sb_secret_...
 alter table public.patients enable row level security;
 alter table public.medical_records enable row level security;
+
+-- Migrasi untuk tabel yang sudah ada (fitur cek darah)
+alter table public.medical_records
+  add column if not exists lab_gula_darah text default '',
+  add column if not exists lab_gula_jenis text default '',
+  add column if not exists lab_asam_urat text default '',
+  add column if not exists lab_kolesterol text default '',
+  add column if not exists lab_hemoglobin text default '';

@@ -16,8 +16,12 @@ const RECORD_HEADERS = [
   'tcm_wang_lidah', 'tcm_wen_suara', 'tcm_wen_tanya', 'tcm_qie_nadi',
   'tcm_diferensiasi_sindrom', 'thibun_mizaj',
   'vital_tensi', 'vital_nadi_bpm', 'layanan', 'titik_terapi',
-  'resep_herbal', 'anjuran_edukasi', 'jadwal_kontrol', 'wa_terkirim'
+  'resep_herbal', 'anjuran_edukasi', 'jadwal_kontrol', 'wa_terkirim',
+  // Cek darah (opsional) — kolom baru selalu di ujung kanan
+  'lab_gula_darah', 'lab_gula_jenis', 'lab_asam_urat', 'lab_kolesterol', 'lab_hemoglobin'
 ];
+
+const LAB_GULA_JENIS = ['sewaktu', 'puasa', '2jpp'];
 
 function getProp_(key) {
   return (PropertiesService.getScriptProperties().getProperty(key) || '').trim();
@@ -93,9 +97,24 @@ function sheetToObjects_(name, headers) {
   });
 }
 
+// Pastikan semua `headers` ada di baris 1. Header yang belum ada ditambahkan
+// HANYA di ujung kanan (kolom lama tidak digeser). Mengembalikan header aktual.
+function ensureHeaders_(sheet, headers) {
+  const values = sheet.getDataRange().getValues();
+  const current = (values[0] || []).map(h => String(h));
+  while (current.length && current[current.length - 1] === '') current.pop();
+  const missing = headers.filter(h => current.indexOf(h) < 0);
+  if (missing.length) {
+    sheet.getRange(1, current.length + 1, 1, missing.length).setValues([missing]);
+  }
+  return current.concat(missing);
+}
+
 function appendObjectToSheet_(name, headers, obj) {
   const sheet = getOrCreateSheet_(name, headers);
-  const row = headers.map(h => (obj[h] !== undefined && obj[h] !== null ? obj[h] : ''));
+  const head = ensureHeaders_(sheet, headers);
+  // Tulis berdasarkan header aktual sheet, bukan urutan konstanta
+  const row = head.map(h => (obj[h] !== undefined && obj[h] !== null ? obj[h] : ''));
   sheet.appendRow(row);
   return obj;
 }
@@ -121,9 +140,9 @@ function updateSheetFieldById_(name, headers, id, field, value) {
 // baris 1 (bukan posisi). Field yang tidak ada di header diabaikan; tidak menambah kolom.
 function updateSheetRowById_(name, headers, id, fields) {
   const sheet = getOrCreateSheet_(name, headers);
+  const head = ensureHeaders_(sheet, headers);
   const values = sheet.getDataRange().getValues();
   if (values.length <= 1) return false;
-  const head = values[0];
   const idIdx = head.indexOf('id');
   if (idIdx < 0) return false;
   for (let r = values.length - 1; r >= 1; r--) {
@@ -231,6 +250,7 @@ function sendWhatsApp_(target, message) {
 // Field rekam medis yang berasal dari input form (dipakai create & update).
 // Tidak memuat id, created_at, dan wa_terkirim.
 function buildRecordFields_(d) {
+  const gula = cleanLabValue_(d.lab_gula_darah);
   return {
     patient_id: d.patient_id || null,
     no_rm: String(d.no_rm || ''),
@@ -251,8 +271,18 @@ function buildRecordFields_(d) {
     titik_terapi: String(d.titik_terapi || '').trim(),
     resep_herbal: String(d.resep_herbal || '').trim(),
     anjuran_edukasi: String(d.anjuran_edukasi || '').trim(),
-    jadwal_kontrol: d.jadwal_kontrol || null
+    jadwal_kontrol: d.jadwal_kontrol || null,
+    lab_gula_darah: gula,
+    lab_gula_jenis: gula && LAB_GULA_JENIS.indexOf(d.lab_gula_jenis) >= 0 ? d.lab_gula_jenis : '',
+    lab_asam_urat: cleanLabValue_(d.lab_asam_urat),
+    lab_kolesterol: cleanLabValue_(d.lab_kolesterol),
+    lab_hemoglobin: cleanLabValue_(d.lab_hemoglobin)
   };
+}
+
+// Nilai cek darah: teks rapi, koma desimal diganti titik ("5,6" → "5.6")
+function cleanLabValue_(v) {
+  return String(v === undefined || v === null ? '' : v).trim().replace(',', '.');
 }
 
 function listPatients_(q) {
