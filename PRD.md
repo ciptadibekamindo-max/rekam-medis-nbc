@@ -42,7 +42,7 @@
 - `GET ?action=list_records&patient_id=...&q=...&token=...` → riwayat rekam medis (terbaru di atas).
 - `POST { action: "create_patient", token, data }` → simpan pasien baru & generate `no_rm` 6 digit berikutnya.
 - `POST { action: "import_patients", token, rows, dryRun }` (admin, mode Sheets) → import pasien dari Excel. `dryRun: true` hanya memeriksa (maks 5000 baris); simpan maks 500 baris per kiriman. Hasil per baris `ok`/`skip`/`error`. Ganda: No RM sama, atau (tanpa No RM) nama + WA sama. WA boleh kosong saat import.
-- `POST { action: "create_record", token, sendWa, data, visit_id? }` → simpan rekam medis & opsional kirim ringkasan ke WhatsApp pasien. Bila `visit_id` diisi (mode Sheets), kunjungan itu menjadi `selesai` dan `record_id` terisi.
+- `POST { action: "create_record", token, sendWa, data, visit_id? }` → simpan rekam medis & opsional kirim ringkasan ke WhatsApp pasien. Bila `visit_id` diisi (mode Sheets), `record_id` kunjungan itu terisi dan kunjungan yang masih `registrasi`/`konsultasi` pindah ke `terapi` (Tindakan Terapi). `selesai` tetap ditekan petugas setelah terapi.
 - `GET ?action=list_visits&tanggal=...&token=...` (mode Sheets) → antrean tanggal itu (default hari ini WIB), urut jam datang.
 - `POST { action: "create_visit", token, patient_id }` → pasien masuk antrean (status `registrasi`). Ditolak bila pasien itu masih punya kunjungan hari ini yang belum `selesai`.
 - `POST { action: "move_visit", token, id, from, to, terapis? }` → pindah satu tahap maju/mundur. `from` = status yang dilihat petugas; bila status di server sudah berbeda → `{ ok: false, code: "CONFLICT" }`. Maju mengisi `jam_<to>`; mundur mengosongkan `jam_<from>`.

@@ -131,16 +131,44 @@ test('delete_visit khusus admin', () => {
   assert.equal(visitRows(gas).length, 0);
 });
 
-test('create_record dengan visit_id memindahkan kunjungan ke Selesai dan menautkan RM', () => {
+const saveRm = (gas, id) => gas.post({ action: 'create_record', token: 't', visit_id: id,
+    data: { patient_id: 'p1', no_rm: '000001', nama_pasien: 'Siti', keluhan_utama: 'Pegal' } });
+
+test('create_record dengan visit_id saat Konsultasi → pindah ke Tindakan Terapi & menautkan RM', () => {
   const { gas } = setup();
   const v = create(gas, 'p1').data;
-  const rec = gas.post({ action: 'create_record', token: 't', visit_id: v.id,
-    data: { patient_id: 'p1', no_rm: '000001', nama_pasien: 'Siti', keluhan_utama: 'Pegal' } });
+  move(gas, v.id, 'registrasi', 'konsultasi');
+  const rec = saveRm(gas, v.id);
   assert.equal(rec.ok, true, rec.error);
   const row = visitRows(gas)[0];
-  assert.equal(row.status, 'selesai');
+  assert.equal(row.status, 'terapi');
   assert.equal(row.record_id, rec.data.id);
-  assert.ok(row.jam_selesai);
+  assert.ok(row.jam_terapi);
+  assert.equal(row.jam_selesai, '');
+});
+
+test('create_record dengan visit_id saat Registrasi → Tindakan Terapi, jam konsultasi ikut terisi', () => {
+  const { gas } = setup();
+  const v = create(gas, 'p1').data;
+  saveRm(gas, v.id);
+  const row = visitRows(gas)[0];
+  assert.equal(row.status, 'terapi');
+  assert.ok(row.jam_konsultasi);
+  assert.ok(row.jam_terapi);
+});
+
+test('create_record dengan visit_id saat sudah Tindakan Terapi/Selesai → status tetap, RM tertaut', () => {
+  const { gas } = setup();
+  const v = create(gas, 'p1').data;
+  move(gas, v.id, 'registrasi', 'konsultasi');
+  move(gas, v.id, 'konsultasi', 'terapi');
+  move(gas, v.id, 'terapi', 'selesai');
+  const jamSelesai = visitRows(gas)[0].jam_selesai;
+  const rec = saveRm(gas, v.id);
+  const row = visitRows(gas)[0];
+  assert.equal(row.status, 'selesai');
+  assert.equal(row.jam_selesai, jamSelesai);
+  assert.equal(row.record_id, rec.data.id);
 });
 
 test('create_record tanpa visit_id tidak menyentuh antrean', () => {

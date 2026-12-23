@@ -1239,7 +1239,8 @@ function handleVisitDelete(id, btn) {
   });
 }
 
-// Buka form RM untuk pasien di antrean; RM yang disimpan menutup kunjungan ini
+// Buka form RM untuk pasien di antrean; RM yang disimpan menautkan kunjungan ini
+// dan memindahkannya ke Tindakan Terapi (Selesai ditekan petugas setelah terapi)
 async function startRecordFromVisit(id, btn) {
   const v = findVisit(id);
   if (!v) return;

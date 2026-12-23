@@ -558,12 +558,19 @@ function handleMoveVisit_(body, user) {
   return jsonResponse_({ ok: true, data: Object.assign(visit, fields) });
 }
 
-// RM yang dibuat dari antrean menutup kunjungannya (dari status apa pun)
-function finishVisitWithRecord_(visitId, recordId, user) {
+// RM yang dibuat dari antrean ditautkan ke kunjungannya. Pasien yang belum sampai
+// Tindakan Terapi dipindah ke sana (RM diisi saat konsultasi, lalu terapi).
+// Selesai tetap ditekan petugas setelah terapi.
+function linkVisitRecord_(visitId, recordId, user) {
   const visit = listVisitsRaw_().find(v => String(v.id) === String(visitId));
   if (!visit) return false;
-  const fields = { status: 'selesai', record_id: recordId, diubah_oleh: user.nama };
-  if (visit.status !== 'selesai') fields.jam_selesai = new Date().toISOString();
+  const fields = { record_id: recordId, diubah_oleh: user.nama };
+  if (VISIT_STEPS.indexOf(visit.status) < VISIT_STEPS.indexOf('terapi')) {
+    const now = new Date().toISOString();
+    fields.status = 'terapi';
+    fields.jam_terapi = now;
+    if (!visit.jam_konsultasi) fields.jam_konsultasi = now;
+  }
   return updateSheetRowById_('Kunjungan', VISIT_HEADERS, visit.id, fields);
 }
 
@@ -998,7 +1005,7 @@ function doPost(e) {
         saved = inserted[0];
       } else {
         appendObjectToSheet_('RekamMedis', RECORD_HEADERS, row);
-        if (body.visit_id) finishVisitWithRecord_(body.visit_id, row.id, user);
+        if (body.visit_id) linkVisitRecord_(body.visit_id, row.id, user);
       }
 
       let waResult = null;

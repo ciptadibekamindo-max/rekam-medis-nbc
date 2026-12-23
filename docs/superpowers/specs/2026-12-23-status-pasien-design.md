@@ -8,7 +8,7 @@ Di jam ramai, admin dan terapis — masing-masing di HP sendiri — bisa melihat
 - Tombol **+ Pasien Datang**: cari pasien lama lalu masukkan ke antrean, atau daftarkan pasien baru (langsung masuk antrean setelah tersimpan) → status Registrasi.
 - Kartu: **Lanjut →** (tahap berikutnya), **← Kembali** (koreksi salah tekan), **Isi RM** (buka form RM dengan pasien & terapis terisi), **Lihat RM** bila sudah ada, **Hapus** (admin saja, mis. pasien batal).
 - Pindah ke Konsultasi: pilih terapis dari dropdown (default terapis yang sedang masuk).
-- RM yang disimpan dari "Isi RM" otomatis memindahkan kartu ke Selesai dan menautkan RM-nya.
+- RM yang disimpan dari "Isi RM" menautkan RM-nya dan memindahkan kartu ke **Tindakan Terapi** (koreksi pengguna 2026-12-23: RM diisi saat konsultasi, terapi menyusul); petugas menekan Selesai setelah terapi.
 - Jam tiap tahap dan nama petugas terakhir yang mengubah dicatat.
 - Dilihat bersama: daftar antrean menyegarkan diri otomatis tiap 30 detik (hanya saat tab Dashboard terbuka & halaman terlihat), dan langsung setelah setiap aksi.
 - Antrean otomatis "kosong" di hari baru (hanya kunjungan tanggal hari ini WIB yang tampil); data lama tetap di sheet.
@@ -32,4 +32,4 @@ Di jam ramai, admin dan terapis — masing-masing di HP sendiri — bisa melihat
 - Pindah hanya satu langkah maju/mundur. Klien mengirim status yang ia lihat (`from`); bila sudah berbeda di server → ditolak dengan pesan "sudah diubah petugas lain" dan daftar dimuat ulang. Mundur mengosongkan jam tahap yang ditinggalkan.
 - Masuk antrean ditolak bila pasien itu sudah punya kunjungan hari ini yang belum Selesai.
 - Semua akun boleh membuat & memindahkan; hapus khusus admin.
-- `create_record` menerima `visit_id` opsional → kunjungan itu jadi Selesai + `record_id` terisi (dari status apa pun).
+- `create_record` menerima `visit_id` opsional → `record_id` terisi; status sebelum `terapi` dipindah ke `terapi` (jam_terapi, dan jam_konsultasi bila kosong); `terapi`/`selesai` tidak berubah.
