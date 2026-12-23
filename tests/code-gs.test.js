@@ -123,3 +123,78 @@ test('create_record tetap berfungsi (regresi)', () => {
 });
 
 module.exports = { PATIENT_HEADERS, RECORD_HEADERS, recordRow, patientRow, rowObj };
+
+// ---------------- update_patient ----------------
+const patData = (overrides = {}) => ({
+  nama: 'Siti Aminah', no_wa: '0812345', jenis_kelamin: 'P', tgl_lahir: '1990-01-02',
+  alamat: 'Serang Baru', riwayat_alergi: 'madu', ...overrides
+});
+
+test('update_patient mengubah data dan mempertahankan no_rm', () => {
+  const gas = loadGas({ sheets: { Pasien: [PATIENT_HEADERS, patientRow()] } });
+  const res = gas.post({ action: 'update_patient', token: 't', id: 'pat-1', data: patData({ no_rm: 'NBC-HACK' }) });
+  assert.equal(res.ok, true, res.error);
+  const row = rowObj(PATIENT_HEADERS, gas.sheet('Pasien')[1]);
+  assert.equal(row.nama, 'Siti Aminah');
+  assert.equal(row.no_wa, '62812345');
+  assert.equal(row.alamat, 'Serang Baru');
+  assert.equal(row.riwayat_alergi, 'madu');
+  assert.equal(row.tgl_lahir, '1990-01-02');
+  assert.equal(row.no_rm, 'NBC-20261201-AAAA');
+  assert.equal(row.created_at, '2026-12-01T02:00:00.000Z');
+});
+
+test('update_patient menyalin nama & WA ke rekam medis miliknya saja', () => {
+  const gas = loadGas({
+    sheets: {
+      Pasien: [PATIENT_HEADERS, patientRow(), patientRow({ id: 'pat-2', nama: 'Budi', no_rm: 'NBC-B' })],
+      RekamMedis: [
+        RECORD_HEADERS,
+        recordRow({ id: 'r1' }),
+        recordRow({ id: 'r2', patient_id: 'pat-2', nama_pasien: 'Budi', no_wa: '62899' }),
+        recordRow({ id: 'r3' })
+      ]
+    }
+  });
+  const res = gas.post({ action: 'update_patient', token: 't', id: 'pat-1', data: patData() });
+  assert.equal(res.ok, true, res.error);
+  assert.equal(res.recordsUpdated, 2);
+  const recs = gas.sheet('RekamMedis').slice(1).map(r => rowObj(RECORD_HEADERS, r));
+  assert.deepEqual(recs.map(r => [r.id, r.nama_pasien, r.no_wa]), [
+    ['r1', 'Siti Aminah', '62812345'],
+    ['r2', 'Budi', '62899'],
+    ['r3', 'Siti Aminah', '62812345']
+  ]);
+  assert.equal(recs[0].keluhan_utama, 'lama');
+});
+
+test('update_patient tanpa nama → error validasi', () => {
+  const gas = loadGas({ sheets: { Pasien: [PATIENT_HEADERS, patientRow()] } });
+  const res = gas.post({ action: 'update_patient', token: 't', id: 'pat-1', data: patData({ nama: ' ' }) });
+  assert.equal(res.ok, false);
+  assert.equal(res.error, 'Nama dan nomor WhatsApp wajib diisi.');
+  assert.equal(rowObj(PATIENT_HEADERS, gas.sheet('Pasien')[1]).nama, 'Siti');
+});
+
+test('update_patient id tidak ada → error', () => {
+  const gas = loadGas({ sheets: { Pasien: [PATIENT_HEADERS, patientRow()] } });
+  const res = gas.post({ action: 'update_patient', token: 't', id: 'pat-x', data: patData() });
+  assert.equal(res.ok, false);
+  assert.equal(res.error, 'Data tidak ditemukan.');
+});
+
+test('update_patient supabase: PATCH pasien lalu rekam medis miliknya', () => {
+  const gas = loadGas({ props: { SUPABASE_URL: 'https://x.supabase.co', SUPABASE_SECRET_KEY: 'sb_secret_k' } });
+  gas.onFetch((url) => url.includes('/patients')
+    ? { code: 200, body: JSON.stringify([{ id: 'p 1', nama: 'Siti Aminah' }]) }
+    : { code: 200, body: JSON.stringify([{ id: 'r1' }, { id: 'r2' }]) });
+  const res = gas.post({ action: 'update_patient', token: 't', id: 'p 1', data: patData() });
+  assert.equal(res.ok, true, res.error);
+  assert.equal(res.recordsUpdated, 2);
+  assert.equal(gas.fetchCalls[0].url, 'https://x.supabase.co/rest/v1/patients?id=eq.p%201');
+  assert.equal(gas.fetchCalls[0].opts.method, 'PATCH');
+  const pBody = JSON.parse(gas.fetchCalls[0].opts.payload);
+  assert.equal('no_rm' in pBody, false);
+  assert.equal(gas.fetchCalls[1].url, 'https://x.supabase.co/rest/v1/medical_records?patient_id=eq.p%201');
+  assert.deepEqual(JSON.parse(gas.fetchCalls[1].opts.payload), { nama_pasien: 'Siti Aminah', no_wa: '62812345' });
+});

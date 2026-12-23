@@ -416,6 +416,44 @@ function doPost(e) {
       return jsonResponse_({ ok: true, data: saved, waResult: waResult });
     }
 
+    if (action === 'update_patient') {
+      const d = body.data || {};
+      if (!body.id) return jsonResponse_({ ok: false, error: 'Parameter id wajib diisi.' });
+      const nama = String(d.nama || '').trim();
+      const noWa = normalizePhone_(d.no_wa);
+      if (!nama || !noWa) {
+        return jsonResponse_({ ok: false, error: 'Nama dan nomor WhatsApp wajib diisi.' });
+      }
+      // no_rm, id, created_at sengaja tidak ikut diubah
+      const fields = {
+        nama: nama,
+        no_wa: noWa,
+        jenis_kelamin: d.jenis_kelamin || 'L',
+        tgl_lahir: d.tgl_lahir || null,
+        alamat: String(d.alamat || '').trim(),
+        riwayat_alergi: String(d.riwayat_alergi || '').trim()
+      };
+      // Rekam medis menyimpan salinan nama & WA: ikut diperbarui
+      const recordFields = { nama_pasien: nama, no_wa: noWa };
+
+      if (mode === 'supabase') {
+        const enc = encodeURIComponent(body.id);
+        const updated = supabaseRequest_(`patients?id=eq.${enc}`, 'PATCH', fields);
+        if (!updated || !updated.length) return jsonResponse_({ ok: false, error: 'Data tidak ditemukan.' });
+        const recs = supabaseRequest_(`medical_records?patient_id=eq.${enc}`, 'PATCH', recordFields) || [];
+        return jsonResponse_({ ok: true, data: updated[0], recordsUpdated: recs.length });
+      }
+
+      if (!updateSheetRowById_('Pasien', PATIENT_HEADERS, body.id, fields)) {
+        return jsonResponse_({ ok: false, error: 'Data tidak ditemukan.' });
+      }
+      const ownRecords = sheetToObjects_('RekamMedis', RECORD_HEADERS)
+        .filter(r => String(r.patient_id) === String(body.id));
+      ownRecords.forEach(r => updateSheetRowById_('RekamMedis', RECORD_HEADERS, r.id, recordFields));
+      const patient = sheetToObjects_('Pasien', PATIENT_HEADERS).find(p => String(p.id) === String(body.id));
+      return jsonResponse_({ ok: true, data: patient, recordsUpdated: ownRecords.length });
+    }
+
     if (action === 'update_record') {
       const d = body.data || {};
       if (!body.id) return jsonResponse_({ ok: false, error: 'Parameter id wajib diisi.' });
