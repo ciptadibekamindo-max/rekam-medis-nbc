@@ -394,7 +394,8 @@ function showToast(msg, type = 'success') {
   );
   el.classList.remove('hidden');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => el.classList.add('hidden'), 3800);
+  // Pesan galat/peringatan (mis. alasan WA gagal) ditampilkan lebih lama agar sempat dibaca
+  toastTimer = setTimeout(() => el.classList.add('hidden'), type === 'success' ? 3800 : 8000);
 }
 
 function setLoadingButton(btn, isLoading, loadingText = 'Memproses...') {
@@ -1675,7 +1676,7 @@ async function handleRecordSubmit(e) {
     if (sendWa && res.waResult && res.waResult.skipped) {
       showToast('RM tersimpan, tapi WA API belum diatur di Script Properties.', 'warning');
     } else if (sendWa && res.waResult && !res.waResult.ok) {
-      showToast('RM tersimpan, namun kirim WA gagal.', 'warning');
+      showToast(`RM tersimpan, namun kirim WA gagal. ${res.waResult.error || ''}`.trim(), 'warning');
     } else {
       showToast(sendWa ? 'Rekam medis tersimpan & WhatsApp terkirim.' : 'Rekam medis berhasil disimpan.');
     }
@@ -1690,11 +1691,11 @@ async function handleRecordSubmit(e) {
   }
 }
 
-async function handleSendWaForRecord(recId) {
+async function handleSendWaForRecord(recId, btn) {
   const rec = state.records.find(r => String(r.id) === String(recId));
   if (!rec) return;
+  setLoadingButton(btn, true, 'Mengirim...');
   try {
-    showToast('Mengirim ringkasan ke WhatsApp...', 'warning');
     const res = await apiPost({
       action: 'notify_wa',
       target: normalizePhone(rec.no_wa),
@@ -1711,6 +1712,8 @@ async function handleSendWaForRecord(recId) {
     showToast(`Ringkasan WA terkirim ke ${rec.nama_pasien}.`);
   } catch (err) {
     showToast(err.message, 'error');
+  } finally {
+    setLoadingButton(btn, false);
   }
 }
 
@@ -1890,7 +1893,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (action === 'visit-record') startRecordFromVisit(id, btn);
     if (action === 'visit-create') createVisit(id, btn);
     if (action === 'detail-record') openRecordPrint(id);
-    if (action === 'send-wa') handleSendWaForRecord(id);
+    if (action === 'send-wa') handleSendWaForRecord(id, btn);
     if (action === 'delete-record') handleDeleteRecord(id);
     if (action === 'edit-record') startEditRecord(id);
     if (action === 'edit-patient') startEditPatient(id);

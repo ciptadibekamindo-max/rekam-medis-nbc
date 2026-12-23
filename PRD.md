@@ -48,7 +48,8 @@
 - `POST { action: "move_visit", token, id, from, to, terapis? }` → pindah satu tahap maju/mundur. `from` = status yang dilihat petugas; bila status di server sudah berbeda → `{ ok: false, code: "CONFLICT" }`. Maju mengisi `jam_<to>`; mundur mengosongkan `jam_<from>`.
 - `POST { action: "delete_visit", token, id }` (admin) → hapus kunjungan dari antrean (mis. pasien batal).
 - Frontend menyegarkan antrean otomatis tiap 30 detik selama tab Dashboard terbuka dan halaman terlihat.
-- `POST { action: "notify_wa", token, target, message, recordId }` → kirim notifikasi/pengingat kontrol via API WhatsApp.
+- `POST { action: "notify_wa", token, target, message, recordId }` → kirim notifikasi/pengingat kontrol via API WhatsApp. Gagal → `{ ok: false, status, error }` berisi kode HTTP & isi jawaban gateway (maks 200 karakter, token disamarkan). Gateway tak terjangkau tidak menggagalkan penyimpanan RM.
+- WhatsApp `WA_PROVIDER=woowa`: POST JSON `{ key: WA_API_TOKEN, phone_no: "62…", message }` ke `WA_API_URL` (mis. `http://<ip-server-woowa>/api/send_message`); berhasil hanya bila jawaban berisi `Success` (atau JSON `status: success`). `generic`: header `Authorization: <token>`, body `{ target, message }`. `bearer`: `Authorization: Bearer <token>`.
 - `POST { action: "delete_record", token, id }` (admin) → hapus data rekam medis berdasarkan ID.
 - `POST { action: "update_patient", token, id, data }` → perbarui data pasien (`no_rm`, `id`, `created_at` tetap); `nama` & `no_wa` baru ikut disalin ke `nama_pasien` & `no_wa` semua rekam medis pasien tersebut. Respons: `{ ok, data, recordsUpdated }`.
 - `POST { action: "update_record", token, id, data }` → perbarui rekam medis (`id`, `created_at`, `wa_terkirim` tetap). ID tidak ditemukan → `{ ok: false, error: "Data tidak ditemukan." }`.

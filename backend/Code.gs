@@ -761,18 +761,48 @@ function sendWhatsApp_(target, message) {
     payload = { target: phone, message: message };
   }
 
-  const res = UrlFetchApp.fetch(url, {
-    method: 'POST',
-    muteHttpExceptions: true,
-    headers: headers,
-    payload: JSON.stringify(payload)
-  });
+  let res;
+  try {
+    res = UrlFetchApp.fetch(url, {
+      method: 'POST',
+      // Di Apps Script jenis isi diatur lewat contentType (bawaan: form-urlencoded)
+      contentType: 'application/json',
+      muteHttpExceptions: true,
+      headers: headers,
+      payload: JSON.stringify(payload)
+    });
+  } catch (err) {
+    // URL salah / gateway tidak bisa dihubungi: jangan gagalkan penyimpanan RM
+    return { ok: false, status: 0, error: `Gateway WA tidak bisa dihubungi: ${waSafeText_(err.message, token)}` };
+  }
   const status = res.getResponseCode();
-  return {
-    ok: status >= 200 && status < 300,
-    status: status,
-    body: res.getContentText()
-  };
+  const body = res.getContentText();
+  const httpOk = status >= 200 && status < 300;
+  // WooWa membalas HTTP 200 juga saat gagal; berhasil hanya bila isinya "Success"
+  const ok = httpOk && (provider !== 'woowa' || isWooWaSuccess_(body));
+  const result = { ok: ok, status: status, body: waSafeText_(body, token) };
+  if (!ok) {
+    result.error = `Gateway WA menolak (HTTP ${status}): ${waSafeText_(body, token) || '(tanpa isi)'}`;
+  }
+  return result;
+}
+
+function isWooWaSuccess_(body) {
+  const text = String(body || '').trim();
+  if (text.toLowerCase() === 'success') return true;
+  try {
+    const j = JSON.parse(text);
+    return !!j && (String(j.status).toLowerCase() === 'success' || j.status === true || j.success === true);
+  } catch (e) {
+    return false;
+  }
+}
+
+// Isi jawaban gateway untuk ditampilkan: tanpa token/kunci, maksimal 200 karakter
+function waSafeText_(text, token) {
+  let s = String(text || '').replace(/\s+/g, ' ').trim();
+  if (token) s = s.split(token).join('***');
+  return s.length > 200 ? s.slice(0, 200) + '…' : s;
 }
 
 // ---------------- Operasi Data Terpadu ----------------

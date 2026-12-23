@@ -1,0 +1,96 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { loadGas } = require('./gas-harness');
+
+const RECORD = { patient_id: 'p1', no_rm: '000001', nama_pasien: 'Siti', no_wa: '0812345678', keluhan_utama: 'Pegal' };
+
+function gasWithWa(provider, props = {}) {
+  return loadGas({ props: { WA_API_URL: 'https://wa.example/api/send_message', WA_API_TOKEN: 'kunci-rahasia', WA_PROVIDER: provider, ...props } });
+}
+
+const notify = (gas) => gas.post({ action: 'notify_wa', token: 't', target: '0812345678', message: 'Halo' });
+
+test('WooWa: POST JSON {key, phone_no, message} ke WA_API_URL tanpa header Authorization', () => {
+  const gas = gasWithWa('woowa');
+  gas.onFetch(() => ({ code: 200, body: 'Success' }));
+  notify(gas);
+  const call = gas.fetchCalls[0];
+  assert.equal(call.url, 'https://wa.example/api/send_message');
+  assert.equal(call.opts.method, 'POST');
+  assert.equal(call.opts.contentType, 'application/json');
+  assert.equal(call.opts.headers && call.opts.headers.Authorization, undefined);
+  assert.deepEqual(JSON.parse(call.opts.payload), { key: 'kunci-rahasia', phone_no: '62812345678', message: 'Halo' });
+});
+
+test('WooWa: jawaban "Success" → berhasil', () => {
+  const gas = gasWithWa('woowa');
+  gas.onFetch(() => ({ code: 200, body: 'Success' }));
+  const res = notify(gas);
+  assert.equal(res.ok, true);
+});
+
+test('WooWa: HTTP 200 tetapi isi bukan "Success" → gagal, isi jawaban ditampilkan', () => {
+  const gas = gasWithWa('woowa');
+  gas.onFetch(() => ({ code: 200, body: 'invalid key' }));
+  const res = notify(gas);
+  assert.equal(res.ok, false);
+  assert.match(res.error, /invalid key/);
+});
+
+test('WooWa: jawaban JSON status success juga dianggap berhasil', () => {
+  const gas = gasWithWa('woowa');
+  gas.onFetch(() => ({ code: 200, body: JSON.stringify({ status: 'success' }) }));
+  assert.equal(notify(gas).ok, true);
+});
+
+test('Gagal HTTP: pesan error memuat kode HTTP & isi jawaban (dipotong), tanpa kunci rahasia', () => {
+  const gas = gasWithWa('woowa');
+  gas.onFetch(() => ({ code: 401, body: 'Unauthorized kunci-rahasia ' + 'x'.repeat(500) }));
+  const res = notify(gas);
+  assert.equal(res.ok, false);
+  assert.match(res.error, /HTTP 401/);
+  assert.match(res.error, /Unauthorized/);
+  assert.doesNotMatch(res.error, /kunci-rahasia/);
+  assert.ok(res.error.length < 300, res.error.length);
+});
+
+test('Gateway tidak bisa dihubungi (fetch melempar error) → gagal dengan pesan, bukan crash', () => {
+  const gas = gasWithWa('woowa');
+  gas.onFetch(() => { throw new Error('DNS error: wa.example'); });
+  const res = notify(gas);
+  assert.equal(res.ok, false);
+  assert.match(res.error, /DNS error/);
+});
+
+test('create_record: WA gagal (fetch error) → RM tetap tersimpan & ok, waResult gagal', () => {
+  const gas = gasWithWa('woowa');
+  gas.onFetch(() => { throw new Error('Timeout'); });
+  const res = gas.post({ action: 'create_record', token: 't', sendWa: true, waMessage: 'Halo', data: RECORD });
+  assert.equal(res.ok, true, res.error);
+  assert.equal(res.waResult.ok, false);
+  assert.match(res.waResult.error, /Timeout/);
+  assert.equal(gas.sheet('RekamMedis').length, 2);
+});
+
+test('create_record: WooWa "Success" → wa_terkirim true', () => {
+  const gas = gasWithWa('woowa');
+  gas.onFetch(() => ({ code: 200, body: 'Success' }));
+  const res = gas.post({ action: 'create_record', token: 't', sendWa: true, waMessage: 'Halo', data: RECORD });
+  assert.equal(res.waResult.ok, true);
+  assert.equal(res.data.wa_terkirim, true);
+});
+
+test('Generic: HTTP 200 tetap berhasil seperti sebelumnya', () => {
+  const gas = gasWithWa('generic');
+  gas.onFetch(() => ({ code: 200, body: '{"status":true}' }));
+  const res = notify(gas);
+  assert.equal(res.ok, true);
+  const call = gas.fetchCalls[0];
+  assert.equal(call.opts.headers.Authorization, 'kunci-rahasia');
+});
+
+test('Isi jawaban dirapikan: baris baru jadi spasi, huruf "s" tidak hilang', () => {
+  const gas = gasWithWa('woowa');
+  gas.onFetch(() => ({ code: 500, body: 'session\n  expired' }));
+  assert.match(notify(gas).error, /session expired/);
+});
