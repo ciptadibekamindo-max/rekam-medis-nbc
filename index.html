@@ -55,6 +55,33 @@
 </head>
 <body class="bg-slate-50 text-slate-800 min-h-screen flex flex-col">
 
+  <!-- LAYAR MASUK -->
+  <section id="login-screen" class="hidden fixed inset-0 z-40 bg-slate-50 p-4 overflow-y-auto items-center justify-center no-print">
+    <div class="w-full max-w-sm bg-white rounded-2xl shadow-xl border border-slate-200 overflow-hidden">
+      <div class="bg-nbc-green text-white px-6 py-5 flex items-center gap-3">
+        <img src="./icons/icon.svg" alt="" width="44" height="44" class="h-11 w-11 rounded-xl ring-1 ring-white/60">
+        <div>
+          <h2 class="font-bold text-lg leading-tight">Rumah Sehat NBC</h2>
+          <p class="text-xs text-green-100">Rekam Medis TCM &amp; Thibun Nabawi</p>
+        </div>
+      </div>
+      <form id="form-login" class="p-6 space-y-4" autocomplete="on">
+        <h3 class="font-bold text-slate-900">Masuk</h3>
+        <div>
+          <label for="login-username" class="block text-xs font-semibold text-slate-700 mb-1">Nama Pengguna</label>
+          <input id="login-username" type="text" required autocomplete="username" autocapitalize="none" spellcheck="false" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-nbc-green">
+        </div>
+        <div>
+          <label for="login-pin" class="block text-xs font-semibold text-slate-700 mb-1">PIN (6 digit)</label>
+          <input id="login-pin" type="password" required inputmode="numeric" pattern="\d{6}" maxlength="6" autocomplete="current-password" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm tracking-widest focus:outline-none focus:ring-2 focus:ring-nbc-green">
+        </div>
+        <p id="login-error" class="hidden text-xs font-semibold text-nbc-red bg-red-50 border border-red-200 rounded-lg px-3 py-2"></p>
+        <button id="btn-login" type="submit" class="w-full px-5 py-2.5 rounded-lg bg-nbc-green hover:bg-nbc-dark disabled:opacity-60 text-white font-bold text-sm transition">Masuk</button>
+        <button id="btn-login-settings" type="button" class="w-full text-xs font-semibold text-slate-500 hover:text-nbc-green">Pengaturan koneksi</button>
+      </form>
+    </div>
+  </section>
+
   <!-- Header -->
   <header class="sticky top-0 z-30 bg-nbc-green text-white shadow-md no-print">
     <div class="max-w-5xl mx-auto px-4 py-3 flex items-center justify-between gap-3">
@@ -77,6 +104,10 @@
         </button>
       </div>
     </div>
+    <div class="max-w-5xl mx-auto px-4 pb-2 -mt-1 flex items-center justify-end gap-2 text-xs">
+      <span id="user-badge" class="truncate text-green-100"></span>
+      <button id="btn-logout" type="button" class="shrink-0 px-2.5 py-1 rounded-lg bg-white/15 hover:bg-white/25 font-semibold transition">Keluar</button>
+    </div>
 
     <!-- Navigation Tabs -->
     <nav class="bg-white border-b border-slate-200 text-slate-600">
@@ -95,7 +126,7 @@
     <!-- Banner Peringatan Konfigurasi -->
     <div id="setup-alert" class="hidden rounded-xl border border-yellow-300 bg-yellow-50 px-4 py-3 text-sm text-yellow-900 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
       <div>
-        <strong class="font-semibold">Koneksi API belum lengkap.</strong> Masukkan URL Web App GAS (<code class="bg-yellow-100 px-1 rounded">/exec</code>) dan <code class="bg-yellow-100 px-1 rounded">APP_API_TOKEN</code> di menu Pengaturan.
+        <strong class="font-semibold">Belum terhubung ke server.</strong> Periksa URL Web App GAS (<code class="bg-yellow-100 px-1 rounded">/exec</code>) di menu Pengaturan, lalu muat ulang.
       </div>
       <button type="button" id="btn-setup-alert-open" class="self-start sm:self-auto px-3 py-1.5 rounded-lg bg-nbc-green text-white text-xs font-semibold hover:bg-nbc-dark transition">Buka Pengaturan</button>
     </div>
@@ -405,15 +436,11 @@
       </div>
       <form id="form-settings" class="p-5 space-y-4">
         <div class="rounded-lg bg-yellow-50 border border-yellow-200 p-3 text-xs text-yellow-900">
-          URL &amp; token disimpan di <strong>localStorage</strong> perangkat ini saja. Jangan pernah menyimpan key Supabase atau token WhatsApp di frontend.
+          URL disimpan di <strong>localStorage</strong> perangkat ini saja. Akses data memakai akun masing-masing (menu Masuk). Jangan pernah menyimpan key Supabase atau token WhatsApp di frontend.
         </div>
         <div>
           <label for="set-api-url" class="block text-xs font-semibold text-slate-700 mb-1">URL Web App GAS (<code class="text-[11px]">/exec</code>)</label>
           <input id="set-api-url" type="url" required placeholder="https://script.google.com/macros/s/DEPLOYMENT_ID/exec" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-nbc-green">
-        </div>
-        <div>
-          <label for="set-api-token" class="block text-xs font-semibold text-slate-700 mb-1">APP_API_TOKEN (sesuai Script Properties GAS)</label>
-          <input id="set-api-token" type="password" required placeholder="Masukkan token akses klinik" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-nbc-green">
         </div>
         <div id="ping-result" class="hidden text-xs rounded-lg p-2.5 border"></div>
         <div class="flex flex-wrap justify-between gap-2 pt-2">

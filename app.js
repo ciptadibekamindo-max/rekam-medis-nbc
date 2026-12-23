@@ -8,10 +8,14 @@ const DEFAULT_API_URL = 'https://script.google.com/macros/s/AKfycbxKs4zwX041sQPv
 
 const STORAGE_KEYS = {
   apiUrl: 'nbc_rm_api_url',
-  apiToken: 'nbc_rm_api_token'
+  session: 'nbc_rm_session',
+  user: 'nbc_rm_user',
+  legacyToken: 'nbc_rm_api_token' // token lama sebelum ada akun; dihapus saat aplikasi dibuka
 };
 
 const state = {
+  user: null,
+  terapis: [],
   patients: [],
   records: [],
   dashboard: null,
@@ -28,8 +32,61 @@ function $(id) {
 function getConfig() {
   return {
     apiUrl: (localStorage.getItem(STORAGE_KEYS.apiUrl) || DEFAULT_API_URL).trim(),
-    token: (localStorage.getItem(STORAGE_KEYS.apiToken) || '').trim()
+    token: (localStorage.getItem(STORAGE_KEYS.session) || '').trim()
   };
+}
+
+// ---------------- Sesi Pengguna ----------------
+function loadStoredUser() {
+  try {
+    return JSON.parse(localStorage.getItem(STORAGE_KEYS.user) || 'null');
+  } catch {
+    return null;
+  }
+}
+
+function saveSession(token, user) {
+  localStorage.setItem(STORAGE_KEYS.session, token);
+  localStorage.setItem(STORAGE_KEYS.user, JSON.stringify(user));
+  state.user = user;
+}
+
+function clearSession() {
+  localStorage.removeItem(STORAGE_KEYS.session);
+  localStorage.removeItem(STORAGE_KEYS.user);
+  state.user = null;
+}
+
+function isAdmin() {
+  return !!state.user && state.user.role === 'admin';
+}
+
+function showLogin(message = '') {
+  const err = $('login-error');
+  err.textContent = message;
+  err.classList.toggle('hidden', !message);
+  $('login-screen').classList.remove('hidden');
+  $('login-screen').classList.add('flex');
+  setTimeout(() => $('login-username').focus(), 50);
+}
+
+function hideLogin() {
+  $('login-screen').classList.add('hidden');
+  $('login-screen').classList.remove('flex');
+}
+
+// Tampilkan nama pengguna dan sembunyikan elemen khusus admin bagi terapis
+function applyRole() {
+  const u = state.user;
+  $('user-badge').textContent = u ? `${u.nama} • ${u.role === 'admin' ? 'Admin' : 'Terapis'}` : '';
+  document.querySelectorAll('.admin-only').forEach(el => el.classList.toggle('hidden', !isAdmin()));
+}
+
+// Dipanggil saat server membalas code AUTH (sesi habis / akun dinonaktifkan)
+function handleAuthExpired(message) {
+  clearSession();
+  applyRole();
+  showLogin(message || 'Sesi berakhir. Silakan masuk kembali.');
 }
 
 function isConfigured() {
@@ -186,11 +243,22 @@ async function apiGet(params = {}) {
     redirect: 'follow'
   });
   const text = await res.text();
+  let data;
   try {
-    return JSON.parse(text);
+    data = JSON.parse(text);
   } catch {
     throw new Error('Respons server bukan JSON. Pastikan akses Web App GAS diset "Anyone" dan tidak ada error runtime.');
   }
+  return checkAuth(data);
+}
+
+// Respons code AUTH → kembali ke layar Masuk dan hentikan alur pemanggil
+function checkAuth(data) {
+  if (data && data.code === 'AUTH') {
+    handleAuthExpired(data.error);
+    throw new Error(data.error || 'Sesi berakhir.');
+  }
+  return data;
 }
 
 async function apiPost(payload) {
@@ -205,11 +273,13 @@ async function apiPost(payload) {
     body: JSON.stringify({ ...payload, token })
   });
   const text = await res.text();
+  let data;
   try {
-    return JSON.parse(text);
+    data = JSON.parse(text);
   } catch {
     throw new Error('Respons POST bukan JSON. Periksa Code.gs atau deployment versi terbaru.');
   }
+  return checkAuth(data);
 }
 
 // ---------------- Navigasi & Modal ----------------
@@ -438,7 +508,7 @@ function renderRecords() {
           <button type="button" data-action="detail-record" data-id="${escapeHtml(r.id)}" class="px-3 py-1.5 rounded-lg border border-slate-300 text-slate-700 text-xs font-semibold hover:bg-slate-50">Detail / Cetak</button>
           <button type="button" data-action="send-wa" data-id="${escapeHtml(r.id)}" class="px-3 py-1.5 rounded-lg bg-nbc-yellow text-slate-900 text-xs font-bold hover:bg-yellow-300">Kirim WA</button>
           <button type="button" data-action="edit-record" data-id="${escapeHtml(r.id)}" class="px-3 py-1.5 rounded-lg border border-nbc-green text-nbc-green text-xs font-semibold hover:bg-green-50">Edit</button>
-          <button type="button" data-action="delete-record" data-id="${escapeHtml(r.id)}" class="px-3 py-1.5 rounded-lg border border-red-200 text-nbc-red text-xs font-semibold hover:bg-red-50">Hapus</button>
+          ${isAdmin() ? `<button type="button" data-action="delete-record" data-id="${escapeHtml(r.id)}" class="px-3 py-1.5 rounded-lg border border-red-200 text-nbc-red text-xs font-semibold hover:bg-red-50">Hapus</button>` : ''}
         </div>
       </article>
     `;
@@ -625,6 +695,48 @@ function startEditPatient(patId) {
   state.editingPatientId = p.id;
   setPatientFormMode(true);
   openModal('modal-patient');
+}
+
+// ---------------- Masuk & Keluar ----------------
+async function handleLoginSubmit(e) {
+  e.preventDefault();
+  const btn = $('btn-login');
+  const err = $('login-error');
+  err.classList.add('hidden');
+  setLoadingButton(btn, true, 'Memeriksa...');
+  try {
+    const res = await apiPost({
+      action: 'login',
+      username: $('login-username').value.trim(),
+      pin: $('login-pin').value.trim()
+    });
+    if (!res.ok) throw new Error(res.error || 'Gagal masuk.');
+    saveSession(res.data.token, res.data.user);
+    $('form-login').reset();
+    hideLogin();
+    applyRole();
+    showToast(`Selamat datang, ${res.data.user.nama}.`);
+    await refreshAll();
+  } catch (ex) {
+    err.textContent = ex.message;
+    err.classList.remove('hidden');
+  } finally {
+    setLoadingButton(btn, false);
+  }
+}
+
+async function handleLogout() {
+  if (!confirm('Keluar dari aplikasi di perangkat ini?')) return;
+  try {
+    await apiPost({ action: 'logout' });
+  } catch {
+    // Tetap keluar walau server tidak bisa dihubungi
+  }
+  clearSession();
+  applyRole();
+  state.patients = [];
+  state.records = [];
+  showLogin();
 }
 
 // ---------------- Event Handlers ----------------
@@ -842,7 +954,6 @@ document.addEventListener('DOMContentLoaded', () => {
   // Muat pengaturan ke modal
   const cfg = getConfig();
   $('set-api-url').value = cfg.apiUrl;
-  $('set-api-token').value = cfg.token;
 
   // Navigasi tab
   document.querySelectorAll('.tab-btn').forEach(btn => {
@@ -881,11 +992,19 @@ document.addEventListener('DOMContentLoaded', () => {
   $('form-settings').addEventListener('submit', async (e) => {
     e.preventDefault();
     localStorage.setItem(STORAGE_KEYS.apiUrl, $('set-api-url').value.trim());
-    localStorage.setItem(STORAGE_KEYS.apiToken, $('set-api-token').value.trim());
     closeModal('modal-settings');
+    if (!getConfig().token) {
+      showToast('Pengaturan disimpan. Silakan masuk.');
+      return;
+    }
     showToast('Pengaturan disimpan. Memuat data...');
     await refreshAll();
   });
+
+  // Masuk & keluar
+  $('form-login').addEventListener('submit', handleLoginSubmit);
+  $('btn-login-settings').addEventListener('click', () => openModal('modal-settings'));
+  $('btn-logout').addEventListener('click', handleLogout);
 
   $('rec-patient-select').addEventListener('change', updateAllergyNotice);
   $('rec-gula-jenis').addEventListener('change', updateLabStatuses);
@@ -937,9 +1056,14 @@ document.addEventListener('DOMContentLoaded', () => {
   });
 
   // Jalankan pemuatan awal
-  if (isConfigured()) {
+  localStorage.removeItem(STORAGE_KEYS.legacyToken);
+  state.user = getConfig().token ? loadStoredUser() : null;
+  applyRole();
+  if (state.user) {
+    hideLogin();
     refreshAll();
   } else {
-    updateConnectionBadge(false);
+    clearSession();
+    showLogin();
   }
 });
