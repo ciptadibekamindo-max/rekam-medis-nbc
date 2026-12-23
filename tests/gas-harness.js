@@ -3,6 +3,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const crypto = require('node:crypto');
 
 const CODE_PATH = path.join(__dirname, '..', 'backend', 'Code.gs');
 
@@ -39,11 +40,18 @@ function loadGas({ props = {}, sheets = {} } = {}) {
   for (const [name, rows] of Object.entries(sheets)) store[name] = rows.map(r => r.slice());
 
   let uuidCounter = 0;
+  const cache = {};
   const fetchCalls = [];
   const ctx = {
     console,
     PropertiesService: {
-      getScriptProperties: () => ({ getProperty: (k) => (k in allProps ? allProps[k] : null) })
+      getScriptProperties: () => ({
+        getProperty: (k) => (k in allProps ? allProps[k] : null),
+        setProperty: (k, v) => { allProps[k] = String(v); },
+        deleteProperty: (k) => { delete allProps[k]; },
+        getProperties: () => ({ ...allProps }),
+        getKeys: () => Object.keys(allProps)
+      })
     },
     LockService: {
       getScriptLock: () => {
@@ -51,13 +59,24 @@ function loadGas({ props = {}, sheets = {} } = {}) {
         return { waitLock: () => { held = true; }, hasLock: () => held, releaseLock: () => { held = false; } };
       }
     },
+    CacheService: {
+      getScriptCache: () => ({
+        get: (k) => (k in cache ? cache[k] : null),
+        put: (k, v) => { cache[k] = String(v); },
+        remove: (k) => { delete cache[k]; }
+      })
+    },
     ContentService: {
       MimeType: { JSON: 'json' },
       createTextOutput: (text) => ({ text, setMimeType() { return this; } })
     },
     Utilities: {
       getUuid: () => `uuid-${++uuidCounter}-0000-0000-000000000000`,
-      formatDate: (d) => d.toISOString().slice(0, 10)
+      formatDate: (d) => d.toISOString().slice(0, 10),
+      DigestAlgorithm: { SHA_256: 'sha256' },
+      Charset: { UTF_8: 'utf8' },
+      // Seperti GAS: array byte bertanda (-128..127)
+      computeDigest: (alg, str) => Array.from(crypto.createHash(alg).update(String(str), 'utf8').digest()).map(b => (b > 127 ? b - 256 : b))
     },
     SpreadsheetApp: {
       getActiveSpreadsheet: () => ({
@@ -83,7 +102,9 @@ function loadGas({ props = {}, sheets = {} } = {}) {
     onFetch: (fn) => { ctx.__fetchHandler = fn; },
     post: (body) => JSON.parse(ctx.doPost({ postData: { contents: JSON.stringify(body) } }).text),
     get: (params) => JSON.parse(ctx.doGet({ parameter: params }).text),
-    sheet: (name) => store[name]
+    sheet: (name) => store[name],
+    props: allProps,
+    cache
   };
 }
 

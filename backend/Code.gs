@@ -23,6 +23,14 @@ const RECORD_HEADERS = [
 
 const LAB_GULA_JENIS = ['sewaktu', 'puasa', '2jpp'];
 
+const USER_HEADERS = [
+  'id', 'created_at', 'nama', 'username', 'pin_salt', 'pin_hash',
+  'role', 'jenis', 'no_wa', 'tampil_terapis', 'aktif'
+];
+const SESSION_DAYS = 7;
+const LOGIN_MAX_FAIL = 5;
+const LOGIN_LOCK_SECONDS = 15 * 60;
+
 function getProp_(key) {
   return (PropertiesService.getScriptProperties().getProperty(key) || '').trim();
 }
@@ -39,11 +47,158 @@ function jsonResponse_(payload) {
     .setMimeType(ContentService.MimeType.JSON);
 }
 
-function verifyToken_(token) {
-  const expected = getProp_('APP_API_TOKEN');
-  // Data rekam medis bersifat sensitif: wajib atur APP_API_TOKEN di Script Properties
-  if (!expected) return false;
-  return String(token || '') === expected;
+// ---------------- Akun Pengguna & Sesi ----------------
+function toBool_(v) {
+  return v === true || String(v).trim().toLowerCase() === 'true';
+}
+
+function normUsername_(u) {
+  return String(u === undefined || u === null ? '' : u).trim().toLowerCase();
+}
+
+// PIN tidak pernah disimpan apa adanya: SHA-256 dari "salt:pin", diberi awalan
+// "sha256:" agar Sheets tidak menafsirkan hasilnya sebagai angka.
+function hashPin_(pin, salt) {
+  const bytes = Utilities.computeDigest(
+    Utilities.DigestAlgorithm.SHA_256, `${salt}:${pin}`, Utilities.Charset.UTF_8);
+  return 'sha256:' + bytes.map(b => ((b + 256) % 256).toString(16).padStart(2, '0')).join('');
+}
+
+function listUsersRaw_() {
+  return sheetToObjects_('Pengguna', USER_HEADERS).map(u => Object.assign(u, {
+    username: normUsername_(u.username),
+    role: u.role === 'admin' ? 'admin' : 'terapis',
+    tampil_terapis: toBool_(u.tampil_terapis),
+    aktif: toBool_(u.aktif)
+  }));
+}
+
+// Data pengguna yang aman dikirim ke frontend (tanpa pin_salt / pin_hash)
+function publicUser_(u) {
+  return {
+    id: u.id,
+    nama: String(u.nama || ''),
+    username: u.username,
+    role: u.role === 'admin' ? 'admin' : 'terapis',
+    jenis: String(u.jenis || ''),
+    no_wa: String(u.no_wa || ''),
+    tampil_terapis: !!u.tampil_terapis,
+    aktif: !!u.aktif
+  };
+}
+
+// Token lama APP_API_TOKEN (masa peralihan) diperlakukan sebagai admin
+const LEGACY_ADMIN = {
+  id: 'legacy', nama: 'Admin (token lama)', username: '', role: 'admin',
+  jenis: '', no_wa: '', tampil_terapis: false, aktif: true
+};
+
+function scriptProps_() {
+  return PropertiesService.getScriptProperties();
+}
+
+function createSession_(uid) {
+  const token = (Utilities.getUuid() + Utilities.getUuid()).replace(/-/g, '');
+  const exp = Date.now() + SESSION_DAYS * 24 * 60 * 60 * 1000;
+  scriptProps_().setProperty(`sess_${token}`, JSON.stringify({ uid: uid, exp: exp }));
+  return { token: token, exp: exp };
+}
+
+// Hapus sesi yang kedaluwarsa, atau semua sesi milik `uid` bila diberikan
+function purgeSessions_(uid) {
+  const props = scriptProps_();
+  const all = props.getProperties();
+  const now = Date.now();
+  Object.keys(all).forEach(key => {
+    if (key.indexOf('sess_') !== 0) return;
+    let s = null;
+    try { s = JSON.parse(all[key]); } catch (e) { s = null; }
+    if (!s || s.exp < now || (uid !== undefined && String(s.uid) === String(uid))) {
+      props.deleteProperty(key);
+    }
+  });
+}
+
+// Mengembalikan pengguna (publik) pemilik token, atau null bila tidak valid
+function authenticate_(token) {
+  const t = String(token || '').trim();
+  if (!t) return null;
+  const legacy = getProp_('APP_API_TOKEN');
+  if (legacy && t === legacy) return LEGACY_ADMIN;
+  if (!/^[A-Za-z0-9]{32,128}$/.test(t)) return null;
+  const raw = scriptProps_().getProperty(`sess_${t}`);
+  if (!raw) return null;
+  let sess = null;
+  try { sess = JSON.parse(raw); } catch (e) { sess = null; }
+  if (!sess || !(sess.exp > Date.now())) {
+    scriptProps_().deleteProperty(`sess_${t}`);
+    return null;
+  }
+  const user = listUsersRaw_().find(u => String(u.id) === String(sess.uid));
+  if (!user || !user.aktif) return null;
+  return publicUser_(user);
+}
+
+function authError_() {
+  return jsonResponse_({ ok: false, code: 'AUTH', error: 'Sesi berakhir atau tidak valid. Silakan masuk kembali.' });
+}
+
+function forbiddenError_() {
+  return jsonResponse_({ ok: false, code: 'FORBIDDEN', error: 'Hanya admin yang boleh melakukan ini.' });
+}
+
+function handleLogin_(body) {
+  const username = normUsername_(body.username);
+  const pin = String(body.pin || '').trim();
+  if (!username || !pin) {
+    return jsonResponse_({ ok: false, error: 'Nama pengguna dan PIN wajib diisi.' });
+  }
+  const cache = CacheService.getScriptCache();
+  const failKey = `loginfail_${username}`;
+  const fails = Number(cache.get(failKey) || 0);
+  if (fails >= LOGIN_MAX_FAIL) {
+    return jsonResponse_({ ok: false, error: 'Terlalu banyak percobaan. Coba lagi dalam 15 menit.' });
+  }
+
+  let users = listUsersRaw_();
+  if (!users.length) {
+    // Admin pertama dari Script Properties (hanya saat belum ada pengguna sama sekali)
+    const adminUser = normUsername_(getProp_('ADMIN_USERNAME'));
+    const adminPin = getProp_('ADMIN_PIN');
+    if (adminUser && adminPin && username === adminUser && pin === adminPin) {
+      const salt = Utilities.getUuid();
+      appendObjectToSheet_('Pengguna', USER_HEADERS, {
+        id: Utilities.getUuid(),
+        created_at: new Date().toISOString(),
+        nama: 'Administrator',
+        username: adminUser,
+        pin_salt: salt,
+        pin_hash: hashPin_(adminPin, salt),
+        role: 'admin',
+        jenis: 'tetap',
+        no_wa: '',
+        tampil_terapis: false,
+        aktif: true
+      });
+      users = listUsersRaw_();
+    }
+  }
+
+  const user = users.find(u => u.username === username);
+  if (!user || hashPin_(pin, user.pin_salt) !== String(user.pin_hash)) {
+    cache.put(failKey, String(fails + 1), LOGIN_LOCK_SECONDS);
+    return jsonResponse_({ ok: false, error: 'Nama pengguna atau PIN salah.' });
+  }
+  if (!user.aktif) {
+    return jsonResponse_({ ok: false, error: 'Akun nonaktif. Hubungi admin.' });
+  }
+  cache.remove(failKey);
+  purgeSessions_();
+  const sess = createSession_(user.id);
+  return jsonResponse_({
+    ok: true,
+    data: { token: sess.token, expiresAt: new Date(sess.exp).toISOString(), user: publicUser_(user) }
+  });
 }
 
 function normalizePhone_(phone) {
@@ -360,10 +515,12 @@ function doGet(e) {
       });
     }
 
-    if (!verifyToken_(p.token)) {
-      return jsonResponse_({ ok: false, error: 'Token tidak valid atau APP_API_TOKEN belum diatur di Script Properties.' });
-    }
+    const user = authenticate_(p.token);
+    if (!user) return authError_();
 
+    if (action === 'me') {
+      return jsonResponse_({ ok: true, data: user });
+    }
     if (action === 'dashboard') {
       return jsonResponse_({ ok: true, data: getDashboard_() });
     }
@@ -386,11 +543,17 @@ function doPost(e) {
     lock.waitLock(15000);
     const body = JSON.parse((e && e.postData && e.postData.contents) || '{}');
 
-    if (!verifyToken_(body.token)) {
-      return jsonResponse_({ ok: false, error: 'Token tidak valid atau APP_API_TOKEN belum diatur di Script Properties.' });
+    const action = body.action || '';
+    if (action === 'login') return handleLogin_(body);
+
+    const user = authenticate_(body.token);
+    if (!user) return authError_();
+
+    if (action === 'logout') {
+      if (user.id !== 'legacy') scriptProps_().deleteProperty(`sess_${String(body.token).trim()}`);
+      return jsonResponse_({ ok: true });
     }
 
-    const action = body.action || '';
     const mode = getDbMode_();
 
     if (action === 'create_patient') {
