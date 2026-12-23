@@ -372,6 +372,7 @@
     <section id="tab-pasien" class="tab-panel hidden space-y-4">
       <div class="bg-white rounded-xl border border-slate-200 p-4 flex flex-col sm:flex-row gap-3">
         <input id="search-patients" type="search" placeholder="Cari nama, No. RM, atau nomor WhatsApp..." class="flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-nbc-green">
+        <button id="btn-open-import" type="button" class="admin-only hidden px-4 py-2 rounded-lg border border-nbc-green text-nbc-green text-sm font-bold hover:bg-green-50 transition">Import Pasien</button>
         <button id="btn-open-patient-modal" type="button" class="px-4 py-2 rounded-lg bg-nbc-green text-white text-sm font-bold hover:bg-nbc-dark transition">+ Pasien Baru</button>
       </div>
       <div id="patients-list" class="grid grid-cols-1 md:grid-cols-2 gap-3">
@@ -398,6 +399,34 @@
   <footer class="max-w-5xl w-full mx-auto px-4 pb-6 pt-2 text-center text-xs text-slate-400 no-print">
     Rumah Sehat NBC • Jl. Raya Serang Cibarusah, Serang Baru, Bekasi • Decoupled GAS REST API
   </footer>
+
+  <!-- MODAL: IMPORT PASIEN (khusus admin) -->
+  <div id="modal-import" class="fixed inset-0 z-40 hidden bg-slate-900/50 p-4 overflow-y-auto items-start justify-center no-print">
+    <div class="bg-white rounded-2xl shadow-xl max-w-3xl w-full overflow-hidden my-6">
+      <div class="px-5 py-3.5 bg-nbc-green text-white flex items-center justify-between">
+        <h3 class="font-bold text-sm sm:text-base">Import Daftar Pasien dari Excel</h3>
+        <button type="button" data-close-modal="modal-import" class="text-white/80 hover:text-white text-xl leading-none">&times;</button>
+      </div>
+      <div class="p-5 space-y-4">
+        <ol class="text-xs text-slate-600 list-decimal pl-4 space-y-1">
+          <li>Siapkan file Excel dengan kolom <strong>Nama</strong> (wajib), serta No RM, No WA, Jenis Kelamin (L/P), Tanggal Lahir, Alamat, Riwayat Alergi bila ada. Atau unduh template.</li>
+          <li>Pilih file. Aplikasi memeriksa setiap baris <strong>tanpa menyimpan</strong>.</li>
+          <li>Periksa pratinjau, lalu tekan <strong>Import</strong>. Pasien yang sudah terdaftar otomatis dilewati, jadi aman bila file yang sama di-import ulang.</li>
+        </ol>
+        <div class="flex flex-col sm:flex-row sm:items-center gap-3">
+          <input id="import-file" type="file" accept=".xlsx,.xls,.csv" class="flex-1 text-sm file:mr-3 file:rounded-lg file:border-0 file:bg-nbc-green file:px-4 file:py-2 file:text-sm file:font-bold file:text-white">
+          <button id="btn-import-template" type="button" class="px-4 py-2 rounded-lg border border-slate-300 text-xs font-semibold hover:bg-slate-50">Unduh Template</button>
+        </div>
+        <p id="import-status" class="hidden text-xs rounded-lg px-3 py-2 border"></p>
+        <div id="import-summary" class="hidden flex flex-wrap gap-2 text-xs font-semibold"></div>
+        <div id="import-preview" class="hidden max-h-80 overflow-auto rounded-lg border border-slate-200"></div>
+        <div class="flex justify-end gap-2 pt-2 border-t border-slate-100">
+          <button type="button" data-close-modal="modal-import" class="px-4 py-2 rounded-lg border border-slate-300 text-xs font-semibold hover:bg-slate-50">Tutup</button>
+          <button id="btn-run-import" type="button" disabled class="px-5 py-2 rounded-lg bg-nbc-green hover:bg-nbc-dark disabled:opacity-50 text-white text-xs font-bold">Import</button>
+        </div>
+      </div>
+    </div>
+  </div>
 
   <!-- MODAL: PENGGUNA -->
   <div id="modal-user" class="fixed inset-0 z-40 hidden bg-slate-900/50 p-4 items-center justify-center no-print">

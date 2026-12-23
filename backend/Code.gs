@@ -399,7 +399,9 @@ function cleanJk_(v) {
 function handleImportPatients_(body) {
   const rows = body.rows;
   if (!Array.isArray(rows) || !rows.length) return jsonResponse_({ ok: false, error: 'Data import kosong.' });
-  if (rows.length > 500) return jsonResponse_({ ok: false, error: 'Maksimal 500 baris per kiriman.' });
+  // Pratinjau memeriksa seluruh file sekaligus; penyimpanan dikirim per kelompok kecil
+  if (body.dryRun && rows.length > 5000) return jsonResponse_({ ok: false, error: 'Maksimal 5000 baris per file.' });
+  if (!body.dryRun && rows.length > 500) return jsonResponse_({ ok: false, error: 'Maksimal 500 baris per kiriman.' });
   if (getDbMode_() !== 'sheets') {
     return jsonResponse_({ ok: false, error: 'Import pasien hanya tersedia untuk mode Google Sheets.' });
   }

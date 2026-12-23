@@ -145,3 +145,14 @@ test('rows wajib berupa daftar, maksimal 500 per kiriman', () => {
   const many = Array.from({ length: 501 }, (_, i) => ({ nama: 'P' + i }));
   assert.equal(imp(gas, many).error, 'Maksimal 500 baris per kiriman.');
 });
+
+test('pratinjau (dryRun) boleh sampai 5000 baris sekaligus', () => {
+  const gas = gasWithPatients([]);
+  const many = Array.from({ length: 1200 }, (_, i) => ({ nama: 'P' + i }));
+  const res = imp(gas, many, true);
+  assert.equal(res.ok, true, res.error);
+  assert.equal(res.data.counts.ok, 1200);
+  assert.equal(res.data.results[1199].no_rm, '001200');
+  const tooMany = Array.from({ length: 5001 }, (_, i) => ({ nama: 'P' + i }));
+  assert.equal(imp(gas, tooMany, true).error, 'Maksimal 5000 baris per file.');
+});

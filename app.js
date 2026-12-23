@@ -18,6 +18,7 @@ const state = {
   terapis: [],
   users: [],
   editingUserId: null,
+  importItems: [],
   patients: [],
   records: [],
   dashboard: null,
@@ -90,7 +91,8 @@ function applyRole() {
 // Hapus semua data pasien/RM dari memori & layar saat keluar atau sesi berakhir,
 // agar tidak terlihat atau ikut tercetak oleh pengguna berikutnya di perangkat yang sama.
 function wipeUserData() {
-  ['modal-patient', 'modal-user', 'print-area'].forEach(closeModal);
+  ['modal-patient', 'modal-user', 'modal-import', 'print-area'].forEach(closeModal);
+  resetImportModal();
   $('print-content').innerHTML = '';
   state.patients = [];
   state.records = [];
@@ -1015,6 +1017,168 @@ function syncTerapisOptions() {
   renderTerapisOptions(state.editingRecordId ? current : (current || defaultTerapisName()));
 }
 
+// ---------------- Import Pasien (tampilan) ----------------
+// Pembaca Excel (SheetJS) dimuat hanya saat jendela import dibuka
+const SHEETJS_URL = 'https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js';
+const IMPORT_BATCH_SIZE = 200;
+let sheetJsPromise = null;
+
+function loadSheetJs() {
+  if (window.XLSX) return Promise.resolve(window.XLSX);
+  if (!sheetJsPromise) {
+    sheetJsPromise = new Promise((resolve, reject) => {
+      const sc = document.createElement('script');
+      sc.src = SHEETJS_URL;
+      sc.onload = () => resolve(window.XLSX);
+      sc.onerror = () => {
+        sheetJsPromise = null;
+        reject(new Error('Gagal memuat pembaca Excel. Periksa koneksi internet lalu coba lagi.'));
+      };
+      document.head.appendChild(sc);
+    });
+  }
+  return sheetJsPromise;
+}
+
+function setImportStatus(msg, type = 'info') {
+  const el = $('import-status');
+  const cls = {
+    info: 'border-slate-200 bg-slate-50 text-slate-700',
+    ok: 'border-green-200 bg-green-50 text-nbc-dark',
+    error: 'border-red-200 bg-red-50 text-nbc-red'
+  }[type];
+  el.className = `text-xs rounded-lg px-3 py-2 border ${cls}`;
+  el.textContent = msg;
+  el.classList.toggle('hidden', !msg);
+}
+
+const IMPORT_STATUS_BADGE = {
+  ok: ['bg-green-50 text-nbc-green border-green-200', 'Siap'],
+  saved: ['bg-green-50 text-nbc-green border-green-200', 'Tersimpan'],
+  skip: ['bg-yellow-50 text-amber-800 border-yellow-300', 'Dilewati'],
+  error: ['bg-red-50 text-nbc-red border-red-200', 'Bermasalah']
+};
+
+// results sejajar dengan state.importItems; done = sudah disimpan
+function renderImportPreview(results, done = false) {
+  const counts = { ok: 0, skip: 0, error: 0 };
+  results.forEach(r => { if (r) counts[r.status] += 1; });
+  const badge = (cls, text) => `<span class="px-2.5 py-1 rounded-full border ${cls}">${text}</span>`;
+  $('import-summary').innerHTML = [
+    badge(IMPORT_STATUS_BADGE[done ? 'saved' : 'ok'][0], `${done ? 'Tersimpan' : 'Siap diimport'}: ${counts.ok}`),
+    badge(IMPORT_STATUS_BADGE.skip[0], `Dilewati (sudah ada): ${counts.skip}`),
+    badge(IMPORT_STATUS_BADGE.error[0], `Bermasalah: ${counts.error}`)
+  ].join('');
+  $('import-summary').classList.remove('hidden');
+
+  const rowsHtml = state.importItems.map((item, i) => {
+    const r = results[i] || { status: 'error', message: 'Tidak diproses.' };
+    const [cls, label] = IMPORT_STATUS_BADGE[r.status === 'ok' && done ? 'saved' : r.status];
+    return `<tr class="border-t border-slate-100">
+      <td class="px-2 py-1.5 text-slate-500">${item.line}</td>
+      <td class="px-2 py-1.5 font-mono">${escapeHtml(r.no_rm || item.data.no_rm || '-')}</td>
+      <td class="px-2 py-1.5">${escapeHtml(item.data.nama || '-')}</td>
+      <td class="px-2 py-1.5">${escapeHtml(item.data.no_wa || '-')}</td>
+      <td class="px-2 py-1.5"><span class="inline-block px-2 py-0.5 rounded border ${cls} font-semibold">${label}</span>${r.message ? ` <span class="text-slate-500">${escapeHtml(r.message)}</span>` : ''}</td>
+    </tr>`;
+  }).join('');
+  $('import-preview').innerHTML = `<table class="w-full text-xs text-left">
+    <thead class="bg-slate-50 sticky top-0"><tr>
+      <th class="px-2 py-1.5">Baris</th><th class="px-2 py-1.5">No RM</th><th class="px-2 py-1.5">Nama</th><th class="px-2 py-1.5">No WA</th><th class="px-2 py-1.5">Status</th>
+    </tr></thead><tbody>${rowsHtml}</tbody></table>`;
+  $('import-preview').classList.remove('hidden');
+  return counts;
+}
+
+function resetImportModal() {
+  state.importItems = [];
+  $('import-file').value = '';
+  setImportStatus('');
+  ['import-summary', 'import-preview'].forEach(id => { $(id).innerHTML = ''; $(id).classList.add('hidden'); });
+  $('btn-run-import').disabled = true;
+  $('btn-run-import').textContent = 'Import';
+  $('btn-run-import').dataset.origText = 'Import';
+}
+
+function openImportModal() {
+  resetImportModal();
+  openModal('modal-import');
+  loadSheetJs().catch(err => setImportStatus(err.message, 'error'));
+}
+
+async function handleImportFile() {
+  const file = $('import-file').files[0];
+  $('btn-run-import').disabled = true;
+  ['import-summary', 'import-preview'].forEach(id => $(id).classList.add('hidden'));
+  if (!file) return;
+  try {
+    setImportStatus('Membaca file...');
+    const XLSX = await loadSheetJs();
+    const wb = XLSX.read(await file.arrayBuffer(), { cellDates: true });
+    const ws = wb.Sheets[wb.SheetNames[0]];
+    const parsed = parseImportSheet(XLSX.utils.sheet_to_json(ws, { header: 1, raw: true, defval: '' }));
+    if (parsed.error) throw new Error(parsed.error);
+    state.importItems = parsed.items;
+    setImportStatus(`Memeriksa ${parsed.items.length} baris... (belum ada yang disimpan)`);
+    const res = await apiPost({ action: 'import_patients', dryRun: true, rows: parsed.items.map(x => x.data) });
+    if (!res.ok) throw new Error(res.error || 'Gagal memeriksa data.');
+    const counts = renderImportPreview(res.data.results);
+    $('btn-run-import').disabled = counts.ok === 0;
+    setImportStatus(counts.ok
+      ? `Pratinjau siap. Tekan "Import" untuk menyimpan ${counts.ok} pasien.`
+      : 'Tidak ada pasien baru untuk disimpan.', counts.ok ? 'ok' : 'info');
+  } catch (err) {
+    state.importItems = [];
+    setImportStatus(err.message, 'error');
+  }
+}
+
+async function runImport() {
+  const btn = $('btn-run-import');
+  const items = state.importItems;
+  if (!items.length) return;
+  const batches = buildImportBatches(items, IMPORT_BATCH_SIZE);
+  const byLine = {};
+  setLoadingButton(btn, true, 'Menyimpan...');
+  let saved = 0;
+  try {
+    for (let k = 0; k < batches.length; k++) {
+      const batch = batches[k];
+      setImportStatus(`Menyimpan kelompok ${k + 1} dari ${batches.length}... Jangan tutup halaman ini.`);
+      const res = await apiPost({ action: 'import_patients', dryRun: false, rows: batch.map(x => x.data) });
+      if (!res.ok) {
+        throw new Error(`Berhenti di kelompok ${k + 1}: ${res.error || 'gagal menyimpan'}. Data yang sudah tersimpan aman; pilih file yang sama lagi untuk melanjutkan (yang sudah masuk otomatis dilewati).`);
+      }
+      res.data.results.forEach(r => { byLine[batch[r.index].line] = r; });
+      saved += res.data.counts.ok;
+    }
+    renderImportPreview(items.map(x => byLine[x.line]), true);
+    setImportStatus(`Selesai: ${saved} pasien tersimpan.`, 'ok');
+    setLoadingButton(btn, false);
+    btn.disabled = true; // cegah import ganda; pilih file lagi untuk import berikutnya
+    await refreshAll($('search-records').value.trim(), $('search-patients').value.trim());
+  } catch (err) {
+    setLoadingButton(btn, false);
+    setImportStatus(err.message, 'error');
+  }
+}
+
+async function downloadImportTemplate() {
+  try {
+    const XLSX = await loadSheetJs();
+    const ws = XLSX.utils.aoa_to_sheet([
+      ['No RM', 'Nama', 'No WA', 'Jenis Kelamin', 'Tanggal Lahir', 'Alamat', 'Riwayat Alergi'],
+      ['000123', 'Contoh Nama Pasien', '081234567890', 'L', '31/12/1990', 'Serang Baru', 'Alergi madu']
+    ]);
+    ws['!cols'] = [10, 26, 16, 14, 14, 28, 24].map(wch => ({ wch }));
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'Pasien');
+    XLSX.writeFile(wb, 'template-import-pasien.xlsx');
+  } catch (err) {
+    showToast(err.message, 'error');
+  }
+}
+
 // ---------------- Masuk & Keluar ----------------
 async function handleLoginSubmit(e) {
   e.preventDefault();
@@ -1322,6 +1486,12 @@ document.addEventListener('DOMContentLoaded', () => {
   $('form-login').addEventListener('submit', handleLoginSubmit);
   $('btn-login-settings').addEventListener('click', () => openModal('modal-settings'));
   $('btn-logout').addEventListener('click', handleLogout);
+
+  // Import pasien
+  $('btn-open-import').addEventListener('click', openImportModal);
+  $('import-file').addEventListener('change', handleImportFile);
+  $('btn-run-import').addEventListener('click', runImport);
+  $('btn-import-template').addEventListener('click', downloadImportTemplate);
 
   // Kelola pengguna
   $('btn-add-user').addEventListener('click', () => openUserModal());

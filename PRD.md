@@ -15,7 +15,7 @@
 
 ## 3. Skema Data
 ### Tabel `patients` (Sheet: `Pasien`)
-`id` (UUID PK), `no_rm` (unik, format `NBC-YYYYMMDD-XXXX`), `created_at`, `nama`, `no_wa`, `jenis_kelamin`, `tgl_lahir`, `alamat`, `riwayat_alergi`.
+`id` (UUID PK), `no_rm` (unik, teks 6 digit angka mis. `004522`; pasien baru = RM angka terbesar + 1; nomor lama `NBC-YYYYMMDD-XXXX` tetap berlaku), `created_at`, `nama`, `no_wa`, `jenis_kelamin`, `tgl_lahir`, `alamat`, `riwayat_alergi`.
 
 ### Tabel `medical_records` (Sheet: `RekamMedis`)
 `id` (UUID PK), `created_at`, `patient_id` (FK ke `patients.id`), `no_rm`, `nama_pasien`, `no_wa`, `tanggal_kunjungan`, `terapis`, `keluhan_utama`, `tcm_wang_lidah`, `tcm_wen_suara`, `tcm_wen_tanya`, `tcm_qie_nadi`, `tcm_diferensiasi_sindrom`, `thibun_mizaj`, `vital_tensi`, `vital_nadi_bpm`, `layanan`, `titik_terapi`, `resep_herbal`, `anjuran_edukasi`, `jadwal_kontrol`, `wa_terkirim`, `lab_gula_darah`, `lab_gula_jenis` (`sewaktu`/`puasa`/`2jpp`), `lab_asam_urat`, `lab_kolesterol`, `lab_hemoglobin`.
@@ -36,7 +36,8 @@
 - `GET ?action=dashboard&token=...` → ringkasan total pasien, kunjungan, kunjungan bulan ini.
 - `GET ?action=list_patients&q=...&token=...` → daftar pasien.
 - `GET ?action=list_records&patient_id=...&q=...&token=...` → riwayat rekam medis (terbaru di atas).
-- `POST { action: "create_patient", token, data }` → simpan pasien baru & generate `no_rm`.
+- `POST { action: "create_patient", token, data }` → simpan pasien baru & generate `no_rm` 6 digit berikutnya.
+- `POST { action: "import_patients", token, rows, dryRun }` (admin, mode Sheets) → import pasien dari Excel. `dryRun: true` hanya memeriksa (maks 5000 baris); simpan maks 500 baris per kiriman. Hasil per baris `ok`/`skip`/`error`. Ganda: No RM sama, atau (tanpa No RM) nama + WA sama. WA boleh kosong saat import.
 - `POST { action: "create_record", token, sendWa, data }` → simpan rekam medis & opsional kirim ringkasan ke WhatsApp pasien.
 - `POST { action: "notify_wa", token, target, message, recordId }` → kirim notifikasi/pengingat kontrol via API WhatsApp.
 - `POST { action: "delete_record", token, id }` (admin) → hapus data rekam medis berdasarkan ID.
