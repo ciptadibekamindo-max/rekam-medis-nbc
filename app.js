@@ -293,6 +293,7 @@ function renderPatients() {
         ${p.riwayat_alergi ? `<p class="text-xs font-semibold text-nbc-red bg-red-50 border border-red-200 rounded px-2 py-1 mt-2">Alergi: ${escapeHtml(p.riwayat_alergi)}</p>` : ''}
       </div>
       <div class="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+        <button type="button" data-action="edit-patient" data-id="${escapeHtml(p.id)}" class="px-3 py-1.5 rounded-lg border border-nbc-green text-nbc-green text-xs font-semibold hover:bg-green-50 transition">Edit</button>
         <button type="button" data-action="new-rm-for-patient" data-id="${escapeHtml(p.id)}" class="px-3 py-1.5 rounded-lg bg-nbc-green text-white text-xs font-bold hover:bg-nbc-dark transition">Buat RM</button>
       </div>
     </div>
@@ -466,6 +467,37 @@ function resetRecordForm() {
   updateAllergyNotice();
 }
 
+// ---------------- Mode Edit Pasien ----------------
+function setPatientFormMode(isEdit) {
+  $('modal-patient-title').textContent = isEdit ? 'Edit Data Pasien' : 'Registrasi Pasien Baru';
+  const submitText = isEdit ? 'Simpan Perubahan' : 'Simpan Pasien';
+  $('btn-submit-patient').textContent = submitText;
+  $('btn-submit-patient').dataset.origText = submitText;
+}
+
+// Buka modal pasien dalam mode tambah (form bersih)
+function openNewPatientModal() {
+  $('form-patient').reset();
+  state.editingPatientId = null;
+  setPatientFormMode(false);
+  openModal('modal-patient');
+}
+
+function startEditPatient(patId) {
+  const p = state.patients.find(x => String(x.id) === String(patId));
+  if (!p) return;
+  $('form-patient').reset();
+  $('pat-nama').value = p.nama || '';
+  $('pat-wa').value = p.no_wa || '';
+  $('pat-jk').value = p.jenis_kelamin === 'P' ? 'P' : 'L';
+  $('pat-lahir').value = toInputDate(p.tgl_lahir);
+  $('pat-alamat').value = p.alamat || '';
+  $('pat-alergi').value = p.riwayat_alergi || '';
+  state.editingPatientId = p.id;
+  setPatientFormMode(true);
+  openModal('modal-patient');
+}
+
 // ---------------- Event Handlers ----------------
 async function handlePatientSubmit(e) {
   e.preventDefault();
@@ -486,6 +518,24 @@ async function handlePatientSubmit(e) {
       riwayat_alergi: $('pat-alergi').value.trim()
     };
     if (!data.no_wa) throw new Error('Nomor WhatsApp tidak valid.');
+
+    const editingId = state.editingPatientId;
+    if (editingId) {
+      const upd = await apiPost({ action: 'update_patient', id: editingId, data });
+      if (!upd.ok) throw new Error(upd.error || 'Gagal memperbarui data pasien.');
+      const idx = state.patients.findIndex(p => String(p.id) === String(editingId));
+      if (idx >= 0 && upd.data) state.patients[idx] = upd.data;
+      renderPatients();
+      e.target.reset();
+      state.editingPatientId = null;
+      setPatientFormMode(false);
+      closeModal('modal-patient');
+      showToast('Data pasien diperbarui.');
+      // Muat ulang agar nama/WA di Riwayat & pilihan pasien ikut berubah
+      await refreshAll($('search-records').value.trim(), $('search-patients').value.trim());
+      return;
+    }
+
     const res = await apiPost({ action: 'create_patient', data });
     if (!res.ok) throw new Error(res.error || 'Gagal menyimpan pasien.');
 
@@ -661,9 +711,9 @@ document.addEventListener('DOMContentLoaded', () => {
   // Tombol cepat & modal
   $('btn-open-settings').addEventListener('click', () => openModal('modal-settings'));
   $('btn-setup-alert-open').addEventListener('click', () => openModal('modal-settings'));
-  $('btn-open-patient-modal').addEventListener('click', () => openModal('modal-patient'));
-  $('btn-quick-new-patient').addEventListener('click', () => openModal('modal-patient'));
-  $('btn-modal-patient-inline').addEventListener('click', () => openModal('modal-patient'));
+  $('btn-open-patient-modal').addEventListener('click', openNewPatientModal);
+  $('btn-quick-new-patient').addEventListener('click', openNewPatientModal);
+  $('btn-modal-patient-inline').addEventListener('click', openNewPatientModal);
   $('btn-quick-new-record').addEventListener('click', () => switchTab('input'));
   $('btn-refresh').addEventListener('click', () => refreshAll($('search-records').value.trim(), $('search-patients').value.trim()));
   $('btn-print-now').addEventListener('click', () => window.print());
@@ -726,6 +776,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (action === 'send-wa') handleSendWaForRecord(id);
     if (action === 'delete-record') handleDeleteRecord(id);
     if (action === 'edit-record') startEditRecord(id);
+    if (action === 'edit-patient') startEditPatient(id);
     if (action === 'new-rm-for-patient') {
       renderPatientOptions(id);
       switchTab('input');
