@@ -89,6 +89,7 @@ function applyRole() {
 // Dipanggil saat server membalas code AUTH (sesi habis / akun dinonaktifkan)
 function handleAuthExpired(message) {
   clearSession();
+  resetRecordForm(); // isian milik pengguna sebelumnya tidak terbawa ke akun berikutnya
   applyRole();
   showLogin(message || 'Sesi berakhir. Silakan masuk kembali.');
 }
@@ -332,10 +333,11 @@ async function refreshAll(searchRec = '', searchPat = '') {
     return;
   }
   try {
-    const [dashRes, patRes, recRes] = await Promise.all([
+    const [dashRes, patRes, recRes, terRes] = await Promise.all([
       apiGet({ action: 'dashboard' }),
       apiGet({ action: 'list_patients', q: searchPat }),
-      apiGet({ action: 'list_records', q: searchRec })
+      apiGet({ action: 'list_records', q: searchRec }),
+      apiGet({ action: 'list_terapis' })
     ]);
 
     if (!dashRes.ok) throw new Error(dashRes.error || 'Gagal memuat dashboard.');
@@ -345,10 +347,12 @@ async function refreshAll(searchRec = '', searchPat = '') {
     state.dashboard = dashRes.data;
     state.patients = patRes.data || [];
     state.records = recRes.data || [];
+    state.terapis = terRes.ok ? (terRes.data || []) : [];
 
     updateConnectionBadge(true, state.dashboard.dbMode);
     renderDashboard();
     renderPatientOptions();
+    syncTerapisOptions();
     renderPatients();
     renderRecords();
   } catch (err) {
@@ -635,6 +639,7 @@ function startEditRecord(recId) {
   if (!rec) return;
   const form = $('form-record');
   form.reset();
+  renderTerapisOptions(String(rec.terapis ?? ''));
   Object.entries(RECORD_FIELD_INPUTS).forEach(([field, inputId]) => {
     const val = rec[field];
     $(inputId).value = DATE_FIELDS.includes(field) ? toInputDate(val) : String(val ?? '');
@@ -669,6 +674,7 @@ function resetRecordForm() {
   state.editingRecordPatient = null;
   setRecordFormMode(false);
   renderPatientOptions();
+  renderTerapisOptions(defaultTerapisName());
 }
 
 // ---------------- Mode Edit Pasien ----------------
@@ -842,8 +848,45 @@ async function handleToggleUser(userId) {
   }
 }
 
-// Daftar terapis untuk dropdown form RM (diisi di langkah dropdown terapis)
-async function loadTerapis() {}
+// ---------------- Dropdown Terapis ----------------
+async function loadTerapis() {
+  try {
+    const res = await apiGet({ action: 'list_terapis' });
+    if (!res.ok) throw new Error(res.error || 'Gagal memuat daftar terapis.');
+    state.terapis = res.data || [];
+    syncTerapisOptions();
+  } catch (err) {
+    showToast(err.message, 'error');
+  }
+}
+
+// Nama terapis untuk pengguna yang sedang masuk ('' bila ia tidak ada di daftar terapis)
+function defaultTerapisName() {
+  const u = state.user;
+  const t = u && state.terapis.find(x => String(x.id) === String(u.id));
+  return t ? t.nama : '';
+}
+
+// Isi ulang dropdown. Nama yang tidak ada di daftar (mis. RM lama, terapis
+// nonaktif) tetap ditampilkan sebagai opsi agar tidak hilang saat edit.
+function renderTerapisOptions(selected) {
+  const sel = $('rec-terapis');
+  const want = String(selected ?? sel.value ?? '');
+  const options = state.terapis.map(t => ({ nama: t.nama, note: t.jenis === 'freelance' ? ' (Freelance)' : '' }));
+  if (want && !options.some(o => o.nama === want)) {
+    options.unshift({ nama: want, note: ' (di luar daftar terapis)' });
+  }
+  sel.innerHTML = '<option value="">-- Pilih terapis --</option>' + options.map(o =>
+    `<option value="${escapeHtml(o.nama)}">${escapeHtml(o.nama)}${escapeHtml(o.note)}</option>`
+  ).join('');
+  sel.value = want;
+}
+
+// Setelah daftar dimuat: pertahankan pilihan saat edit, isi otomatis saat form baru kosong
+function syncTerapisOptions() {
+  const current = $('rec-terapis').value;
+  renderTerapisOptions(state.editingRecordId ? current : (current || defaultTerapisName()));
+}
 
 // ---------------- Masuk & Keluar ----------------
 async function handleLoginSubmit(e) {
@@ -881,9 +924,10 @@ async function handleLogout() {
     // Tetap keluar walau server tidak bisa dihubungi
   }
   clearSession();
-  applyRole();
   state.patients = [];
   state.records = [];
+  resetRecordForm(); // isian milik pengguna sebelumnya tidak terbawa ke akun berikutnya
+  applyRole();
   showLogin();
 }
 

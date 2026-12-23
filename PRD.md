@@ -3,7 +3,7 @@
 ## 1. Tujuan & Pengguna
 - **Masalah utama:** Pencatatan rekam medis terapi tradisional (TCM & Thibun Nabawi) masih sering tercecer di kertas atau terhambat tampilan Web App GAS berbasis iframe yang lambat di HP dan sulit diintegrasikan ke PWA/cetak struk medis.
 - **Lokasi layanan:** Rumah Sehat NBC, Jl. Raya Serang Cibarusah, Serang Baru, Bekasi.
-- **Peran pengguna:** Admin klinik, terapis tetap, dan terapis freelance (akses menggunakan URL API + `APP_API_TOKEN`).
+- **Peran pengguna:** Admin klinik, terapis tetap, dan terapis freelance. Setiap orang masuk dengan akun sendiri (nama pengguna + PIN 6 digit). Peran **Admin** = semua fitur + hapus RM + kelola pengguna; **Terapis** = lihat data, daftar/edit pasien, input/edit RM, kirim WA.
 - **Layanan tercakup:** Akupunktur, Bekam Basah/Kering (Hijama), Totok Punggung, Full Body Massage, dan Herbal/Thibun Nabawi.
 
 ## 2. Stack & Arsitektur (Decoupled / Metode 2)
@@ -21,7 +21,17 @@
 `id` (UUID PK), `created_at`, `patient_id` (FK ke `patients.id`), `no_rm`, `nama_pasien`, `no_wa`, `tanggal_kunjungan`, `terapis`, `keluhan_utama`, `tcm_wang_lidah`, `tcm_wen_suara`, `tcm_wen_tanya`, `tcm_qie_nadi`, `tcm_diferensiasi_sindrom`, `thibun_mizaj`, `vital_tensi`, `vital_nadi_bpm`, `layanan`, `titik_terapi`, `resep_herbal`, `anjuran_edukasi`, `jadwal_kontrol`, `wa_terkirim`, `lab_gula_darah`, `lab_gula_jenis` (`sewaktu`/`puasa`/`2jpp`), `lab_asam_urat`, `lab_kolesterol`, `lab_hemoglobin`.
 - Kolom cek darah (`lab_*`) opsional, diisi bila ada indikasi. Di Google Sheets ditambahkan otomatis di ujung kanan oleh `ensureHeaders_()`.
 
+### Tabel pengguna (Sheet: `Pengguna`)
+`id`, `created_at`, `nama`, `username` (unik, huruf kecil), `pin_salt`, `pin_hash` (`sha256:<hex>`, PIN asli tidak disimpan), `role` (`admin`/`terapis`), `jenis` (`tetap`/`freelance`), `no_wa`, `tampil_terapis` (muncul di dropdown terapis), `aktif`.
+
 ## 4. Kontrak Endpoint REST API (`Code.gs`)
+- Semua aksi selain `ping` dan `login` wajib mengirim `token` sesi. Token tidak valid/kedaluwarsa → `{ ok: false, code: "AUTH" }`; aksi khusus admin oleh terapis → `{ ok: false, code: "FORBIDDEN" }`.
+- `POST { action: "login", username, pin }` → `{ ok, data: { token, expiresAt, user } }` (sesi 7 hari; 5x PIN salah → dikunci 15 menit).
+- `POST { action: "logout", token }` → hapus sesi.
+- `GET ?action=me&token=...` → profil pengguna yang masuk.
+- `GET ?action=list_terapis&token=...` → `[{ id, nama, jenis }]` pengguna aktif dengan `tampil_terapis`.
+- `GET ?action=list_users&token=...` (admin) → daftar pengguna tanpa data PIN.
+- `POST { action: "create_user" | "update_user" | "reset_pin", token, ... }` (admin) → kelola akun; tidak ada hapus akun; minimal satu admin aktif.
 - `GET ?action=ping` → `{ ok: true, service, dbMode, timestamp }` (publik untuk health check).
 - `GET ?action=dashboard&token=...` → ringkasan total pasien, kunjungan, kunjungan bulan ini.
 - `GET ?action=list_patients&q=...&token=...` → daftar pasien.
@@ -29,13 +39,15 @@
 - `POST { action: "create_patient", token, data }` → simpan pasien baru & generate `no_rm`.
 - `POST { action: "create_record", token, sendWa, data }` → simpan rekam medis & opsional kirim ringkasan ke WhatsApp pasien.
 - `POST { action: "notify_wa", token, target, message, recordId }` → kirim notifikasi/pengingat kontrol via API WhatsApp.
-- `POST { action: "delete_record", token, id }` → hapus data rekam medis berdasarkan ID.
+- `POST { action: "delete_record", token, id }` (admin) → hapus data rekam medis berdasarkan ID.
 - `POST { action: "update_patient", token, id, data }` → perbarui data pasien (`no_rm`, `id`, `created_at` tetap); `nama` & `no_wa` baru ikut disalin ke `nama_pasien` & `no_wa` semua rekam medis pasien tersebut. Respons: `{ ok, data, recordsUpdated }`.
 - `POST { action: "update_record", token, id, data }` → perbarui rekam medis (`id`, `created_at`, `wa_terkirim` tetap). ID tidak ditemukan → `{ ok: false, error: "Data tidak ditemukan." }`.
 
 ## 5. Keamanan & Batasan
-- **Semua secret wajib disimpan di GAS Script Properties** (`SUPABASE_URL`, `SUPABASE_SECRET_KEY`, `APP_API_TOKEN`, `SPREADSHEET_ID`, `WA_API_URL`, `WA_API_TOKEN`, `WA_PROVIDER`).
+- **Semua secret wajib disimpan di GAS Script Properties** (`SUPABASE_URL`, `SUPABASE_SECRET_KEY`, `SPREADSHEET_ID`, `WA_API_URL`, `WA_API_TOKEN`, `WA_PROVIDER`, `ADMIN_USERNAME`, `ADMIN_PIN`, serta `APP_API_TOKEN` selama masa peralihan).
 - Dilarang menaruh key rahasia (`sb_secret_...` atau legacy `service_role`) di frontend maupun repositori GitHub.
 - Semua `POST` dari frontend wajib memakai `Content-Type: text/plain;charset=utf-8` dan `redirect: 'follow'` untuk menghindari preflight CORS.
-- Token operator (`APP_API_TOKEN`) dimasukkan manual di menu **Pengaturan** perangkat terapis dan disimpan di `localStorage` browser lokal.
+- Akun admin pertama dibuat otomatis dari `ADMIN_USERNAME` / `ADMIN_PIN` saat masuk pertama kali bila sheet `Pengguna` masih kosong.
+- Token sesi disimpan di `localStorage` perangkat; Pengaturan hanya berisi URL Web App.
+- Masa peralihan: `APP_API_TOKEN` lama masih diterima backend sebagai admin agar aplikasi versi lama tidak rusak. Hapus property ini setelah semua perangkat memakai akun.
 - RLS diaktifkan di Supabase tanpa policy publik `anon`, sehingga seluruh akses hanya melalui proxy server GAS.
