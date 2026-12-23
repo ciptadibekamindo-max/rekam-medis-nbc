@@ -160,3 +160,44 @@ test('buildImportBatches: baris ber-No RM dulu, dibagi per ukuran kelompok', () 
   const batches = app.buildImportBatches(items, 3);
   assert.deepEqual(JSON.parse(JSON.stringify(batches.map(b => b.map(x => x.line)))), [[3, 5, 2], [4]]);
 });
+
+// ---------------- Antrean kunjungan ----------------
+test('VISIT_STEPS & label berurutan Registrasi → Selesai', () => {
+  assert.deepEqual(Array.from(app.VISIT_STEPS), ['registrasi', 'konsultasi', 'terapi', 'selesai']);
+  assert.equal(app.VISIT_LABEL.terapi, 'Tindakan Terapi');
+});
+
+test('visitNeighbors memberi tahap sebelum & sesudah (null di ujung)', () => {
+  const n = (s) => JSON.parse(JSON.stringify(app.visitNeighbors(s)));
+  assert.deepEqual(n('registrasi'), { prev: null, next: 'konsultasi' });
+  assert.deepEqual(n('terapi'), { prev: 'konsultasi', next: 'selesai' });
+  assert.deepEqual(n('selesai'), { prev: 'terapi', next: null });
+  assert.deepEqual(n('aneh'), { prev: null, next: null });
+});
+
+test('groupVisits mengelompokkan per status, status tak dikenal → registrasi', () => {
+  const g = app.groupVisits([
+    { id: 1, status: 'konsultasi' }, { id: 2, status: 'registrasi' },
+    { id: 3, status: 'x' }, { id: 4, status: 'selesai' }
+  ]);
+  assert.deepEqual(Array.from(Object.keys(g)), ['registrasi', 'konsultasi', 'terapi', 'selesai']);
+  assert.deepEqual(Array.from(g.registrasi, v => v.id), [2, 3]);
+  assert.deepEqual(Array.from(g.konsultasi, v => v.id), [1]);
+  assert.equal(g.terapi.length, 0);
+  assert.equal(app.groupVisits(null).selesai.length, 0);
+});
+
+test('formatTimeId menampilkan jam:menit WIB', () => {
+  assert.equal(app.formatTimeId('2026-12-23T02:05:00.000Z'), '09.05');
+  assert.equal(app.formatTimeId(''), '');
+  assert.equal(app.formatTimeId('bukan'), '');
+});
+
+test('shouldPollVisits hanya saat masuk, terlihat, di Dashboard, dan tidak sibuk', () => {
+  const ok = { loggedIn: true, visible: true, tab: 'dashboard', busy: false };
+  assert.equal(app.shouldPollVisits(ok), true);
+  assert.equal(app.shouldPollVisits({ ...ok, loggedIn: false }), false);
+  assert.equal(app.shouldPollVisits({ ...ok, visible: false }), false);
+  assert.equal(app.shouldPollVisits({ ...ok, tab: 'riwayat' }), false);
+  assert.equal(app.shouldPollVisits({ ...ok, busy: true }), false);
+});

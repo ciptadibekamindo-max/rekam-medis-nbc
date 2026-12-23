@@ -325,6 +325,39 @@ function buildImportBatches(items, size = 200) {
   return batches;
 }
 
+// ---------------- Antrean Kunjungan (fungsi murni) ----------------
+// `var` agar terlihat oleh uji (vm); urutan sama dengan VISIT_STEPS di Code.gs
+var VISIT_STEPS = ['registrasi', 'konsultasi', 'terapi', 'selesai'];
+var VISIT_LABEL = { registrasi: 'Registrasi', konsultasi: 'Konsultasi', terapi: 'Tindakan Terapi', selesai: 'Selesai' };
+const VISIT_POLL_MS = 30000;
+
+function visitNeighbors(status) {
+  const i = VISIT_STEPS.indexOf(status);
+  if (i < 0) return { prev: null, next: null };
+  return { prev: VISIT_STEPS[i - 1] || null, next: VISIT_STEPS[i + 1] || null };
+}
+
+function groupVisits(visits) {
+  const groups = {};
+  VISIT_STEPS.forEach(s => { groups[s] = []; });
+  (visits || []).forEach(v => {
+    groups[VISIT_STEPS.indexOf(v.status) >= 0 ? v.status : 'registrasi'].push(v);
+  });
+  return groups;
+}
+
+function formatTimeId(value) {
+  if (!value) return '';
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return '';
+  return d.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'Asia/Jakarta' });
+}
+
+// Antrean disegarkan otomatis hanya bila ada yang melihatnya dan tidak ada aksi berjalan
+function shouldPollVisits({ loggedIn, visible, tab, busy }) {
+  return !!(loggedIn && visible && tab === 'dashboard' && !busy);
+}
+
 function formatDateId(value) {
   if (!value) return '-';
   const d = new Date(value);
