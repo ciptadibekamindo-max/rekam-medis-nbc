@@ -533,6 +533,7 @@ async function refreshAll(searchRec = '', searchPat = '') {
     syncTerapisOptions();
     renderPatients();
     renderRecords();
+    $('visit-section').classList.toggle('hidden', !visitsEnabled());
     await loadVisits();
   } catch (err) {
     updateConnectionBadge(false);
@@ -1130,8 +1131,12 @@ function renderVisits() {
 }
 
 // silent: dipakai polling, galat tidak memunculkan toast berulang
+function visitsEnabled() {
+  return !!(state.dashboard && state.dashboard.dbMode === 'sheets');
+}
+
 async function loadVisits({ silent = false } = {}) {
-  if (!state.user || !isConfigured()) return;
+  if (!state.user || !isConfigured() || !visitsEnabled()) return;
   const seq = ++state.visitSeq;
   try {
     const res = await apiGet({ action: 'list_visits' });
@@ -1177,11 +1182,13 @@ function createVisit(patientId, btn) {
   });
 }
 
-function moveVisit(id, to, btn, terapis = '') {
+// `from` = status yang dilihat petugas saat menekan tombol (bukan status terbaru hasil
+// polling), agar server menolak bila kartu sudah dipindah petugas lain.
+function moveVisit(id, from, to, btn, terapis = '') {
   const v = findVisit(id);
   if (!v) return Promise.resolve();
   return runVisitAction(btn, 'Memproses...', async () => {
-    const res = await apiPost({ action: 'move_visit', id: v.id, from: v.status, to, terapis });
+    const res = await apiPost({ action: 'move_visit', id: v.id, from, to, terapis });
     if (res.code === 'CONFLICT') {
       // Pilihan terapis tidak berlaku lagi untuk status yang sudah berubah
       closeModal('modal-visit-terapis');
@@ -1199,7 +1206,7 @@ function moveVisit(id, to, btn, terapis = '') {
 function openVisitTerapisModal(id) {
   const v = findVisit(id);
   if (!v) return;
-  state.pendingVisitMove = v.id;
+  state.pendingVisitMove = { id: v.id, from: v.status };
   $('visit-terapis-patient').textContent = `${v.nama_pasien} (${v.no_rm})`;
   const want = v.terapis || defaultTerapisName();
   const names = state.terapis.map(t => t.nama);
@@ -1217,7 +1224,7 @@ function handleVisitMove(id, to, btn) {
     openVisitTerapisModal(id);
     return;
   }
-  moveVisit(id, to, btn);
+  moveVisit(id, v.status, to, btn);
 }
 
 function handleVisitDelete(id, btn) {
@@ -1798,7 +1805,8 @@ document.addEventListener('DOMContentLoaded', () => {
     arriveTimer = setTimeout(searchArrivePatients, 350);
   });
   $('btn-visit-terapis-ok').addEventListener('click', (e) => {
-    if (state.pendingVisitMove) moveVisit(state.pendingVisitMove, 'konsultasi', e.currentTarget, $('visit-terapis-select').value);
+    const pending = state.pendingVisitMove;
+    if (pending) moveVisit(pending.id, pending.from, 'konsultasi', e.currentTarget, $('visit-terapis-select').value);
   });
   setInterval(pollVisits, VISIT_POLL_MS);
   document.addEventListener('visibilitychange', pollVisits);
