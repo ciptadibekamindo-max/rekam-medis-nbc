@@ -29,6 +29,8 @@
 - `POST { action: "create_record", token, sendWa, data }` → simpan rekam medis & opsional kirim ringkasan ke WhatsApp pasien.
 - `POST { action: "notify_wa", token, target, message, recordId }` → kirim notifikasi/pengingat kontrol via API WhatsApp.
 - `POST { action: "delete_record", token, id }` → hapus data rekam medis berdasarkan ID.
+- `POST { action: "update_patient", token, id, data }` → perbarui data pasien (`no_rm`, `id`, `created_at` tetap); `nama` & `no_wa` baru ikut disalin ke `nama_pasien` & `no_wa` semua rekam medis pasien tersebut. Respons: `{ ok, data, recordsUpdated }`.
+- `POST { action: "update_record", token, id, data }` → perbarui rekam medis (`id`, `created_at`, `wa_terkirim` tetap). ID tidak ditemukan → `{ ok: false, error: "Data tidak ditemukan." }`.
 
 ## 5. Keamanan & Batasan
 - **Semua secret wajib disimpan di GAS Script Properties** (`SUPABASE_URL`, `SUPABASE_SECRET_KEY`, `APP_API_TOKEN`, `SPREADSHEET_ID`, `WA_API_URL`, `WA_API_TOKEN`, `WA_PROVIDER`).
