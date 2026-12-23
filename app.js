@@ -218,6 +218,111 @@ function formatLabSummary(rec, jk) {
   }).filter(Boolean).join('; ');
 }
 
+// ---------------- Import Pasien (fungsi murni) ----------------
+// Judul kolom dinormalkan: huruf kecil tanpa spasi/tanda baca ("No. RM" → "norm")
+const IMPORT_HEADER_ALIASES = {
+  no_rm: ['norm', 'nomorrm', 'rm', 'norekammedis', 'nomorrekammedis', 'nomedrec', 'nomr'],
+  nama: ['nama', 'namapasien', 'namalengkap'],
+  no_wa: ['nowa', 'wa', 'nomorwa', 'nowhatsapp', 'nomorwhatsapp', 'whatsapp', 'nohp', 'hp', 'nomorhp',
+    'notelp', 'notelepon', 'telp', 'telepon', 'nomortelepon', 'kontak'],
+  jenis_kelamin: ['jeniskelamin', 'jk', 'lp', 'kelamin', 'gender'],
+  tgl_lahir: ['tanggallahir', 'tgllahir', 'lahir'],
+  alamat: ['alamat', 'domisili'],
+  riwayat_alergi: ['riwayatalergi', 'alergi', 'riwayatalergikontraindikasi', 'kontraindikasi']
+};
+
+function normHeader(v) {
+  return String(v ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
+}
+
+// Mengembalikan { field: indeksKolom } untuk kolom yang dikenali
+function mapImportHeaders(row) {
+  const map = {};
+  (row || []).forEach((cell, i) => {
+    const h = normHeader(cell);
+    Object.entries(IMPORT_HEADER_ALIASES).forEach(([field, aliases]) => {
+      if (map[field] === undefined && aliases.includes(h)) map[field] = i;
+    });
+  });
+  return map;
+}
+
+const isDateValue = (v) => Object.prototype.toString.call(v) === '[object Date]' && !Number.isNaN(v.getTime());
+const pad2 = (n) => String(n).padStart(2, '0');
+
+// Tanggal valid → 'yyyy-mm-dd'; selain itu ''
+function toIsoDate(y, m, d) {
+  const dt = new Date(y, m - 1, d);
+  if (dt.getFullYear() !== y || dt.getMonth() !== m - 1 || dt.getDate() !== d) return '';
+  return `${y}-${pad2(m)}-${pad2(d)}`;
+}
+
+function normalizeImportDate(v) {
+  if (isDateValue(v)) return toIsoDate(v.getFullYear(), v.getMonth() + 1, v.getDate());
+  const s = String(v ?? '').trim();
+  let m = s.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$/);
+  if (m) return toIsoDate(+m[1], +m[2], +m[3]);
+  m = s.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})$/); // format Indonesia: hari/bulan/tahun
+  if (m) return toIsoDate(+m[3], +m[2], +m[1]);
+  return '';
+}
+
+function normalizeImportJk(v) {
+  const s = String(v ?? '').trim().toUpperCase().replace(/[^A-Z]/g, '');
+  if (['L', 'LK', 'LAKILAKI', 'LAKI', 'PRIA'].includes(s)) return 'L';
+  if (['P', 'PR', 'PEREMPUAN', 'WANITA'].includes(s)) return 'P';
+  return '';
+}
+
+function normalizeImportRm(v) {
+  if (typeof v === 'number' && Number.isFinite(v)) v = String(Math.trunc(v));
+  const s = String(v ?? '').trim();
+  return /^\d{1,6}$/.test(s) ? s.padStart(6, '0') : s;
+}
+
+function normalizeImportRow(cells, map) {
+  const get = (field) => (map[field] === undefined ? '' : cells[map[field]]);
+  const text = (v) => String(v ?? '').replace(/\s+/g, ' ').trim();
+  const wa = get('no_wa');
+  return {
+    no_rm: normalizeImportRm(get('no_rm')),
+    nama: text(get('nama')),
+    no_wa: typeof wa === 'number' ? String(Math.trunc(wa)) : text(wa),
+    jenis_kelamin: normalizeImportJk(get('jenis_kelamin')),
+    tgl_lahir: normalizeImportDate(get('tgl_lahir')),
+    alamat: text(get('alamat')),
+    riwayat_alergi: text(get('riwayat_alergi'))
+  };
+}
+
+// aoa = isi sheet sebagai array baris. Judul kolom dicari di 10 baris pertama.
+// Hasil: { items: [{ line (nomor baris Excel), data }] } atau { error }
+function parseImportSheet(aoa) {
+  const rows = aoa || [];
+  let headerIdx = -1;
+  let map = {};
+  for (let i = 0; i < Math.min(rows.length, 10); i++) {
+    const m = mapImportHeaders(rows[i]);
+    if (m.nama !== undefined) { headerIdx = i; map = m; break; }
+  }
+  if (headerIdx < 0) return { error: 'Kolom "Nama" tidak ditemukan. Gunakan template atau beri judul kolom "Nama".' };
+  const items = [];
+  rows.slice(headerIdx + 1).forEach((cells, k) => {
+    const filled = (cells || []).some(c => String(c ?? '').trim() !== '');
+    if (filled) items.push({ line: headerIdx + 2 + k, data: normalizeImportRow(cells || [], map) });
+  });
+  if (!items.length) return { error: 'Tidak ada baris data pasien di file.' };
+  return { items };
+}
+
+// Baris ber-No RM dikirim lebih dulu agar nomor baru tidak bentrok dengan nomor lama
+function buildImportBatches(items, size = 200) {
+  const ordered = items.filter(x => x.data.no_rm).concat(items.filter(x => !x.data.no_rm));
+  const batches = [];
+  for (let i = 0; i < ordered.length; i += size) batches.push(ordered.slice(i, i + size));
+  return batches;
+}
+
 function formatDateId(value) {
   if (!value) return '-';
   const d = new Date(value);

@@ -93,3 +93,70 @@ test('formatLabSummary kosong bila tidak ada cek darah', () => {
   assert.equal(app.formatLabSummary({}, 'L'), '');
   assert.equal(app.formatLabSummary({ lab_gula_darah: '', lab_hemoglobin: null }, 'L'), '');
 });
+
+// ---------------- Import pasien: pemetaan kolom & normalisasi ----------------
+test('mapImportHeaders mengenali sinonim judul kolom', () => {
+  const map = app.mapImportHeaders(['No. RM', 'Nama Pasien', 'No HP', 'L/P', 'Tgl Lahir', 'Alamat', 'Alergi', 'Catatan']);
+  assert.deepEqual(JSON.parse(JSON.stringify(map)), { no_rm: 0, nama: 1, no_wa: 2, jenis_kelamin: 3, tgl_lahir: 4, alamat: 5, riwayat_alergi: 6 });
+  const map2 = app.mapImportHeaders(['NAMA', 'Nomor WhatsApp', 'Jenis Kelamin', 'Tanggal Lahir', 'Riwayat Alergi / Kontraindikasi', 'Nomor RM']);
+  assert.deepEqual(JSON.parse(JSON.stringify(map2)), { nama: 0, no_wa: 1, jenis_kelamin: 2, tgl_lahir: 3, riwayat_alergi: 4, no_rm: 5 });
+});
+
+test('parseImportSheet menemukan baris judul dan melewati baris kosong', () => {
+  const aoa = [
+    ['DAFTAR PASIEN KLINIK'],
+    [],
+    ['No RM', 'Nama', 'No WA'],
+    [123, 'Budi', 81234567890],
+    ['', '', ''],
+    ['000045', '  Siti   Aminah ', '0812-3456-789']
+  ];
+  const res = app.parseImportSheet(aoa);
+  assert.equal(res.error, undefined);
+  assert.deepEqual(JSON.parse(JSON.stringify(res.items)), [
+    { line: 4, data: { no_rm: '000123', nama: 'Budi', no_wa: '81234567890', jenis_kelamin: '', tgl_lahir: '', alamat: '', riwayat_alergi: '' } },
+    { line: 6, data: { no_rm: '000045', nama: 'Siti Aminah', no_wa: '0812-3456-789', jenis_kelamin: '', tgl_lahir: '', alamat: '', riwayat_alergi: '' } }
+  ]);
+});
+
+test('parseImportSheet tanpa kolom Nama → pesan error', () => {
+  assert.equal(app.parseImportSheet([['A', 'B'], [1, 2]]).error, 'Kolom "Nama" tidak ditemukan. Gunakan template atau beri judul kolom "Nama".');
+  assert.equal(app.parseImportSheet([['Nama'], ['']]).error, 'Tidak ada baris data pasien di file.');
+});
+
+test('normalizeImportRow: jenis kelamin', () => {
+  const map = { nama: 0, jenis_kelamin: 1 };
+  const jk = (v) => app.normalizeImportRow(['A', v], map).jenis_kelamin;
+  assert.deepEqual(['L', 'lk', 'Laki-laki', 'PRIA', 'P', 'pr', 'Perempuan', 'wanita', 'x', ''].map(jk), ['L', 'L', 'L', 'L', 'P', 'P', 'P', 'P', '', '']);
+});
+
+test('normalizeImportRow: tanggal lahir', () => {
+  const map = { nama: 0, tgl_lahir: 1 };
+  const tgl = (v) => app.normalizeImportRow(['A', v], map).tgl_lahir;
+  assert.equal(tgl(new Date(1990, 11, 31)), '1990-12-31');
+  assert.equal(tgl('31/12/1990'), '1990-12-31');
+  assert.equal(tgl('1-2-1985'), '1985-02-01');
+  assert.equal(tgl('1990-12-31'), '1990-12-31');
+  assert.equal(tgl('31.12.1990'), '1990-12-31');
+  assert.equal(tgl('31/02/1990'), '');
+  assert.equal(tgl('kemarin'), '');
+  assert.equal(tgl(''), '');
+});
+
+test('normalizeImportRow: No RM angka panjang tidak dipotong, teks lain dibiarkan', () => {
+  const map = { no_rm: 0, nama: 1 };
+  assert.equal(app.normalizeImportRow([1234567, 'A'], map).no_rm, '1234567');
+  assert.equal(app.normalizeImportRow(['RM-77', 'A'], map).no_rm, 'RM-77');
+  assert.equal(app.normalizeImportRow([45.0, 'A'], map).no_rm, '000045');
+});
+
+test('buildImportBatches: baris ber-No RM dulu, dibagi per ukuran kelompok', () => {
+  const items = [
+    { line: 2, data: { nama: 'A', no_rm: '' } },
+    { line: 3, data: { nama: 'B', no_rm: '000009' } },
+    { line: 4, data: { nama: 'C', no_rm: '' } },
+    { line: 5, data: { nama: 'D', no_rm: '000003' } }
+  ];
+  const batches = app.buildImportBatches(items, 3);
+  assert.deepEqual(JSON.parse(JSON.stringify(batches.map(b => b.map(x => x.line)))), [[3, 5, 2], [4]]);
+});
