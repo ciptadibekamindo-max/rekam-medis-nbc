@@ -46,12 +46,31 @@
       }
       .no-print { display: none !important; }
     }
-    .tab-active {
+    .tab-btn.tab-active, .tab-btn.tab-active:hover {
       background-color: #15803d;
       color: #ffffff;
-      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12);
+    }
+    /* Ruang untuk bilah atas, menu, dan tombol Simpan saat kolom difokuskan */
+    html { scroll-padding-top: 4.5rem; scroll-padding-bottom: 9rem; }
+    /* Hanya di layar: margin menu tidak boleh ikut tercetak */
+    @media screen and (max-width: 767.98px) {
+      body { padding-bottom: 4rem; }
+    }
+    @media screen and (min-width: 768px) {
+      html { scroll-padding-bottom: 6rem; }
+      #sidebar { width: 14rem; }
+      body { padding-left: 14rem; }
+      .nav-mini #sidebar { width: 4.5rem; }
+      .nav-mini body { padding-left: 4.5rem; }
+      .nav-mini #sidebar .nav-label { display: none; }
     }
   </style>
+  <script>
+    // Dipasang sebelum halaman tampil agar sidebar tidak berkedip lebar lalu menciut
+    try {
+      if (localStorage.getItem('nbc_rm_sidebar') === 'mini') document.documentElement.classList.add('nav-mini');
+    } catch (e) { /* penyimpanan diblokir: pakai sidebar lebar */ }
+  </script>
 </head>
 <body class="bg-slate-50 text-slate-800 min-h-screen flex flex-col">
 
@@ -82,47 +101,71 @@
     </div>
   </section>
 
-  <!-- Header -->
-  <header class="sticky top-0 z-30 bg-nbc-green text-white shadow-md no-print">
-    <div class="max-w-5xl mx-auto px-4 py-3 flex items-center justify-between gap-3">
-      <div class="min-w-0">
-        <div class="flex items-center gap-2">
-          <img src="./icons/icon.svg" alt="Logo Rumah Sehat NBC" width="32" height="32" class="h-8 w-8 shrink-0 rounded-lg ring-1 ring-white/60">
-          <h1 class="text-base sm:text-lg font-bold leading-tight truncate">Rumah Sehat NBC</h1>
-        </div>
-        <p class="text-[11px] sm:text-xs text-green-100 truncate">Rekam Medis TCM &amp; Thibun Nabawi • Serang Baru, Bekasi</p>
-      </div>
-      <div class="flex items-center gap-2 shrink-0">
-        <span id="conn-badge" class="hidden sm:inline-flex items-center gap-1.5 text-xs font-medium px-2.5 py-1 rounded-full bg-yellow-400/20 text-yellow-200 border border-yellow-300/40">
-          <span class="w-2 h-2 rounded-full bg-nbc-yellow"></span>Belum Terhubung
-        </span>
-        <button id="btn-refresh" type="button" title="Muat ulang data" class="px-2.5 py-1.5 rounded-lg bg-white/15 hover:bg-white/25 text-xs font-semibold transition">
-          Refresh
-        </button>
-        <button id="btn-open-settings" type="button" class="px-3 py-1.5 rounded-lg bg-nbc-yellow text-slate-900 hover:bg-yellow-300 text-xs font-bold transition">
-          Pengaturan
-        </button>
+  <!-- MENU: sidebar kiri di laptop/tablet, menu bawah di HP -->
+  <aside id="sidebar" class="no-print md:fixed md:inset-y-0 md:left-0 md:z-30 md:flex md:flex-col md:bg-white md:border-r md:border-slate-200">
+    <div class="hidden md:flex items-center gap-2.5 h-14 shrink-0 px-4 border-b border-slate-200">
+      <img src="./icons/icon.svg" alt="Logo Rumah Sehat NBC" width="32" height="32" class="h-8 w-8 shrink-0 rounded-lg">
+      <div class="nav-label min-w-0">
+        <p class="font-bold text-sm leading-tight text-slate-900 truncate">Rumah Sehat NBC</p>
+        <p class="text-[11px] text-slate-500 truncate">Rekam Medis TCM &amp; Thibun</p>
       </div>
     </div>
-    <div class="max-w-5xl mx-auto px-4 pb-2 -mt-1 flex items-center justify-end gap-2 text-xs">
-      <span id="user-badge" class="truncate text-green-100"></span>
-      <button id="btn-logout" type="button" class="shrink-0 px-2.5 py-1 rounded-lg bg-white/15 hover:bg-white/25 font-semibold transition">Keluar</button>
-    </div>
-
-    <!-- Navigation Tabs -->
-    <nav class="bg-white border-b border-slate-200 text-slate-600">
-      <div class="max-w-5xl mx-auto px-2 sm:px-4 py-2 grid grid-flow-col auto-cols-fr gap-1.5 sm:gap-2">
-        <button type="button" data-tab="dashboard" class="tab-btn tab-active px-2 py-2 rounded-lg text-xs sm:text-sm font-semibold transition">Dashboard</button>
-        <button type="button" data-tab="input" class="tab-btn px-2 py-2 rounded-lg text-xs sm:text-sm font-semibold hover:bg-slate-100 transition">+ Input RM</button>
-        <button type="button" data-tab="riwayat" class="tab-btn px-2 py-2 rounded-lg text-xs sm:text-sm font-semibold hover:bg-slate-100 transition">Riwayat</button>
-        <button type="button" data-tab="pasien" class="tab-btn px-2 py-2 rounded-lg text-xs sm:text-sm font-semibold hover:bg-slate-100 transition">Pasien</button>
-        <button type="button" data-tab="pengguna" class="tab-btn admin-only hidden px-2 py-2 rounded-lg text-xs sm:text-sm font-semibold hover:bg-slate-100 transition">Pengguna</button>
-      </div>
+    <nav aria-label="Menu utama" class="fixed bottom-0 inset-x-0 z-30 h-16 px-1 py-1.5 bg-white border-t border-slate-200 grid grid-flow-col auto-cols-fr gap-1 md:static md:h-auto md:flex-1 md:overflow-y-auto md:border-t-0 md:p-3 md:flex md:flex-col">
+      <button type="button" data-tab="dashboard" title="Dashboard" class="tab-btn tab-active flex flex-col md:flex-row items-center justify-center md:justify-start gap-0.5 md:gap-3 px-1 md:px-3 py-1.5 md:py-2.5 rounded-lg text-[11px] md:text-sm font-semibold text-slate-600 hover:bg-slate-100 transition">
+        <svg class="h-5 w-5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4h7v7H4zM13 4h7v4h-7zM13 11h7v9h-7zM4 14h7v6H4z"/></svg><span class="nav-label">Dashboard</span>
+      </button>
+      <button type="button" data-tab="input" title="Input RM" class="tab-btn flex flex-col md:flex-row items-center justify-center md:justify-start gap-0.5 md:gap-3 px-1 md:px-3 py-1.5 md:py-2.5 rounded-lg text-[11px] md:text-sm font-semibold text-slate-600 hover:bg-slate-100 transition">
+        <svg class="h-5 w-5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span class="nav-label">Input RM</span>
+      </button>
+      <button type="button" data-tab="riwayat" title="Riwayat" class="tab-btn flex flex-col md:flex-row items-center justify-center md:justify-start gap-0.5 md:gap-3 px-1 md:px-3 py-1.5 md:py-2.5 rounded-lg text-[11px] md:text-sm font-semibold text-slate-600 hover:bg-slate-100 transition">
+        <svg class="h-5 w-5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h9l4 4v14H6zM14 3v5h5M9 13h7M9 17h5"/></svg><span class="nav-label">Riwayat</span>
+      </button>
+      <button type="button" data-tab="pasien" title="Pasien" class="tab-btn flex flex-col md:flex-row items-center justify-center md:justify-start gap-0.5 md:gap-3 px-1 md:px-3 py-1.5 md:py-2.5 rounded-lg text-[11px] md:text-sm font-semibold text-slate-600 hover:bg-slate-100 transition">
+        <svg class="h-5 w-5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-6 8-6s8 2 8 6"/></svg><span class="nav-label">Pasien</span>
+      </button>
+      <button type="button" data-tab="pengguna" title="Pengguna" class="tab-btn admin-only hidden flex flex-col md:flex-row items-center justify-center md:justify-start gap-0.5 md:gap-3 px-1 md:px-3 py-1.5 md:py-2.5 rounded-lg text-[11px] md:text-sm font-semibold text-slate-600 hover:bg-slate-100 transition">
+        <svg class="h-5 w-5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c0-3.5 2.9-5.5 6.5-5.5s6.5 2 6.5 5.5M16 5a3.5 3.5 0 0 1 0 6.5M18.5 14.8c1.9.8 3 2.5 3 5.2"/></svg><span class="nav-label">Pengguna</span>
+      </button>
     </nav>
+    <div class="hidden md:block shrink-0 p-3 border-t border-slate-200 space-y-1">
+      <div class="px-3 pb-1"><span class="conn-badge"></span></div>
+      <button id="btn-open-settings" type="button" title="Pengaturan" class="flex items-center md:justify-start gap-3 w-full px-3 py-2 rounded-lg text-sm font-semibold transition text-slate-600 hover:bg-slate-100">
+        <svg class="h-5 w-5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg><span class="nav-label">Pengaturan</span>
+      </button>
+      <button id="btn-logout" type="button" title="Keluar" class="flex items-center md:justify-start gap-3 w-full px-3 py-2 rounded-lg text-sm font-semibold transition text-slate-600 hover:bg-red-50 hover:text-nbc-red">
+        <svg class="h-5 w-5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4H5v16h9M10 12h11M17 8l4 4-4 4"/></svg><span class="nav-label">Keluar</span>
+      </button>
+      <p class="user-badge nav-label px-3 pt-1 text-xs text-slate-500 truncate"></p>
+    </div>
+  </aside>
+
+  <!-- Bilah atas -->
+  <header class="sticky top-0 z-30 h-14 bg-nbc-green text-white md:bg-white md:text-slate-900 md:border-b md:border-slate-200 no-print">
+    <div class="h-full px-4 flex items-center justify-between gap-3">
+      <div class="flex items-center gap-2.5 min-w-0">
+        <button id="btn-toggle-sidebar" type="button" aria-controls="sidebar" class="hidden md:block -ml-1 p-2 rounded-lg text-slate-600 hover:bg-slate-100 transition">
+          <svg class="h-5 w-5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+        </button>
+        <img src="./icons/icon.svg" alt="" width="32" height="32" class="md:hidden h-8 w-8 shrink-0 rounded-lg ring-1 ring-white/60">
+        <h1 class="text-base font-bold leading-tight truncate"><span class="md:hidden">Rumah Sehat NBC</span><span id="page-title" class="hidden md:inline">Dashboard</span></h1>
+      </div>
+      <div class="flex items-center gap-1.5 shrink-0">
+        <button id="btn-refresh" type="button" title="Muat ulang data" class="px-3 py-1.5 rounded-lg text-xs font-semibold transition bg-white/15 hover:bg-white/25 md:bg-white md:border md:border-slate-300 md:text-slate-700 md:hover:bg-slate-50">Refresh</button>
+        <div class="relative md:hidden">
+          <button id="btn-more-menu" type="button" aria-label="Menu lainnya" aria-expanded="false" aria-controls="more-menu" class="p-1.5 rounded-lg hover:bg-white/15"><svg class="h-5 w-5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="5" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="12" cy="19" r="1"/></svg></button>
+          <div id="more-menu" class="hidden absolute right-0 top-full mt-2 w-56 p-2 bg-white text-slate-700 border border-slate-200 rounded-xl shadow-lg space-y-1">
+            <p class="user-badge px-3 pt-1 text-xs text-slate-500 truncate"></p>
+            <div class="px-3 py-1"><span class="conn-badge"></span></div>
+            <button id="btn-open-settings-hp" type="button" class="flex items-center md:justify-start gap-3 w-full px-3 py-2 rounded-lg text-sm font-semibold transition hover:bg-slate-100"><svg class="h-5 w-5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg>Pengaturan</button>
+            <button id="btn-logout-hp" type="button" class="flex items-center md:justify-start gap-3 w-full px-3 py-2 rounded-lg text-sm font-semibold transition text-nbc-red hover:bg-red-50"><svg class="h-5 w-5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4H5v16h9M10 12h11M17 8l4 4-4 4"/></svg>Keluar</button>
+          </div>
+        </div>
+      </div>
+    </div>
   </header>
 
   <!-- Main Content -->
-  <main class="max-w-5xl w-full mx-auto px-4 py-5 flex-1 space-y-5 no-print">
+  <main class="max-w-6xl w-full mx-auto px-4 py-5 flex-1 space-y-5 no-print">
 
     <!-- Banner Peringatan Konfigurasi -->
     <div id="setup-alert" class="hidden rounded-xl border border-yellow-300 bg-yellow-50 px-4 py-3 text-sm text-yellow-900 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
@@ -437,14 +480,15 @@
         </div>
 
         <!-- Opsi WhatsApp & Submit -->
-        <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 pt-2 border-t border-slate-200">
+        <div id="rec-save-bar" class="sticky bottom-16 md:bottom-0 z-10 -mx-4 sm:-mx-6 -mb-4 sm:-mb-6 px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3 bg-white border-t border-slate-200 rounded-b-xl shadow-[0_-4px_12px_rgba(0,0,0,0.05)]">
           <label id="rec-send-wa-label" class="inline-flex items-center gap-2 text-sm text-slate-700 cursor-pointer">
             <input id="rec-send-wa" type="checkbox" class="h-4 w-4 accent-nbc-green">
-            <span>Kirim ringkasan terapi &amp; jadwal kontrol via <strong>WhatsApp</strong></span>
+            <span class="sm:hidden">Kirim WA</span>
+            <span class="hidden sm:inline">Kirim ringkasan terapi &amp; jadwal kontrol via <strong>WhatsApp</strong></span>
           </label>
-          <div class="flex flex-col sm:flex-row gap-2 sm:ml-auto">
-            <button id="btn-cancel-edit-record" type="button" class="hidden w-full sm:w-auto px-5 py-2.5 rounded-lg border border-slate-300 text-slate-700 font-semibold text-sm hover:bg-slate-50 transition">Batal Edit</button>
-            <button id="btn-submit-record" type="submit" class="w-full sm:w-auto px-6 py-2.5 rounded-lg bg-nbc-green hover:bg-nbc-dark disabled:opacity-60 text-white font-bold text-sm transition flex items-center justify-center gap-2">Simpan Rekam Medis</button>
+          <div class="flex gap-2 ml-auto">
+            <button id="btn-cancel-edit-record" type="button" class="hidden px-5 py-2.5 rounded-lg border border-slate-300 text-slate-700 font-semibold text-sm hover:bg-slate-50 transition">Batal Edit</button>
+            <button id="btn-submit-record" type="submit" class="px-5 sm:px-6 py-2.5 rounded-lg bg-nbc-green hover:bg-nbc-dark disabled:opacity-60 text-white font-bold text-sm transition flex items-center justify-center gap-2">Simpan Rekam Medis</button>
           </div>
         </div>
       </form>
@@ -489,7 +533,7 @@
 
   </main>
 
-  <footer class="max-w-5xl w-full mx-auto px-4 pb-6 pt-2 text-center text-xs text-slate-400 no-print">
+  <footer class="max-w-6xl w-full mx-auto px-4 pb-6 pt-2 text-center text-xs text-slate-400 no-print">
     Rumah Sehat NBC • Jl. Raya Serang Cibarusah, Serang Baru, Bekasi
   </footer>
 
@@ -707,7 +751,7 @@
   </div>
 
   <!-- Toast -->
-  <div id="toast" class="fixed bottom-4 right-4 z-50 hidden max-w-sm rounded-xl px-4 py-3 text-xs sm:text-sm font-semibold shadow-lg text-white no-print"></div>
+  <div id="toast" class="fixed top-16 right-4 z-50 hidden max-w-sm rounded-xl px-4 py-3 text-xs sm:text-sm font-semibold shadow-lg text-white no-print"></div>
 
   <script src="./app.js"></script>
 </body>

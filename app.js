@@ -10,6 +10,7 @@ const STORAGE_KEYS = {
   apiUrl: 'nbc_rm_api_url',
   session: 'nbc_rm_session',
   user: 'nbc_rm_user',
+  sidebar: 'nbc_rm_sidebar', // 'mini' bila sidebar diciutkan di perangkat ini
   legacyToken: 'nbc_rm_api_token' // token lama sebelum ada akun; dihapus saat aplikasi dibuka
 };
 
@@ -95,7 +96,8 @@ function hideLogin() {
 // Tampilkan nama pengguna dan sembunyikan elemen khusus admin bagi terapis
 function applyRole() {
   const u = state.user;
-  $('user-badge').textContent = u ? `${u.nama} • ${u.role === 'admin' ? 'Admin' : 'Terapis'}` : '';
+  const badgeText = u ? `${u.nama} • ${u.role === 'admin' ? 'Admin' : 'Terapis'}` : '';
+  document.querySelectorAll('.user-badge').forEach(el => { el.textContent = badgeText; });
   document.querySelectorAll('.admin-only').forEach(el => el.classList.toggle('hidden', !isAdmin()));
   // Bukan admin tapi sedang di menu Pengguna (mis. setelah ganti akun) → kembali ke Dashboard
   if (!isAdmin() && !$('tab-pengguna').classList.contains('hidden')) switchTab('dashboard');
@@ -463,7 +465,7 @@ let toastTimer = null;
 function showToast(msg, type = 'success') {
   const el = $('toast');
   el.textContent = msg;
-  el.className = 'fixed bottom-4 right-4 z-50 max-w-sm rounded-xl px-4 py-3 text-xs sm:text-sm font-semibold shadow-lg text-white no-print ' + (
+  el.className = 'fixed top-16 right-4 z-50 max-w-sm rounded-xl px-4 py-3 text-xs sm:text-sm font-semibold shadow-lg text-white no-print ' + (
     type === 'error' ? 'bg-nbc-red' :
     type === 'warning' ? 'bg-amber-600' : 'bg-nbc-green'
   );
@@ -541,13 +543,39 @@ async function apiPost(payload) {
 }
 
 // ---------------- Navigasi & Modal ----------------
+const TAB_TITLES = {
+  dashboard: 'Dashboard', input: 'Input Rekam Medis', riwayat: 'Riwayat Rekam Medis', pasien: 'Data Pasien', pengguna: 'Pengguna'
+};
+
+// Sidebar lebar / ringkas (laptop & tablet); pilihan diingat di perangkat ini
+function setSidebarMini(mini) {
+  document.documentElement.classList.toggle('nav-mini', mini);
+  const btn = $('btn-toggle-sidebar');
+  btn.setAttribute('aria-expanded', String(!mini));
+  btn.title = mini ? 'Lebarkan menu' : 'Ciutkan menu';
+  btn.setAttribute('aria-label', btn.title);
+}
+
+function toggleMoreMenu(open) {
+  $('more-menu').classList.toggle('hidden', !open);
+  $('btn-more-menu').setAttribute('aria-expanded', String(open));
+}
+
 function switchTab(tabName) {
+  if (tabName !== currentTab()) window.scrollTo(0, 0);
   document.querySelectorAll('.tab-panel').forEach(p => p.classList.add('hidden'));
-  document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('tab-active'));
+  document.querySelectorAll('.tab-btn').forEach(b => {
+    b.classList.remove('tab-active');
+    b.removeAttribute('aria-current');
+  });
   const targetPanel = $(`tab-${tabName}`);
   const targetBtn = document.querySelector(`.tab-btn[data-tab="${tabName}"]`);
   if (targetPanel) targetPanel.classList.remove('hidden');
-  if (targetBtn) targetBtn.classList.add('tab-active');
+  if (targetBtn) {
+    targetBtn.classList.add('tab-active');
+    targetBtn.setAttribute('aria-current', 'page');
+  }
+  $('page-title').textContent = TAB_TITLES[tabName] || '';
   if (tabName === 'pengguna' && isAdmin()) loadUsers();
   if (tabName === 'dashboard' && state.user) loadVisits({ silent: true });
 }
@@ -567,17 +595,13 @@ function closeModal(id) {
 }
 
 function updateConnectionBadge(connected, dbMode = '') {
-  const badge = $('conn-badge');
-  const alert = $('setup-alert');
-  if (connected) {
-    badge.className = 'hidden sm:inline-flex items-center gap-1.5 text-xs font-medium px-2.5 py-1 rounded-full bg-white/20 text-white border border-white/30';
-    badge.innerHTML = `<span class="w-2 h-2 rounded-full bg-nbc-yellow"></span>Terhubung${dbMode ? ` (${escapeHtml(dbMode)})` : ''}`;
-    alert.classList.add('hidden');
-  } else {
-    badge.className = 'hidden sm:inline-flex items-center gap-1.5 text-xs font-medium px-2.5 py-1 rounded-full bg-yellow-400/20 text-yellow-200 border border-yellow-300/40';
-    badge.innerHTML = '<span class="w-2 h-2 rounded-full bg-nbc-yellow"></span>Belum Terhubung';
-    alert.classList.remove('hidden');
-  }
+  const text = connected ? `Terhubung${dbMode ? ` (${dbMode})` : ''}` : 'Belum Terhubung';
+  document.querySelectorAll('.conn-badge').forEach(el => {
+    el.className = `conn-badge inline-flex items-center gap-1.5 text-xs font-medium ${connected ? 'text-nbc-green' : 'text-nbc-red'}`;
+    el.title = text;
+    el.innerHTML = `<span class="w-2 h-2 shrink-0 rounded-full ${connected ? 'bg-nbc-green' : 'bg-nbc-red'}"></span><span class="nav-label">${escapeHtml(text)}</span>`;
+  });
+  $('setup-alert').classList.toggle('hidden', connected);
 }
 
 // ---------------- Muat Data dari API ----------------
@@ -2125,6 +2149,18 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // Tombol cepat & modal
   $('btn-open-settings').addEventListener('click', () => openModal('modal-settings'));
+  $('btn-open-settings-hp').addEventListener('click', () => openModal('modal-settings'));
+  setSidebarMini(document.documentElement.classList.contains('nav-mini'));
+  $('btn-toggle-sidebar').addEventListener('click', () => {
+    const mini = !document.documentElement.classList.contains('nav-mini');
+    setSidebarMini(mini);
+    localStorage.setItem(STORAGE_KEYS.sidebar, mini ? 'mini' : 'lebar');
+  });
+  // Menu ⋮ di HP: tertutup lagi setelah memilih atau menyentuh di luar menu
+  document.addEventListener('click', (e) => {
+    const onButton = e.target.closest('#btn-more-menu');
+    toggleMoreMenu(!!onButton && $('more-menu').classList.contains('hidden'));
+  });
   $('btn-setup-alert-open').addEventListener('click', () => openModal('modal-settings'));
   $('btn-open-patient-modal').addEventListener('click', openNewPatientModal);
   $('btn-quick-new-patient').addEventListener('click', openNewPatientModal);
@@ -2189,6 +2225,7 @@ document.addEventListener('DOMContentLoaded', () => {
   $('form-login').addEventListener('submit', handleLoginSubmit);
   $('btn-login-settings').addEventListener('click', () => openModal('modal-settings'));
   $('btn-logout').addEventListener('click', handleLogout);
+  $('btn-logout-hp').addEventListener('click', handleLogout);
 
   // Import pasien
   $('btn-open-import').addEventListener('click', openImportModal);
