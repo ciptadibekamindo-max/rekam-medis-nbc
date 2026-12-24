@@ -738,7 +738,11 @@ function sendWhatsApp_(target, message) {
   const token = getProp_('WA_API_TOKEN');
   const provider = (getProp_('WA_PROVIDER') || 'generic').toLowerCase();
 
-  if (!url || !token) {
+  const deviceId = String(getProp_('WA_DEVICE_ID') || '').trim();
+  // WooWa CRM (crm.woo-wa.com/send/message-text) mengenali pengirim dari deviceId, tanpa token
+  const isWooWaCrm = provider === 'woowa' && !!deviceId;
+
+  if (!url || (!token && !isWooWaCrm)) {
     return { ok: false, skipped: true, error: 'WA_API_URL atau WA_API_TOKEN belum diatur.' };
   }
   const phone = normalizePhone_(target);
@@ -752,8 +756,10 @@ function sendWhatsApp_(target, message) {
   if (provider === 'bearer') {
     headers['Authorization'] = `Bearer ${token}`;
     payload = { target: phone, message: message };
+  } else if (isWooWaCrm) {
+    payload = { deviceId: deviceId, number: phone, message: message };
   } else if (provider === 'woowa') {
-    // Sesuaikan nama field (mis. key / phone_no / message) dengan dokumentasi akun WooWa CRM Anda
+    // WooWa versi lama (Eco)
     payload = { key: token, phone_no: phone, message: message };
   } else {
     // Format gateway generik
@@ -761,9 +767,8 @@ function sendWhatsApp_(target, message) {
     payload = { target: phone, message: message };
   }
 
-  // Gateway multi-perangkat (mis. WooWa versi baru) wajib tahu nomor/perangkat pengirim
-  const deviceId = getProp_('WA_DEVICE_ID');
-  if (deviceId) {
+  // Gateway multi-perangkat lain wajib tahu nomor/perangkat pengirim
+  if (deviceId && !isWooWaCrm) {
     headers['x-device-id'] = deviceId;
     payload.device_id = deviceId;
   }
@@ -780,18 +785,20 @@ function sendWhatsApp_(target, message) {
     });
   } catch (err) {
     // URL salah / gateway tidak bisa dihubungi: jangan gagalkan penyimpanan RM
-    return { ok: false, status: 0, error: `Gateway WA tidak bisa dihubungi: ${waSafeText_(err.message, token)}` };
+    return { ok: false, status: 0, error: `Gateway WA tidak bisa dihubungi: ${waSafeText_(err.message, token, deviceId)}` };
   }
   const status = res.getResponseCode();
   const body = res.getContentText();
   const httpOk = status >= 200 && status < 300;
   // WooWa membalas HTTP 200 juga saat gagal; berhasil hanya bila isinya "Success"
   const ok = httpOk && (provider !== 'woowa' || isWooWaSuccess_(body));
-  const result = { ok: ok, status: status, body: waSafeText_(body, token) };
+  const result = { ok: ok, status: status, body: waSafeText_(body, token, deviceId) };
   if (!ok) {
-    result.error = `Gateway WA menolak (HTTP ${status}): ${waSafeText_(body, token) || '(tanpa isi)'}`;
+    result.error = `Gateway WA menolak (HTTP ${status}): ${waSafeText_(body, token, deviceId) || '(tanpa isi)'}`;
     if (!deviceId && /device.?id/i.test(body)) {
       result.error += ' → Isi WA_DEVICE_ID di Script Properties dengan ID perangkat dari dashboard WooWa.';
+    } else if (/device not found/i.test(body)) {
+      result.error += ' → WA_DEVICE_ID salah. Salin ulang Device ID dari profil WooWa CRM, menu Whatsapp API.';
     } else if (status >= 500) {
       // Server gateway tidak menjawab tepat waktu; pesan kadang tetap terkirim belakangan
       result.error += ' → Server WA tidak merespons. Pastikan nomor WA klinik masih terhubung di dashboard WooWa. Cek HP pasien dulu sebelum kirim ulang agar tidak dobel.';
@@ -812,9 +819,10 @@ function isWooWaSuccess_(body) {
 }
 
 // Isi jawaban gateway untuk ditampilkan: tanpa token/kunci, maksimal 200 karakter
-function waSafeText_(text, token) {
+function waSafeText_(text, token, deviceId) {
   let s = String(text || '').replace(/\s+/g, ' ').trim();
   if (token) s = s.split(token).join('***');
+  if (deviceId) s = s.split(deviceId).join('***');
   return s.length > 200 ? s.slice(0, 200) + '…' : s;
 }
 

@@ -95,9 +95,31 @@ test('Isi jawaban dirapikan: baris baru jadi spasi, huruf "s" tidak hilang', () 
   assert.match(notify(gas).error, /session expired/);
 });
 
-test('WA_DEVICE_ID diisi → dikirim sebagai header x-device-id dan field device_id', () => {
+test('WooWa CRM (WA_DEVICE_ID diisi): POST JSON {deviceId, number, message}, bukan phone_no/key', () => {
   const gas = gasWithWa('woowa', { WA_DEVICE_ID: 'dev-123' });
-  gas.onFetch(() => ({ code: 200, body: 'Success' }));
+  gas.onFetch(() => ({ code: 200, body: '{"success":true}' }));
+  assert.equal(notify(gas).ok, true);
+  assert.deepEqual(JSON.parse(gas.fetchCalls[0].opts.payload), { deviceId: 'dev-123', number: '62812345678', message: 'Halo' });
+});
+
+test('WooWa CRM: tidak butuh WA_API_TOKEN', () => {
+  const gas = gasWithWa('woowa', { WA_DEVICE_ID: 'dev-123', WA_API_TOKEN: '' });
+  gas.onFetch(() => ({ code: 200, body: '{"success":true}' }));
+  assert.equal(notify(gas).ok, true);
+});
+
+test('WooWa CRM: "device not found" → petunjuk memeriksa WA_DEVICE_ID, device ID disamarkan', () => {
+  const gas = gasWithWa('woowa', { WA_DEVICE_ID: 'dev-123' });
+  gas.onFetch(() => ({ code: 500, body: '{"success":false,"status":false,"message":"device not found","data":{"id":"dev-123"}}' }));
+  const res = notify(gas);
+  assert.equal(res.ok, false);
+  assert.match(res.error, /WA_DEVICE_ID salah/);
+  assert.doesNotMatch(res.error, /dev-123/);
+});
+
+test('Generic + WA_DEVICE_ID → tetap header x-device-id dan field device_id', () => {
+  const gas = gasWithWa('generic', { WA_DEVICE_ID: 'dev-123' });
+  gas.onFetch(() => ({ code: 200, body: 'ok' }));
   notify(gas);
   const call = gas.fetchCalls[0];
   assert.equal(call.opts.headers['x-device-id'], 'dev-123');
