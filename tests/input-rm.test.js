@@ -96,3 +96,11 @@ test('buildWaMessage tidak memuat prognosis & diagnosa dokter', () => {
   const msg = app.buildWaMessage({ nama_pasien: 'Siti', no_rm: '1', diagnosa_dokter: 'HNP', prognosis: 'Cenderung Buruk' });
   assert.doesNotMatch(msg, /HNP|Buruk/);
 });
+
+test('visiblePatients: tanpa pencarian hanya 10 teratas; saat mencari semua yang cocok', () => {
+  const all = Array.from({ length: 25 }, (_, i) => ({ nama: `Pasien ${i}`, no_rm: String(i).padStart(6, '0'), no_wa: '62811' }));
+  assert.deepEqual(app.visiblePatients(all, '  ').map(p => p.nama), all.slice(0, 10).map(p => p.nama));
+  assert.equal(app.visiblePatients(all, 'pasien').length, 25);
+  assert.equal(app.visiblePatients(all, 'Pasien 24').length, 1);
+  assert.equal(all.length, 25);
+});

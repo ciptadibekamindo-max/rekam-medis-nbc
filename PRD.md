@@ -12,6 +12,7 @@
 - **Database utama:** Supabase SQL (PostgreSQL) melalui REST API server-side (`sb_secret_...` di header `apikey`).
 - **Database cadangan / alternatif:** Google Sheets (`Pasien` & `RekamMedis`) lewat `DB_MODE = sheets`.
 - **Integrasi opsional:** API WhatsApp (proxy server-side di GAS untuk kompatibilitas gateway generik maupun WooWa CRM).
+- **Menu Pasien:** tanpa pencarian hanya menampilkan 10 pasien baru terakhir; pencarian menampilkan semua yang cocok.
 - **Versi file:** `index.html` memuat `app.js?v=<8 huruf sidik isi>`; setiap `app.js` berubah, nilai `v` wajib ikut diganti (dijaga `tests/version.test.js`).
 - **Navigasi:** sidebar putih di kiri untuk laptop/tablet (≥ 768px, bisa diciutkan, pilihan diingat per perangkat di `localStorage`), menu bawah untuk HP. Tombol Simpan RM selalu terlihat di bawah layar.
 

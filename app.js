@@ -172,6 +172,15 @@ function patientMatches(p, q) {
     String(p.no_wa ?? '').includes(normalizePhone(keyword));
 }
 
+// Isi menu Pasien: tanpa pencarian hanya pasien terbaru (daftar sudah urut terbaru di atas)
+const RECENT_PATIENTS_MAX = 10;
+
+function visiblePatients(patients, q) {
+  return String(q || '').trim()
+    ? patients.filter(p => patientMatches(p, q))
+    : patients.slice(0, RECENT_PATIENTS_MAX);
+}
+
 function todayISO() {
   const d = new Date();
   const y = d.getFullYear();
@@ -954,11 +963,17 @@ function updateAllergyNotice() {
 
 function renderPatients() {
   const list = $('patients-list');
-  if (!state.patients.length) {
+  const q = $('search-patients').value.trim();
+  const patients = visiblePatients(state.patients, q);
+  $('patients-note').textContent = q
+    ? `${patients.length} pasien cocok dengan pencarian.`
+    : `Menampilkan ${patients.length} pasien baru terakhir dari ${state.patients.length} pasien. Gunakan pencarian untuk pasien lainnya.`;
+  $('patients-note').classList.toggle('hidden', !patients.length);
+  if (!patients.length) {
     list.innerHTML = '<p class="md:col-span-2 bg-white rounded-xl border border-slate-200 p-6 text-center text-sm text-slate-400">Belum ada pasien ditemukan.</p>';
     return;
   }
-  list.innerHTML = state.patients.map(p => `
+  list.innerHTML = patients.map(p => `
     <div class="bg-white rounded-xl border border-slate-200 p-4 flex flex-col justify-between gap-3">
       <div>
         <div class="flex items-start justify-between gap-2">
