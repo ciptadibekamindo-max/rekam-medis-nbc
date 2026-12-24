@@ -4,7 +4,7 @@
 - **Masalah utama:** Pencatatan rekam medis terapi tradisional (TCM & Thibun Nabawi) masih sering tercecer di kertas atau terhambat tampilan Web App GAS berbasis iframe yang lambat di HP dan sulit diintegrasikan ke PWA/cetak struk medis.
 - **Lokasi layanan:** Rumah Sehat NBC, Jl. Raya Serang Cibarusah, Serang Baru, Bekasi.
 - **Peran pengguna:** Admin klinik, terapis tetap, dan terapis freelance. Setiap orang masuk dengan akun sendiri (nama pengguna + PIN 6 digit). Peran **Admin** = semua fitur + hapus RM + kelola pengguna; **Terapis** = lihat data, daftar/edit pasien, input/edit RM, kirim WA.
-- **Layanan tercakup:** Akupunktur, Bekam Basah/Kering (Hijama), Totok Punggung, Full Body Massage, dan Herbal/Thibun Nabawi.
+- **Layanan tercakup:** Akupunktur, Bekam Basah/Kering (Hijama), Totok Punggung, Gurah, Akupresure, Ruqyah, dan Herbal/Thibun Nabawi.
 
 ## 2. Stack & Arsitektur (Decoupled / Metode 2)
 - **Frontend:** HTML5 + Tailwind CSS + Vanilla JS + PWA `manifest.json` (deploy gratis di GitHub Pages, tanpa iframe, tanpa `google.script.run`).
@@ -18,7 +18,8 @@
 `id` (UUID PK), `no_rm` (unik, teks 6 digit angka mis. `004522`; pasien baru = RM angka terbesar + 1; nomor lama `NBC-YYYYMMDD-XXXX` tetap berlaku), `created_at`, `nama`, `no_wa`, `jenis_kelamin`, `tgl_lahir`, `alamat`, `riwayat_alergi`.
 
 ### Tabel `medical_records` (Sheet: `RekamMedis`)
-`id` (UUID PK), `created_at`, `patient_id` (FK ke `patients.id`), `no_rm`, `nama_pasien`, `no_wa`, `tanggal_kunjungan`, `terapis`, `keluhan_utama`, `tcm_wang_lidah`, `tcm_wen_suara`, `tcm_wen_tanya`, `tcm_qie_nadi`, `tcm_diferensiasi_sindrom`, `thibun_mizaj`, `vital_tensi`, `vital_nadi_bpm`, `layanan`, `titik_terapi`, `resep_herbal`, `anjuran_edukasi`, `jadwal_kontrol`, `wa_terkirim`, `lab_gula_darah`, `lab_gula_jenis` (`sewaktu`/`puasa`/`2jpp`), `lab_asam_urat`, `lab_kolesterol`, `lab_hemoglobin`.
+`id` (UUID PK), `created_at`, `patient_id` (FK ke `patients.id`), `no_rm`, `nama_pasien`, `no_wa`, `tanggal_kunjungan`, `terapis`, `keluhan_utama`, `tcm_wang_lidah`, `tcm_wen_suara`, `tcm_wen_tanya`, `tcm_qie_nadi`, `tcm_diferensiasi_sindrom`, `thibun_mizaj`, `vital_tensi`, `vital_nadi_bpm`, `layanan`, `titik_terapi`, `resep_herbal`, `anjuran_edukasi`, `jadwal_kontrol`, `wa_terkirim`, `lab_gula_darah`, `lab_gula_jenis` (`sewaktu`/`puasa`/`2jpp`), `lab_asam_urat`, `lab_kolesterol`, `lab_hemoglobin`, `kategori_pasien`, `jumlah_sesi`, `jadwal_sesi`.
+- `kategori_pasien`: `perawatan` / `pengobatan` (kosong pada RM lama; wajib pada RM baru di form). Untuk `pengobatan`, `jumlah_sesi` 7–21 dan `jadwal_sesi` berisi tanggal `yyyy-MM-dd` dipisah koma, tanpa ganda, sebanyak `jumlah_sesi`. `update_record` tanpa field ini tidak mengubah nilai tersimpan. RM baru otomatis memuat jadwal dari program pasien yang masih berjalan.
 - Kolom cek darah (`lab_*`) opsional, diisi bila ada indikasi. Di Google Sheets ditambahkan otomatis di ujung kanan oleh `ensureHeaders_()`.
 
 ### Tabel pengguna (Sheet: `Pengguna`)

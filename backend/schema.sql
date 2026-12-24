@@ -56,3 +56,9 @@ alter table public.medical_records
   add column if not exists lab_asam_urat text default '',
   add column if not exists lab_kolesterol text default '',
   add column if not exists lab_hemoglobin text default '';
+
+-- Migrasi untuk tabel yang sudah ada (kategori pasien & jadwal sesi)
+alter table public.medical_records
+  add column if not exists kategori_pasien text default '',
+  add column if not exists jumlah_sesi text default '',
+  add column if not exists jadwal_sesi text default '';

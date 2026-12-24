@@ -32,7 +32,10 @@ const state = {
   recordVisit: null,        // kunjungan antrean yang sedang dibuatkan RM
   visitAfterPatient: false, // pasien baru dari "Pasien Datang" langsung masuk antrean
   arrivePatients: [],
-  arriveSeq: 0
+  arriveSeq: 0,
+  sessionDates: [],          // jadwal sesi pengobatan di form RM ('yyyy-MM-dd')
+  programAutofilled: false,  // jadwal di form berasal dari RM sebelumnya
+  programSeq: 0
 };
 
 // ---------------- Utilitas Umum ----------------
@@ -384,6 +387,66 @@ function formatDateId(value) {
   });
 }
 
+// ---------------- Kategori Pasien & Jadwal Sesi ----------------
+const KATEGORI_LABEL = { perawatan: 'Perawatan', pengobatan: 'Pengobatan' };
+
+function addDays(iso, n) {
+  const d = new Date(`${iso}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+}
+
+function weekday(iso) {
+  return new Date(`${iso}T00:00:00Z`).getUTCDay(); // 0 = Minggu
+}
+
+// Tanggal sesi mulai `startISO` yang jatuh pada `days` (0 = Minggu … 6 = Sabtu)
+function generateSessions(startISO, count, days) {
+  const dates = [];
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(startISO || '') || !days.length) return dates;
+  for (let iso = startISO; dates.length < count; iso = addDays(iso, 1)) {
+    if (days.includes(weekday(iso))) dates.push(iso);
+  }
+  return dates;
+}
+
+// Ubah jumlah sesi tanpa mengubah tanggal yang sudah ada
+function resizeSessions(dates, count, days) {
+  if (!dates.length || count <= dates.length) return dates.slice(0, count);
+  return dates.concat(generateSessions(addDays(dates[dates.length - 1], 1), count - dates.length, days));
+}
+
+// Ganti satu tanggal lalu urutkan; null bila kosong atau sama dengan sesi lain
+function replaceSession(dates, index, value) {
+  if (!value || dates.some((d, i) => d === value && i !== index)) return null;
+  return dates.map((d, i) => (i === index ? value : d)).sort();
+}
+
+function parseSessions(value) {
+  return String(value || '').match(/\d{4}-\d{2}-\d{2}/g) || [];
+}
+
+function formatSessionDate(iso) {
+  return new Date(`${iso}T00:00:00Z`).toLocaleDateString('id-ID', {
+    weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC'
+  });
+}
+
+// "Perawatan" / "Pengobatan (10 sesi)"; '' untuk RM lama tanpa kategori
+function kategoriSummary(rec) {
+  const label = KATEGORI_LABEL[rec.kategori_pasien] || '';
+  const n = parseSessions(rec.jadwal_sesi).length;
+  return label && n ? `${label} (${n} sesi)` : label;
+}
+
+// RM Pengobatan terbaru yang sesi terakhirnya belum lewat, atau null
+function findActiveProgram(records, today) {
+  return records
+    .filter(r => r.kategori_pasien === 'pengobatan' && (parseSessions(r.jadwal_sesi).pop() || '') >= today)
+    .sort((a, b) => toInputDate(b.tanggal_kunjungan).localeCompare(toInputDate(a.tanggal_kunjungan)) ||
+      String(b.created_at || '').localeCompare(String(a.created_at || '')))[0] || null;
+}
+
 let toastTimer = null;
 function showToast(msg, type = 'success') {
   const el = $('toast');
@@ -626,6 +689,108 @@ function updateLabStatuses() {
   });
 }
 
+// ---- Form kategori & jadwal sesi ----
+function selectedKategori() {
+  const el = document.querySelector('input[name="rec-kategori"]:checked');
+  return el ? el.value : '';
+}
+
+function selectedDays() {
+  return [...document.querySelectorAll('input[name="rec-hari"]:checked')].map(cb => Number(cb.value));
+}
+
+function renderSessionForm() {
+  $('rec-program').classList.toggle('hidden', selectedKategori() !== 'pengobatan');
+  $('rec-program-note').classList.toggle('hidden', !state.programAutofilled);
+  const dates = state.sessionDates;
+  $('rec-sesi-list').innerHTML = !dates.length
+    ? '<p class="text-xs text-slate-500">Pilih jumlah sesi, tanggal mulai, dan hari terapi. Jadwal akan terisi otomatis.</p>'
+    : `<p class="text-xs font-semibold text-slate-700 mb-2">Jadwal ${dates.length} sesi (tanggal bisa diubah satu per satu)</p>
+      <ol class="grid grid-cols-1 lg:grid-cols-2 gap-2">${dates.map((d, i) => `
+        <li class="flex flex-wrap items-center justify-between gap-2 border border-slate-200 rounded-lg px-3 py-1.5 text-xs">
+          <span><strong>Sesi ${i + 1}</strong> • <span class="session-label">${escapeHtml(formatSessionDate(d))}</span></span>
+          <input type="date" data-session-index="${i}" value="${escapeHtml(d)}" aria-label="Ubah tanggal sesi ${i + 1}" class="rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs">
+        </li>`).join('')}</ol>`;
+}
+
+// Isi form dari data RM (mode edit atau program yang masih berjalan)
+function fillProgramForm(rec) {
+  const dates = parseSessions(rec.jadwal_sesi);
+  const days = new Set(dates.map(weekday));
+  document.querySelectorAll('input[name="rec-kategori"]').forEach(el => { el.checked = el.value === rec.kategori_pasien; });
+  document.querySelectorAll('input[name="rec-hari"]').forEach(cb => { cb.checked = days.has(Number(cb.value)); });
+  $('rec-jumlah-sesi').value = dates.length ? String(dates.length) : '';
+  $('rec-mulai-sesi').value = dates[0] || '';
+  state.sessionDates = dates;
+  renderSessionForm();
+}
+
+function clearProgramForm() {
+  state.programSeq += 1; // jawaban pencarian program yang masih di jalan diabaikan
+  state.programAutofilled = false;
+  fillProgramForm({});
+}
+
+function handleKategoriChange() {
+  if (selectedKategori() === 'pengobatan' && !$('rec-mulai-sesi').value) {
+    $('rec-mulai-sesi').value = $('rec-tanggal').value || todayISO();
+  }
+  renderSessionForm();
+}
+
+function rebuildSessions() {
+  state.sessionDates = generateSessions($('rec-mulai-sesi').value, Number($('rec-jumlah-sesi').value), selectedDays());
+  renderSessionForm();
+}
+
+function handleSessionCountChange() {
+  if (!state.sessionDates.length) return rebuildSessions();
+  // Hari terapi bisa kosong bila semua centangnya dilepas; pakai hari dari jadwal yang ada
+  const days = selectedDays().length ? selectedDays() : state.sessionDates.map(weekday);
+  state.sessionDates = resizeSessions(state.sessionDates, Number($('rec-jumlah-sesi').value), days);
+  renderSessionForm();
+}
+
+// Diterapkan saat kolom ditinggalkan, bukan tiap ketikan ("2" sebelum "28").
+// Mengembalikan false bila tanggalnya ditolak.
+function commitSessionDate(input) {
+  const i = Number(input.dataset.sessionIndex);
+  if (input.value === state.sessionDates[i]) return true;
+  const next = replaceSession(state.sessionDates, i, input.value);
+  if (next) state.sessionDates = next;
+  else showToast(input.value ? 'Tanggal itu sudah dipakai sesi lain.' : 'Tanggal sesi tidak boleh kosong.', 'warning');
+  renderSessionForm();
+  return !!next;
+}
+
+// Pasien dengan program pengobatan yang masih berjalan: isi jadwal dari RM sebelumnya
+async function loadActiveProgram(patientId) {
+  if (state.editingRecordId) return;
+  if (state.programAutofilled) clearProgramForm(); // milik pasien yang dipilih sebelumnya
+  const seq = ++state.programSeq;
+  if (!patientId) return;
+  try {
+    const res = await apiGet({ action: 'list_records', patient_id: patientId });
+    if (!res.ok || seq !== state.programSeq || state.editingRecordId) return;
+    const rec = findActiveProgram(res.data || [], todayISO());
+    // Jangan menimpa pilihan yang sudah dibuat petugas
+    if (!rec || selectedKategori() === 'perawatan' || state.sessionDates.length) return;
+    state.programAutofilled = true;
+    $('rec-program-note').textContent = `Program pengobatan masih berjalan. Jadwal diisi dari rekam medis ${formatDateId(rec.tanggal_kunjungan)}.`;
+    fillProgramForm(rec);
+  } catch (err) {
+    if (seq === state.programSeq) showToast('Jadwal sesi sebelumnya gagal dimuat. Periksa di Riwayat.', 'warning');
+  }
+}
+
+// Layanan yang sudah dihapus dari pilihan tetap ditampilkan saat RM lama diedit
+function renderOldLayanan(values) {
+  $('layanan-lama').innerHTML = values.map(v => `
+    <label class="inline-flex items-center gap-1.5 bg-white border border-slate-300 rounded-lg px-3 py-1.5 cursor-pointer hover:border-nbc-green">
+      <input type="checkbox" name="layanan" value="${escapeHtml(v)}" checked class="accent-nbc-green"> ${escapeHtml(v)} (data lama)
+    </label>`).join('');
+}
+
 function updateAllergyNotice() {
   updateLabStatuses();
   const id = $('rec-patient-select').value;
@@ -679,6 +844,11 @@ function renderRecords() {
       ? `<span class="text-[11px] font-semibold bg-yellow-50 text-amber-800 border border-yellow-300 px-2 py-0.5 rounded-full">Kontrol: ${formatDateId(r.jadwal_kontrol)}</span>`
       : '';
     const labLine = formatLabSummary(r, recordJk(r));
+    const kategori = kategoriSummary(r);
+    const kategoriBadge = kategori
+      ? `<span class="text-[11px] font-semibold bg-white text-slate-700 border border-slate-300 px-2 py-0.5 rounded-full">${escapeHtml(kategori)}</span>`
+      : '';
+    const sesi = parseSessions(r.jadwal_sesi);
     return `
       <article class="bg-white rounded-xl border border-slate-200 p-4 space-y-2.5">
         <div class="flex flex-wrap items-start justify-between gap-2">
@@ -686,13 +856,15 @@ function renderRecords() {
             <h3 class="font-bold text-slate-900 text-sm">${escapeHtml(r.nama_pasien)} <span class="text-xs font-normal text-slate-500">• ${escapeHtml(r.no_rm)}</span></h3>
             <p class="text-xs text-slate-500">${formatDateId(r.tanggal_kunjungan)} • Terapis: ${escapeHtml(r.terapis || '-')}</p>
           </div>
-          <div class="flex flex-wrap gap-1.5">${waBadge}${kontrolBadge}</div>
+          <div class="flex flex-wrap gap-1.5">${kategoriBadge}${waBadge}${kontrolBadge}</div>
         </div>
         <div class="text-xs sm:text-sm text-slate-700 space-y-1">
           <p><strong>Keluhan:</strong> ${escapeHtml(r.keluhan_utama)}</p>
           ${r.tcm_diferensiasi_sindrom ? `<p><strong>Sindrom TCM:</strong> ${escapeHtml(r.tcm_diferensiasi_sindrom)}</p>` : ''}
           ${r.layanan ? `<p><strong>Layanan:</strong> ${escapeHtml(r.layanan)}</p>` : ''}
           ${labLine ? `<p><strong>Cek darah:</strong> ${escapeHtml(labLine)}</p>` : ''}
+          ${sesi.length ? `<details><summary class="cursor-pointer font-semibold text-nbc-green">Lihat jadwal ${sesi.length} sesi</summary>
+            <ol class="mt-1 grid grid-cols-1 sm:grid-cols-2 gap-x-4">${sesi.map((d, i) => `<li>${i + 1}. ${escapeHtml(formatSessionDate(d))}</li>`).join('')}</ol></details>` : ''}
         </div>
         <div class="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-slate-100">
           <button type="button" data-action="detail-record" data-id="${escapeHtml(r.id)}" class="px-3 py-1.5 rounded-lg border border-slate-300 text-slate-700 text-xs font-semibold hover:bg-slate-50">Detail / Cetak</button>
@@ -706,6 +878,7 @@ function renderRecords() {
 }
 
 function buildWaMessage(rec) {
+  const sesi = parseSessions(rec.jadwal_sesi);
   const lines = [
     `*Resume Terapi — Rumah Sehat NBC*`,
     `Jl. Raya Serang Cibarusah, Serang Baru, Bekasi`,
@@ -713,12 +886,15 @@ function buildWaMessage(rec) {
     `Assalamu'alaikum Bapak/Ibu *${rec.nama_pasien}*,`,
     `No. RM: ${rec.no_rm}`,
     `Tanggal: ${formatDateId(rec.tanggal_kunjungan)}`,
+    kategoriSummary(rec) ? `Kategori: ${kategoriSummary(rec)}` : '',
     `Layanan: ${rec.layanan || '-'}`,
     formatLabSummary(rec, recordJk(rec)) ? `Cek darah: ${formatLabSummary(rec, recordJk(rec))}` : '',
     rec.tcm_diferensiasi_sindrom ? `Catatan TCM: ${rec.tcm_diferensiasi_sindrom}` : '',
     rec.resep_herbal ? `Herbal / Thibun Nabawi: ${rec.resep_herbal}` : '',
     rec.anjuran_edukasi ? `Anjuran: ${rec.anjuran_edukasi}` : '',
     rec.jadwal_kontrol ? `Jadwal Kontrol: ${formatDateId(rec.jadwal_kontrol)}` : '',
+    sesi.length ? 'Jadwal sesi pengobatan:' : '',
+    ...sesi.map((d, i) => `${i + 1}. ${formatSessionDate(d)}`),
     ``,
     `Semoga Allah memberikan kesembuhan yang sempurna (Syafakallah/Syafakillah).`
   ];
@@ -729,11 +905,13 @@ function openRecordPrint(recId) {
   const rec = state.records.find(r => String(r.id) === String(recId));
   if (!rec) return;
   const labLine = formatLabSummary(rec, recordJk(rec));
+  const kategori = kategoriSummary(rec);
+  const sesi = parseSessions(rec.jadwal_sesi);
   const html = `
     <div style="border-bottom: 2px solid #000; padding-bottom: 8px; margin-bottom: 12px; display:flex; justify-content:space-between; align-items:flex-end;">
       <div>
         <h2 style="font-size:18px; font-weight:700; margin:0;">RUMAH SEHAT NBC</h2>
-        <p style="font-size:11px; margin:2px 0 0;">Klinik Akupunktur, Bekam, Totok Punggung, Massage &amp; Herbal</p>
+        <p style="font-size:11px; margin:2px 0 0;">Klinik Akupunktur, Bekam, Totok Punggung, Akupresure, Gurah, Ruqyah &amp; Herbal</p>
         <p style="font-size:11px; margin:0;">Jl. Raya Serang Cibarusah, Serang Baru, Bekasi</p>
       </div>
       <div style="text-align:right; font-size:11px;">
@@ -748,6 +926,7 @@ function openRecordPrint(recId) {
       <tr><td style="padding:3px 0;"><strong>No. WhatsApp</strong></td><td>: ${escapeHtml(rec.no_wa || '-')}</td><td><strong>Terapis</strong></td><td>: ${escapeHtml(rec.terapis || '-')}</td></tr>
       <tr><td style="padding:3px 0;"><strong>Keluhan Utama</strong></td><td colspan="3">: ${escapeHtml(rec.keluhan_utama)}</td></tr>
       ${labLine ? `<tr><td style="padding:3px 0;"><strong>Cek Darah</strong></td><td colspan="3">: ${escapeHtml(labLine)}</td></tr>` : ''}
+      ${kategori ? `<tr><td style="padding:3px 0;"><strong>Kategori Pasien</strong></td><td colspan="3">: ${escapeHtml(kategori)}</td></tr>` : ''}
     </table>
 
     <div style="border:1px solid #000; padding:10px; margin-bottom:10px; font-size:12px;">
@@ -768,6 +947,13 @@ function openRecordPrint(recId) {
       <p style="margin:2px 0;"><strong>Anjuran / Edukasi:</strong> ${escapeHtml(rec.anjuran_edukasi || '-')}</p>
       <p style="margin:6px 0 0;"><strong>Jadwal Kontrol Berikutnya:</strong> ${rec.jadwal_kontrol ? formatDateId(rec.jadwal_kontrol) : '-'}</p>
     </div>
+    ${sesi.length ? `
+    <div style="border:1px solid #000; padding:10px; margin-bottom:14px; font-size:11px; break-inside:avoid;">
+      <p style="margin:0 0 6px; font-weight:700; text-transform:uppercase;">Jadwal ${sesi.length} Sesi Pengobatan</p>
+      <div style="display:grid; grid-template-columns:repeat(2, 1fr); gap:2px 16px;">
+        ${sesi.map((d, i) => `<span>${i + 1}. ${escapeHtml(formatSessionDate(d))}</span>`).join('')}
+      </div>
+    </div>` : ''}
 
     <div style="display:flex; justify-content:space-between; font-size:11px; margin-top:24px;">
       <div style="text-align:center; width:160px;">Pasien,<br><br><br>( ${escapeHtml(rec.nama_pasien)} )</div>
@@ -814,6 +1000,8 @@ function setRecordFormMode(isEdit) {
   $('btn-cancel-edit-record').classList.toggle('hidden', !isEdit);
   $('rec-send-wa-label').classList.toggle('hidden', isEdit);
   if (isEdit) $('rec-send-wa').checked = false;
+  // RM lama tanpa kategori tetap boleh diedit
+  document.querySelectorAll('input[name="rec-kategori"]').forEach(el => { el.required = !isEdit; });
 }
 
 function startEditRecord(recId) {
@@ -827,10 +1015,15 @@ function startEditRecord(recId) {
     $(inputId).value = DATE_FIELDS.includes(field) ? toInputDate(val) : String(val ?? '');
   });
   if (!$('rec-gula-jenis').value) $('rec-gula-jenis').value = 'sewaktu';
+  clearProgramForm();
+  fillProgramForm(rec);
+  renderOldLayanan([]);
   const layananSet = new Set(String(rec.layanan || '').split(',').map(s => s.trim()).filter(Boolean));
   document.querySelectorAll('input[name="layanan"]').forEach(cb => {
     cb.checked = layananSet.has(cb.value);
+    layananSet.delete(cb.value);
   });
+  renderOldLayanan([...layananSet]);
   // Pasien rekam medis ini mungkin tidak ada di daftar (terfilter pencarian,
   // batas 200, atau data lama tanpa patient_id): sediakan opsi dari data rekam medis.
   const inList = rec.patient_id && state.patients.some(p => String(p.id) === String(rec.patient_id));
@@ -851,6 +1044,8 @@ function startEditRecord(recId) {
 
 function resetRecordForm() {
   $('form-record').reset();
+  clearProgramForm();
+  renderOldLayanan([]);
   $('rec-tanggal').value = todayISO();
   state.editingRecordId = null;
   state.editingRecordPatient = null;
@@ -1264,6 +1459,7 @@ async function startRecordFromVisit(id, btn) {
     $('btn-cancel-edit-record').textContent = 'Batal';
     $('btn-cancel-edit-record').classList.remove('hidden');
     updateAllergyNotice();
+    loadActiveProgram(v.patient_id);
     switchTab('input');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   } catch (err) {
@@ -1611,6 +1807,16 @@ async function handleRecordSubmit(e) {
     showToast('Silakan pilih pasien terlebih dahulu.', 'warning');
     return;
   }
+  // Tombol Enter menyimpan tanpa meninggalkan kolom tanggal yang sedang diubah
+  const active = document.activeElement;
+  if (active && active.dataset.sessionIndex !== undefined && !commitSessionDate(active)) return;
+  const kategori = selectedKategori();
+  const sesi = kategori === 'pengobatan' ? state.sessionDates : [];
+  if (kategori === 'pengobatan' && (sesi.length < 7 || sesi.length > 21)) {
+    showToast('Lengkapi jumlah sesi, tanggal mulai, dan hari terapi.', 'warning');
+    $('rec-program').scrollIntoView({ behavior: 'smooth', block: 'center' });
+    return;
+  }
   const layananArr = [...document.querySelectorAll('input[name="layanan"]:checked')].map(cb => cb.value);
   const editingId = state.editingRecordId;
   const sendWa = !editingId && $('rec-send-wa').checked;
@@ -1643,7 +1849,10 @@ async function handleRecordSubmit(e) {
       lab_gula_jenis: $('rec-gula').value.trim() ? $('rec-gula-jenis').value : '',
       lab_asam_urat: $('rec-asam-urat').value.trim(),
       lab_kolesterol: $('rec-kolesterol').value.trim(),
-      lab_hemoglobin: $('rec-hb').value.trim()
+      lab_hemoglobin: $('rec-hb').value.trim(),
+      kategori_pasien: kategori,
+      jumlah_sesi: sesi.length || '',
+      jadwal_sesi: sesi.join(',')
     };
 
     // Peringatan keamanan bekam (tidak memblokir)
@@ -1852,7 +2061,22 @@ document.addEventListener('DOMContentLoaded', () => {
     if (!state.editingUserId) $('user-tampil').checked = $('user-role').value === 'terapis';
   });
 
-  $('rec-patient-select').addEventListener('change', updateAllergyNotice);
+  $('rec-patient-select').addEventListener('change', () => {
+    updateAllergyNotice();
+    loadActiveProgram($('rec-patient-select').value);
+  });
+  $('rec-jumlah-sesi').addEventListener('change', handleSessionCountChange);
+  $('rec-mulai-sesi').addEventListener('change', rebuildSessions);
+  $('form-record').addEventListener('change', (e) => {
+    if (e.target.name === 'rec-kategori') handleKategoriChange();
+    if (e.target.name === 'rec-hari') rebuildSessions();
+    if (e.target.dataset.sessionIndex !== undefined && e.target.value) {
+      e.target.closest('li').querySelector('.session-label').textContent = formatSessionDate(e.target.value);
+    }
+  });
+  $('form-record').addEventListener('focusout', (e) => {
+    if (e.target.dataset.sessionIndex !== undefined && e.target.isConnected) commitSessionDate(e.target);
+  });
   $('rec-gula-jenis').addEventListener('change', updateLabStatuses);
   document.addEventListener('input', (e) => {
     if (e.target.classList && e.target.classList.contains('lab-input')) updateLabStatuses();
@@ -1904,6 +2128,7 @@ document.addEventListener('DOMContentLoaded', () => {
       // Keluar dari mode edit dulu agar RM baru tidak menimpa RM yang sedang diedit
       if (state.editingRecordId || state.recordVisit) resetRecordForm();
       renderPatientOptions(id);
+      loadActiveProgram(id);
       switchTab('input');
     }
   });

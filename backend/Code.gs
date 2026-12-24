@@ -18,7 +18,9 @@ const RECORD_HEADERS = [
   'vital_tensi', 'vital_nadi_bpm', 'layanan', 'titik_terapi',
   'resep_herbal', 'anjuran_edukasi', 'jadwal_kontrol', 'wa_terkirim',
   // Cek darah (opsional) — kolom baru selalu di ujung kanan
-  'lab_gula_darah', 'lab_gula_jenis', 'lab_asam_urat', 'lab_kolesterol', 'lab_hemoglobin'
+  'lab_gula_darah', 'lab_gula_jenis', 'lab_asam_urat', 'lab_kolesterol', 'lab_hemoglobin',
+  // Kategori pasien & jadwal sesi pengobatan
+  'kategori_pasien', 'jumlah_sesi', 'jadwal_sesi'
 ];
 
 const LAB_GULA_JENIS = ['sewaktu', 'puasa', '2jpp'];
@@ -831,7 +833,7 @@ function waSafeText_(text, token, deviceId) {
 // Tidak memuat id, created_at, dan wa_terkirim.
 function buildRecordFields_(d) {
   const gula = cleanLabValue_(d.lab_gula_darah);
-  return {
+  return Object.assign({
     patient_id: d.patient_id || null,
     no_rm: String(d.no_rm || ''),
     nama_pasien: String(d.nama_pasien || '').trim(),
@@ -857,7 +859,42 @@ function buildRecordFields_(d) {
     lab_asam_urat: cleanLabValue_(d.lab_asam_urat),
     lab_kolesterol: cleanLabValue_(d.lab_kolesterol),
     lab_hemoglobin: cleanLabValue_(d.lab_hemoglobin)
+  }, programFields_(d));
+}
+
+// Kategori pasien & jadwal sesi. Field yang tidak dikirim (aplikasi versi lama)
+// tidak disertakan, supaya edit RM tidak menghapus jadwal yang sudah tersimpan.
+function programFields_(d) {
+  if (d.kategori_pasien === undefined) return {};
+  const isProgram = d.kategori_pasien === 'pengobatan';
+  return {
+    kategori_pasien: String(d.kategori_pasien || ''),
+    jumlah_sesi: isProgram ? Number(d.jumlah_sesi) : '',
+    jadwal_sesi: isProgram ? sessionDates_(d.jadwal_sesi).sort().join(',') : ''
   };
+}
+
+function sessionDates_(v) {
+  return String(v || '').split(',').map(s => s.trim()).filter(Boolean);
+}
+
+function isIsoDate_(s) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
+  const d = new Date(`${s}T00:00:00Z`);
+  return !isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s;
+}
+
+// Pesan error kategori/jadwal sesi, atau '' bila valid
+function programError_(d) {
+  if (d.kategori_pasien === undefined || ['', 'perawatan'].indexOf(d.kategori_pasien) >= 0) return '';
+  if (d.kategori_pasien !== 'pengobatan') return 'Kategori pasien tidak dikenali.';
+  const n = Number(d.jumlah_sesi);
+  if (!Number.isInteger(n) || n < 7 || n > 21) return 'Jumlah sesi pengobatan harus 7 sampai 21.';
+  const dates = sessionDates_(d.jadwal_sesi);
+  if (dates.length !== n || !dates.every(isIsoDate_) || new Set(dates).size !== n) {
+    return 'Jadwal sesi tidak lengkap, ganda, atau tanggalnya tidak valid.';
+  }
+  return '';
 }
 
 // Nilai cek darah: koma desimal diganti titik ("5,6" → 5.6). Angka dikembalikan
@@ -1045,6 +1082,8 @@ function doPost(e) {
       if (!d.nama_pasien || !d.keluhan_utama) {
         return jsonResponse_({ ok: false, error: 'Nama pasien dan keluhan utama wajib diisi.' });
       }
+      const programError = programError_(d);
+      if (programError) return jsonResponse_({ ok: false, error: programError });
       const row = Object.assign({
         id: Utilities.getUuid(),
         created_at: new Date().toISOString()
@@ -1119,6 +1158,8 @@ function doPost(e) {
       if (!String(d.nama_pasien || '').trim() || !String(d.keluhan_utama || '').trim()) {
         return jsonResponse_({ ok: false, error: 'Nama pasien dan keluhan utama wajib diisi.' });
       }
+      const programError = programError_(d);
+      if (programError) return jsonResponse_({ ok: false, error: programError });
       const fields = buildRecordFields_(d);
       if (mode === 'supabase') {
         const updated = supabaseRequest_(`medical_records?id=eq.${encodeURIComponent(body.id)}`, 'PATCH', fields);
