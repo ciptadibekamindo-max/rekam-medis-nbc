@@ -33,6 +33,9 @@ const state = {
   visitAfterPatient: false, // pasien baru dari "Pasien Datang" langsung masuk antrean
   arrivePatients: [],
   arriveSeq: 0,
+  recordPatientResults: [], // hasil pencarian pasien di form RM
+  recordPatientActive: -1,  // baris hasil yang disorot (tombol panah)
+  recordPatientSeq: 0,
   sessionDates: [],          // jadwal sesi pengobatan di form RM ('yyyy-MM-dd')
   programAutofilled: false,  // jadwal di form berasal dari RM sebelumnya
   programSeq: 0
@@ -156,6 +159,15 @@ function normalizePhone(phone) {
   if (clean.startsWith('0')) clean = '62' + clean.slice(1);
   if (clean.startsWith('8')) clean = '62' + clean;
   return clean;
+}
+
+// Cocokkan pasien dengan nama, nomor RM, atau WA ("0812…" = "62812…")
+function patientMatches(p, q) {
+  const keyword = String(q || '').trim().toLowerCase();
+  if (!keyword) return true;
+  if ([p.nama, p.no_rm, p.no_wa].some(v => String(v ?? '').toLowerCase().includes(keyword))) return true;
+  return /^[\d\s+().-]+$/.test(keyword) && keyword.replace(/\D/g, '').length >= 3 &&
+    String(p.no_wa ?? '').includes(normalizePhone(keyword));
 }
 
 function todayISO() {
@@ -648,14 +660,125 @@ function findRecordFormPatient(id) {
 }
 
 function renderPatientOptions(selectedId = '') {
-  const sel = $('rec-patient-select');
-  const prev = selectedId || sel.value;
-  sel.innerHTML = '<option value="">-- Pilih pasien terdaftar --</option>' +
-    recordFormPatients().map(p =>
-      `<option value="${escapeHtml(p.id)}">${escapeHtml(p.nama)} — ${escapeHtml(p.no_rm)} (${escapeHtml(p.no_wa)})</option>`
-    ).join('');
-  if (prev) sel.value = prev;
+  const id = selectedId || $('rec-patient-select').value;
+  const pat = id ? findRecordFormPatient(id) : null;
+  $('rec-patient-select').value = pat ? id : '';
+  if (id) $('rec-patient-search').value = pat ? `${pat.nama} — ${pat.no_rm} (${pat.no_wa || '-'})` : '';
+  // Simpan pasien terpilih agar tidak hilang saat daftar pasien terfilter / dimuat ulang
+  if (pat) state.editingRecordPatient = pat;
   updateAllergyNotice();
+}
+
+// ---- Pencarian pasien di form RM ----
+const PATIENT_RESULT_MAX = 30;
+
+function closePatientResults() {
+  state.recordPatientSeq += 1; // jawaban pencarian yang masih di jalan diabaikan
+  $('rec-patient-results').classList.add('hidden');
+  $('rec-patient-search').setAttribute('aria-expanded', 'false');
+  $('rec-patient-search').removeAttribute('aria-activedescendant');
+}
+
+function renderPatientResults(patients, loading) {
+  const box = $('rec-patient-results');
+  const list = patients.slice(0, PATIENT_RESULT_MAX);
+  state.recordPatientResults = list;
+  state.recordPatientActive = Math.min(state.recordPatientActive, list.length - 1);
+  const note = (text) => `<p class="px-3 py-2 text-xs text-slate-500">${text}</p>`;
+  box.innerHTML = list.map((p, i) => `
+    <div id="rec-patient-opt-${i}" role="option" aria-selected="${i === state.recordPatientActive}" data-action="pick-patient" data-id="${escapeHtml(p.id)}" class="px-3 py-2 cursor-pointer hover:bg-green-50 ${i === state.recordPatientActive ? 'bg-green-50' : ''}">
+      <p class="text-sm font-semibold text-slate-900">${escapeHtml(p.nama)}</p>
+      <p class="text-xs text-slate-500">RM ${escapeHtml(p.no_rm)} • WA ${escapeHtml(p.no_wa || '-')}</p>
+    </div>`).join('') +
+    (loading ? note('Mencari...') : '') +
+    (!loading && !list.length ? note('Pasien tidak ditemukan. Periksa ejaan, atau daftarkan lewat tombol + Pasien Baru.') : '') +
+    (patients.length > PATIENT_RESULT_MAX ? note(`Menampilkan ${PATIENT_RESULT_MAX} dari ${patients.length} pasien. Ketik lebih lengkap.`) : '');
+  box.classList.remove('hidden');
+  const input = $('rec-patient-search');
+  input.setAttribute('aria-expanded', 'true');
+  if (state.recordPatientActive >= 0) {
+    input.setAttribute('aria-activedescendant', `rec-patient-opt-${state.recordPatientActive}`);
+    $(`rec-patient-opt-${state.recordPatientActive}`).scrollIntoView({ block: 'nearest' });
+  } else {
+    input.removeAttribute('aria-activedescendant');
+  }
+}
+
+let recordPatientTimer = null;
+// Tampilkan dulu dari data di perangkat, lalu lengkapi dari server
+// (daftar di perangkat bisa sedang terfilter pencarian di menu Pasien)
+function searchRecordPatients() {
+  clearTimeout(recordPatientTimer);
+  const q = $('rec-patient-search').value.trim();
+  const seq = ++state.recordPatientSeq;
+  const local = recordFormPatients().filter(p => patientMatches(p, q));
+  state.recordPatientActive = -1;
+  renderPatientResults(local, !!q);
+  if (!q) return;
+  recordPatientTimer = setTimeout(async () => {
+    let found = local;
+    try {
+      const res = await apiGet({ action: 'list_patients', q });
+      if (res.ok) {
+        const ids = new Set(local.map(p => String(p.id)));
+        found = local.concat((res.data || []).filter(p => !ids.has(String(p.id))));
+      }
+    } catch (err) {
+      // Tetap pakai hasil dari perangkat
+    }
+    if (seq === state.recordPatientSeq) renderPatientResults(found, false);
+  }, 350);
+}
+
+function handlePatientSearchInput() {
+  // Teks berubah: pasien sebelumnya batal terpilih sampai petugas memilih lagi
+  if ($('rec-patient-select').value) {
+    $('rec-patient-select').value = '';
+    updateAllergyNotice();
+    loadActiveProgram('');
+  }
+  searchRecordPatients();
+}
+
+function pickRecordPatient(id) {
+  const pat = state.recordPatientResults.find(p => String(p.id) === String(id));
+  if (!pat) return;
+  state.editingRecordPatient = pat;
+  renderPatientOptions(pat.id);
+  closePatientResults();
+  $('rec-patient-search').select();
+  loadActiveProgram(pat.id);
+}
+
+function handlePatientSearchKey(e) {
+  const open = !$('rec-patient-results').classList.contains('hidden');
+  const list = state.recordPatientResults;
+  if (e.key === 'Escape') {
+    closePatientResults();
+  } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    e.preventDefault();
+    if (!open) return searchRecordPatients();
+    if (!list.length) return;
+    const step = e.key === 'ArrowDown' ? 1 : -1;
+    state.recordPatientActive = (Math.max(state.recordPatientActive, step > 0 ? -1 : 0) + step + list.length) % list.length;
+    highlightPatientResult();
+  } else if (e.key === 'Enter') {
+    e.preventDefault(); // Enter di kolom ini memilih pasien, bukan menyimpan RM
+    const target = list[state.recordPatientActive] || (list.length === 1 ? list[0] : null);
+    if (open && target) pickRecordPatient(target.id);
+  }
+}
+
+function highlightPatientResult() {
+  document.querySelectorAll('#rec-patient-results [role="option"]').forEach((el, i) => {
+    const on = i === state.recordPatientActive;
+    el.classList.toggle('bg-green-50', on);
+    el.setAttribute('aria-selected', String(on));
+    if (on) {
+      $('rec-patient-search').setAttribute('aria-activedescendant', el.id);
+      el.scrollIntoView({ block: 'nearest' });
+    }
+  });
 }
 
 // Jenis kelamin pasien terpilih di form RM ('' bila tidak diketahui)
@@ -666,7 +789,7 @@ function currentFormJk() {
 
 // Jenis kelamin pasien pemilik rekam medis ('' bila tidak diketahui)
 function recordJk(rec) {
-  const pat = state.patients.find(p => String(p.id) === String(rec.patient_id));
+  const pat = findRecordFormPatient(rec.patient_id);
   return (pat && pat.jenis_kelamin) || '';
 }
 
@@ -859,8 +982,10 @@ function renderRecords() {
           <div class="flex flex-wrap gap-1.5">${kategoriBadge}${waBadge}${kontrolBadge}</div>
         </div>
         <div class="text-xs sm:text-sm text-slate-700 space-y-1">
+          ${r.diagnosa_dokter ? `<p><strong>Diagnosa Dokter:</strong> ${escapeHtml(r.diagnosa_dokter)}</p>` : ''}
           <p><strong>Keluhan:</strong> ${escapeHtml(r.keluhan_utama)}</p>
           ${r.tcm_diferensiasi_sindrom ? `<p><strong>Sindrom TCM:</strong> ${escapeHtml(r.tcm_diferensiasi_sindrom)}</p>` : ''}
+          ${r.prognosis ? `<p><strong>Prognosis:</strong> ${escapeHtml(r.prognosis)}</p>` : ''}
           ${r.layanan ? `<p><strong>Layanan:</strong> ${escapeHtml(r.layanan)}</p>` : ''}
           ${labLine ? `<p><strong>Cek darah:</strong> ${escapeHtml(labLine)}</p>` : ''}
           ${sesi.length ? `<details><summary class="cursor-pointer font-semibold text-nbc-green">Lihat jadwal ${sesi.length} sesi</summary>
@@ -924,6 +1049,7 @@ function openRecordPrint(recId) {
     <table style="width:100%; border-collapse:collapse; font-size:12px; margin-bottom:12px;">
       <tr><td style="width:28%; padding:3px 0;"><strong>Nama Pasien</strong></td><td>: ${escapeHtml(rec.nama_pasien)}</td><td style="width:20%;"><strong>Tensi / Nadi</strong></td><td>: ${escapeHtml(rec.vital_tensi || '-')} mmHg / ${escapeHtml(rec.vital_nadi_bpm || '-')} BPM</td></tr>
       <tr><td style="padding:3px 0;"><strong>No. WhatsApp</strong></td><td>: ${escapeHtml(rec.no_wa || '-')}</td><td><strong>Terapis</strong></td><td>: ${escapeHtml(rec.terapis || '-')}</td></tr>
+      ${rec.diagnosa_dokter ? `<tr><td style="padding:3px 0;"><strong>Diagnosa Dokter</strong></td><td colspan="3">: ${escapeHtml(rec.diagnosa_dokter)}</td></tr>` : ''}
       <tr><td style="padding:3px 0;"><strong>Keluhan Utama</strong></td><td colspan="3">: ${escapeHtml(rec.keluhan_utama)}</td></tr>
       ${labLine ? `<tr><td style="padding:3px 0;"><strong>Cek Darah</strong></td><td colspan="3">: ${escapeHtml(labLine)}</td></tr>` : ''}
       ${kategori ? `<tr><td style="padding:3px 0;"><strong>Kategori Pasien</strong></td><td colspan="3">: ${escapeHtml(kategori)}</td></tr>` : ''}
@@ -937,6 +1063,7 @@ function openRecordPrint(recId) {
       <p style="margin:2px 0;"><strong>Qie (Nadi/Palpasi):</strong> ${escapeHtml(rec.tcm_qie_nadi || '-')}</p>
       <p style="margin:2px 0;"><strong>Diferensiasi Sindrom:</strong> ${escapeHtml(rec.tcm_diferensiasi_sindrom || '-')}</p>
       <p style="margin:2px 0;"><strong>Mizaj:</strong> ${escapeHtml(rec.thibun_mizaj || '-')}</p>
+      ${rec.prognosis ? `<p style="margin:2px 0;"><strong>Prognosis:</strong> ${escapeHtml(rec.prognosis)}</p>` : ''}
     </div>
 
     <div style="border:1px solid #000; padding:10px; margin-bottom:14px; font-size:12px;">
@@ -970,6 +1097,7 @@ const RECORD_FIELD_INPUTS = {
   terapis: 'rec-terapis',
   vital_tensi: 'rec-tensi',
   vital_nadi_bpm: 'rec-bpm',
+  diagnosa_dokter: 'rec-diagnosa-dokter',
   keluhan_utama: 'rec-keluhan',
   tcm_wang_lidah: 'rec-wang-lidah',
   tcm_wen_suara: 'rec-wen-suara',
@@ -977,6 +1105,7 @@ const RECORD_FIELD_INPUTS = {
   tcm_qie_nadi: 'rec-qie-nadi',
   tcm_diferensiasi_sindrom: 'rec-sindrom',
   thibun_mizaj: 'rec-mizaj',
+  prognosis: 'rec-prognosis',
   titik_terapi: 'rec-titik',
   resep_herbal: 'rec-herbal',
   anjuran_edukasi: 'rec-anjuran',
@@ -1044,6 +1173,8 @@ function startEditRecord(recId) {
 
 function resetRecordForm() {
   $('form-record').reset();
+  $('rec-patient-select').value = ''; // input tersembunyi tidak ikut form.reset()
+  closePatientResults();
   clearProgramForm();
   renderOldLayanan([]);
   $('rec-tanggal').value = todayISO();
@@ -1061,6 +1192,10 @@ function setPatientFormMode(isEdit) {
   const submitText = isEdit ? 'Simpan Perubahan' : 'Simpan Pasien';
   $('btn-submit-patient').textContent = submitText;
   $('btn-submit-patient').dataset.origText = submitText;
+  $('pat-rm').disabled = isEdit;
+  $('pat-rm-hint').textContent = isEdit
+    ? 'Nomor RM tidak bisa diubah.'
+    : 'Kosongkan bila ingin nomor otomatis (nomor terbesar + 1).';
 }
 
 // Buka modal pasien dalam mode tambah (form bersih)
@@ -1078,6 +1213,7 @@ function startEditPatient(patId) {
   if (!p) return;
   state.visitAfterPatient = false;
   $('form-patient').reset();
+  $('pat-rm').value = p.no_rm || '';
   $('pat-nama').value = p.nama || '';
   $('pat-wa').value = p.no_wa || '';
   $('pat-jk').value = p.jenis_kelamin === 'P' ? 'P' : 'L';
@@ -1773,12 +1909,15 @@ async function handlePatientSubmit(e) {
       return;
     }
 
+    data.no_rm = $('pat-rm').value.trim();
     const res = await apiPost({ action: 'create_patient', data });
     if (!res.ok) throw new Error(res.error || 'Gagal menyimpan pasien.');
 
     const created = res.data;
     state.patients.unshift(created);
     renderPatientOptions(created.id);
+    closePatientResults();
+    loadActiveProgram(created.id);
     renderPatients();
     e.target.reset();
     closeModal('modal-patient');
@@ -1804,7 +1943,8 @@ async function handleRecordSubmit(e) {
   const patId = $('rec-patient-select').value;
   const pat = findRecordFormPatient(patId);
   if (!pat) {
-    showToast('Silakan pilih pasien terlebih dahulu.', 'warning');
+    showToast('Pilih pasien dari hasil pencarian terlebih dahulu.', 'warning');
+    $('rec-patient-search').focus();
     return;
   }
   // Tombol Enter menyimpan tanpa meninggalkan kolom tanggal yang sedang diubah
@@ -1831,6 +1971,7 @@ async function handleRecordSubmit(e) {
       no_wa: pat.no_wa,
       tanggal_kunjungan: $('rec-tanggal').value || todayISO(),
       terapis: $('rec-terapis').value.trim(),
+      diagnosa_dokter: $('rec-diagnosa-dokter').value.trim(),
       keluhan_utama: $('rec-keluhan').value.trim(),
       tcm_wang_lidah: $('rec-wang-lidah').value.trim(),
       tcm_wen_suara: $('rec-wen-suara').value.trim(),
@@ -1838,6 +1979,7 @@ async function handleRecordSubmit(e) {
       tcm_qie_nadi: $('rec-qie-nadi').value.trim(),
       tcm_diferensiasi_sindrom: $('rec-sindrom').value.trim(),
       thibun_mizaj: $('rec-mizaj').value,
+      prognosis: $('rec-prognosis').value,
       vital_tensi: $('rec-tensi').value.trim(),
       vital_nadi_bpm: $('rec-bpm').value.trim(),
       layanan: layananArr.join(', '),
@@ -2061,10 +2203,18 @@ document.addEventListener('DOMContentLoaded', () => {
     if (!state.editingUserId) $('user-tampil').checked = $('user-role').value === 'terapis';
   });
 
-  $('rec-patient-select').addEventListener('change', () => {
-    updateAllergyNotice();
-    loadActiveProgram($('rec-patient-select').value);
-  });
+  const patientSearch = $('rec-patient-search');
+  patientSearch.addEventListener('input', handlePatientSearchInput);
+  patientSearch.addEventListener('keydown', handlePatientSearchKey);
+  const openPatientSearch = () => {
+    if ($('rec-patient-select').value) patientSearch.select(); // langsung ketik untuk mengganti pasien
+    else if ($('rec-patient-results').classList.contains('hidden')) searchRecordPatients();
+  };
+  patientSearch.addEventListener('focus', openPatientSearch);
+  patientSearch.addEventListener('click', openPatientSearch); // klik saat kolom sudah aktif
+  patientSearch.addEventListener('blur', closePatientResults);
+  // Klik/gulir di daftar hasil tidak boleh menutup daftarnya lebih dulu
+  $('rec-patient-results').addEventListener('mousedown', (e) => e.preventDefault());
   $('rec-jumlah-sesi').addEventListener('change', handleSessionCountChange);
   $('rec-mulai-sesi').addEventListener('change', rebuildSessions);
   $('form-record').addEventListener('change', (e) => {
@@ -2116,6 +2266,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (action === 'visit-delete') handleVisitDelete(id, btn);
     if (action === 'visit-record') startRecordFromVisit(id, btn);
     if (action === 'visit-create') createVisit(id, btn);
+    if (action === 'pick-patient') pickRecordPatient(id);
     if (action === 'detail-record') openRecordPrint(id);
     if (action === 'send-wa') handleSendWaForRecord(id, btn);
     if (action === 'delete-record') handleDeleteRecord(id);

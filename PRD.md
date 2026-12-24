@@ -18,7 +18,8 @@
 `id` (UUID PK), `no_rm` (unik, teks 6 digit angka mis. `004522`; pasien baru = RM angka terbesar + 1; nomor lama `NBC-YYYYMMDD-XXXX` tetap berlaku), `created_at`, `nama`, `no_wa`, `jenis_kelamin`, `tgl_lahir`, `alamat`, `riwayat_alergi`.
 
 ### Tabel `medical_records` (Sheet: `RekamMedis`)
-`id` (UUID PK), `created_at`, `patient_id` (FK ke `patients.id`), `no_rm`, `nama_pasien`, `no_wa`, `tanggal_kunjungan`, `terapis`, `keluhan_utama`, `tcm_wang_lidah`, `tcm_wen_suara`, `tcm_wen_tanya`, `tcm_qie_nadi`, `tcm_diferensiasi_sindrom`, `thibun_mizaj`, `vital_tensi`, `vital_nadi_bpm`, `layanan`, `titik_terapi`, `resep_herbal`, `anjuran_edukasi`, `jadwal_kontrol`, `wa_terkirim`, `lab_gula_darah`, `lab_gula_jenis` (`sewaktu`/`puasa`/`2jpp`), `lab_asam_urat`, `lab_kolesterol`, `lab_hemoglobin`, `kategori_pasien`, `jumlah_sesi`, `jadwal_sesi`.
+`id` (UUID PK), `created_at`, `patient_id` (FK ke `patients.id`), `no_rm`, `nama_pasien`, `no_wa`, `tanggal_kunjungan`, `terapis`, `keluhan_utama`, `tcm_wang_lidah`, `tcm_wen_suara`, `tcm_wen_tanya`, `tcm_qie_nadi`, `tcm_diferensiasi_sindrom`, `thibun_mizaj`, `vital_tensi`, `vital_nadi_bpm`, `layanan`, `titik_terapi`, `resep_herbal`, `anjuran_edukasi`, `jadwal_kontrol`, `wa_terkirim`, `lab_gula_darah`, `lab_gula_jenis` (`sewaktu`/`puasa`/`2jpp`), `lab_asam_urat`, `lab_kolesterol`, `lab_hemoglobin`, `kategori_pasien`, `jumlah_sesi`, `jadwal_sesi`, `diagnosa_dokter`, `prognosis`.
+- `diagnosa_dokter` (opsional, teks) dan `prognosis` (opsional: `Baik` / `Cenderung Baik` / `Meragukan` / `Cenderung Buruk`) tampil di Riwayat dan cetak resume, tidak dikirim lewat WA.
 - `kategori_pasien`: `perawatan` / `pengobatan` (kosong pada RM lama; wajib pada RM baru di form). Untuk `pengobatan`, `jumlah_sesi` 7–21 dan `jadwal_sesi` berisi tanggal `yyyy-MM-dd` dipisah koma, tanpa ganda, sebanyak `jumlah_sesi`. `update_record` tanpa field ini tidak mengubah nilai tersimpan. RM baru otomatis memuat jadwal dari program pasien yang masih berjalan.
 - Kolom cek darah (`lab_*`) opsional, diisi bila ada indikasi. Di Google Sheets ditambahkan otomatis di ujung kanan oleh `ensureHeaders_()`.
 
@@ -39,9 +40,9 @@
 - `POST { action: "create_user" | "update_user" | "reset_pin", token, ... }` (admin) → kelola akun; tidak ada hapus akun; minimal satu admin aktif. Nama pengguna diawali huruf. Token lama `APP_API_TOKEN` **tidak** boleh mengelola pengguna.
 - `GET ?action=ping` → `{ ok: true, service, dbMode, timestamp }` (publik untuk health check).
 - `GET ?action=dashboard&token=...` → ringkasan total pasien, kunjungan, kunjungan bulan ini.
-- `GET ?action=list_patients&q=...&token=...` → daftar pasien.
+- `GET ?action=list_patients&q=...&token=...` → daftar pasien; `q` mencocokkan nama, nomor RM, atau WA (`0812…` = `62812…`). Dipakai juga oleh pencarian pasien di form RM.
 - `GET ?action=list_records&patient_id=...&q=...&token=...` → riwayat rekam medis (terbaru di atas).
-- `POST { action: "create_patient", token, data }` → simpan pasien baru & generate `no_rm` 6 digit berikutnya.
+- `POST { action: "create_patient", token, data }` → simpan pasien baru. `data.no_rm` opsional (1–6 angka, dilengkapi nol; ditolak bila sudah dipakai); kosong → `no_rm` 6 digit berikutnya.
 - `POST { action: "import_patients", token, rows, dryRun }` (admin, mode Sheets) → import pasien dari Excel. `dryRun: true` hanya memeriksa (maks 5000 baris); simpan maks 500 baris per kiriman. Hasil per baris `ok`/`skip`/`error`. Ganda: No RM sama, atau (tanpa No RM) nama + WA sama. WA boleh kosong saat import.
 - `POST { action: "create_record", token, sendWa, data, visit_id? }` → simpan rekam medis & opsional kirim ringkasan ke WhatsApp pasien. Bila `visit_id` diisi (mode Sheets), `record_id` kunjungan itu terisi dan kunjungan yang masih `registrasi`/`konsultasi` pindah ke `terapi` (Tindakan Terapi). `selesai` tetap ditekan petugas setelah terapi.
 - `GET ?action=list_visits&tanggal=...&token=...` (mode Sheets) → antrean tanggal itu (default hari ini WIB), urut jam datang.

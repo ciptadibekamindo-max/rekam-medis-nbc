@@ -20,8 +20,11 @@ const RECORD_HEADERS = [
   // Cek darah (opsional) — kolom baru selalu di ujung kanan
   'lab_gula_darah', 'lab_gula_jenis', 'lab_asam_urat', 'lab_kolesterol', 'lab_hemoglobin',
   // Kategori pasien & jadwal sesi pengobatan
-  'kategori_pasien', 'jumlah_sesi', 'jadwal_sesi'
+  'kategori_pasien', 'jumlah_sesi', 'jadwal_sesi',
+  'diagnosa_dokter', 'prognosis'
 ];
+
+const PROGNOSIS = ['Baik', 'Cenderung Baik', 'Meragukan', 'Cenderung Buruk'];
 
 const LAB_GULA_JENIS = ['sewaktu', 'puasa', '2jpp'];
 
@@ -385,6 +388,15 @@ function maxNumericRm_(patients) {
 // Nomor RM berikutnya: RM angka terbesar + 1 (6 digit)
 function nextNoRm_(patients) {
   return String(maxNumericRm_(patients) + 1).padStart(6, '0');
+}
+
+// Nomor RM yang diketik petugas: 1–6 angka dan belum dipakai. Mengembalikan pesan error atau ''.
+function manualRmError_(rm, mode) {
+  if (!/^\d{6}$/.test(rm) || Number(rm) === 0) return 'Nomor RM harus berupa angka, maksimal 6 digit.';
+  const owner = mode === 'supabase'
+    ? (supabaseRequest_(`patients?select=nama&no_rm=eq.${encodeURIComponent(rm)}&limit=1`, 'GET') || [])[0]
+    : sheetToObjects_('Pasien', PATIENT_HEADERS).find(p => normRm_(p.no_rm) === rm);
+  return owner ? `Nomor RM ${rm} sudah dipakai pasien ${owner.nama}.` : '';
 }
 
 // Kunci pasien ganda tanpa No RM: nama (tanpa beda huruf/spasi) + WA
@@ -859,7 +871,15 @@ function buildRecordFields_(d) {
     lab_asam_urat: cleanLabValue_(d.lab_asam_urat),
     lab_kolesterol: cleanLabValue_(d.lab_kolesterol),
     lab_hemoglobin: cleanLabValue_(d.lab_hemoglobin)
-  }, programFields_(d));
+  }, programFields_(d), diagnosisFields_(d));
+}
+
+// Diagnosa dokter & prognosis (opsional). Seperti kategori: tidak dikirim = tidak diubah.
+function diagnosisFields_(d) {
+  const fields = {};
+  if (d.diagnosa_dokter !== undefined) fields.diagnosa_dokter = String(d.diagnosa_dokter || '').trim();
+  if (d.prognosis !== undefined) fields.prognosis = PROGNOSIS.indexOf(d.prognosis) >= 0 ? d.prognosis : '';
+  return fields;
 }
 
 // Kategori pasien & jadwal sesi. Field yang tidak dikirim (aplikasi versi lama)
@@ -907,6 +927,12 @@ function cleanLabValue_(v) {
   return Number.isFinite(n) ? n : s;
 }
 
+// Kata kunci berupa nomor telepon ("0812…", "+62 812-…") disamakan dengan format
+// tersimpan (62812…); '' bila bukan nomor telepon.
+function waKeyword_(keyword) {
+  return /^[\d\s+().-]+$/.test(keyword) && keyword.replace(/\D/g, '').length >= 3 ? normalizePhone_(keyword) : '';
+}
+
 function listPatients_(q) {
   const mode = getDbMode_();
   let rows = mode === 'supabase'
@@ -916,10 +942,12 @@ function listPatients_(q) {
 
   const keyword = String(q || '').trim().toLowerCase();
   if (keyword) {
+    const wa = waKeyword_(keyword);
     rows = rows.filter(r =>
       String(r.nama || '').toLowerCase().includes(keyword) ||
       String(r.no_rm || '').toLowerCase().includes(keyword) ||
-      String(r.no_wa || '').toLowerCase().includes(keyword)
+      String(r.no_wa || '').toLowerCase().includes(keyword) ||
+      (wa && String(r.no_wa || '').includes(wa))
     );
   }
   return rows;
@@ -941,6 +969,7 @@ function listRecords_(q, patientId) {
       String(r.nama_pasien || '').toLowerCase().includes(keyword) ||
       String(r.no_rm || '').toLowerCase().includes(keyword) ||
       String(r.keluhan_utama || '').toLowerCase().includes(keyword) ||
+      String(r.diagnosa_dokter || '').toLowerCase().includes(keyword) ||
       String(r.tcm_diferensiasi_sindrom || '').toLowerCase().includes(keyword) ||
       String(r.layanan || '').toLowerCase().includes(keyword)
     );
@@ -1058,9 +1087,12 @@ function doPost(e) {
       if (!d.nama || !d.no_wa) {
         return jsonResponse_({ ok: false, error: 'Nama dan nomor WhatsApp wajib diisi.' });
       }
+      const manualRm = normRm_(d.no_rm);
+      const rmError = manualRm ? manualRmError_(manualRm, mode) : '';
+      if (rmError) return jsonResponse_({ ok: false, error: rmError });
       const row = {
         id: Utilities.getUuid(),
-        no_rm: nextNoRm_(mode === 'supabase' ? listPatients_('') : sheetToObjects_('Pasien', PATIENT_HEADERS)),
+        no_rm: manualRm || nextNoRm_(mode === 'supabase' ? listPatients_('') : sheetToObjects_('Pasien', PATIENT_HEADERS)),
         created_at: new Date().toISOString(),
         nama: String(d.nama).trim(),
         no_wa: normalizePhone_(d.no_wa),

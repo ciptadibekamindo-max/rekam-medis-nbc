@@ -62,3 +62,8 @@ alter table public.medical_records
   add column if not exists kategori_pasien text default '',
   add column if not exists jumlah_sesi text default '',
   add column if not exists jadwal_sesi text default '';
+
+-- Migrasi untuk tabel yang sudah ada (diagnosa dokter & prognosis)
+alter table public.medical_records
+  add column if not exists diagnosa_dokter text default '',
+  add column if not exists prognosis text default '';

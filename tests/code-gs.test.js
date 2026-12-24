@@ -201,7 +201,7 @@ test('update_patient supabase: PATCH pasien lalu rekam medis miliknya', () => {
 
 // ---------------- cek darah (kolom lab_*) ----------------
 const LAB_HEADERS = ['lab_gula_darah', 'lab_gula_jenis', 'lab_asam_urat', 'lab_kolesterol', 'lab_hemoglobin'];
-const PROGRAM_HEADERS = ['kategori_pasien', 'jumlah_sesi', 'jadwal_sesi'];
+const PROGRAM_HEADERS = ['kategori_pasien', 'jumlah_sesi', 'jadwal_sesi', 'diagnosa_dokter', 'prognosis'];
 
 test('create_record pada sheet lama 23 kolom menambah kolom baru di kanan', () => {
   const oldRow = recordRow();
