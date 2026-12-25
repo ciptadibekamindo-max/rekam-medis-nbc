@@ -3,7 +3,7 @@
 ## 1. Tujuan & Pengguna
 - **Masalah utama:** Pencatatan rekam medis terapi tradisional (TCM & Thibun Nabawi) masih sering tercecer di kertas atau terhambat tampilan Web App GAS berbasis iframe yang lambat di HP dan sulit diintegrasikan ke PWA/cetak struk medis.
 - **Lokasi layanan:** Rumah Sehat NBC, Jl. Raya Serang Cibarusah, Serang Baru, Bekasi.
-- **Peran pengguna:** Admin klinik, terapis tetap, dan terapis freelance. Setiap orang masuk dengan akun sendiri (nama pengguna + PIN 6 digit). Peran **Admin** = semua fitur + hapus RM + kelola pengguna; **Terapis** = lihat data, daftar/edit pasien, input/edit RM, kirim WA.
+- **Peran pengguna:** Admin klinik, terapis tetap, dan terapis freelance. Setiap orang masuk dengan akun sendiri (nama pengguna + PIN 6 digit). Level akun: **Administrator** = semua fitur + kelola pengguna & hak akses; **Admin** = pasien, import, antrean, data awal RM, kirim WA, hapus RM; **Terapis** = pasien, antrean, RM lengkap, kirim WA. Hak Admin & Terapis bisa diatur per akun di menu **Hak Akses**, tetapi Pemeriksaan TCM dan Tindakan Terapi selalu terkunci (hanya bisa dilihat) untuk Admin.
 - **Layanan tercakup:** Akupunktur, Bekam Basah/Kering (Hijama), Totok Punggung, Gurah, Akupresure, Ruqyah, dan Herbal/Thibun Nabawi.
 
 ## 2. Stack & Arsitektur (Decoupled / Metode 2)
@@ -27,35 +27,35 @@
 - Kolom cek darah (`lab_*`) opsional, diisi bila ada indikasi. Di Google Sheets ditambahkan otomatis di ujung kanan oleh `ensureHeaders_()`.
 
 ### Tabel pengguna (Sheet: `Pengguna`)
-`id`, `created_at`, `nama`, `username` (unik, huruf kecil), `pin_salt`, `pin_hash` (`sha256:<hex>`, PIN asli tidak disimpan), `role` (`admin`/`terapis`), `jenis` (`tetap`/`freelance`), `no_wa`, `tampil_terapis` (muncul di dropdown terapis), `aktif`.
+`id`, `created_at`, `nama`, `username` (unik, huruf kecil), `pin_salt`, `pin_hash` (`sha256:<hex>`, PIN asli tidak disimpan), `role` (`administrator`/`admin`/`terapis`), `jenis` (`tetap`/`freelance`), `no_wa`, `tampil_terapis` (muncul di dropdown terapis), `aktif`, `hak_akses` (`v1:` + daftar hak dipisah koma: `pasien`, `import_pasien`, `antrean`, `hapus_antrean`, `rm_awal`, `rm_tcm`, `rm_tindakan`, `kirim_wa`, `hapus_rm`; kosong = bawaan level). Baris lama `role=admin` dengan `hak_akses` kosong dibaca sebagai Administrator.
 
 ### Antrean kunjungan (Sheet: `Kunjungan`, hanya mode Google Sheets)
 `id`, `created_at`, `tanggal` (teks `yyyy-MM-dd` WIB), `patient_id`, `no_rm` (teks), `nama_pasien`, `status` (`registrasi` → `konsultasi` → `terapi` → `selesai`), `terapis`, `record_id`, `jam_registrasi`, `jam_konsultasi`, `jam_terapi`, `jam_selesai`, `diubah_oleh` (nama petugas terakhir).
 - Satu baris per kedatangan. Dashboard hanya menampilkan kunjungan hari ini; data hari sebelumnya tetap tersimpan.
 
 ## 4. Kontrak Endpoint REST API (`Code.gs`)
-- Semua aksi selain `ping` dan `login` wajib mengirim `token` sesi. Token tidak valid/kedaluwarsa → `{ ok: false, code: "AUTH" }`; aksi khusus admin oleh terapis → `{ ok: false, code: "FORBIDDEN" }`.
+- Semua aksi selain `ping` dan `login` wajib mengirim `token` sesi. Token tidak valid/kedaluwarsa → `{ ok: false, code: "AUTH" }`; aksi tanpa hak akses → `{ ok: false, code: "FORBIDDEN" }`. Kolom RM di bagian yang tidak berhak diabaikan saat simpan (nilai lama tidak berubah).
 - `POST { action: "login", username, pin }` → `{ ok, data: { token, expiresAt, user } }` (sesi 7 hari; tiap 5x PIN salah berturut-turut → dikunci bertahap 15 menit, 1 jam, lalu 24 jam; reset PIN oleh admin membuka kunci).
 - `POST { action: "logout", token }` → hapus sesi.
 - `GET ?action=me&token=...` → profil pengguna yang masuk.
 - `GET ?action=list_terapis&token=...` → `[{ id, nama, jenis }]` pengguna aktif dengan `tampil_terapis`.
-- `GET ?action=list_users&token=...` (admin) → daftar pengguna tanpa data PIN.
-- `POST { action: "create_user" | "update_user" | "reset_pin", token, ... }` (admin) → kelola akun; tidak ada hapus akun; minimal satu admin aktif. Nama pengguna diawali huruf. Token lama `APP_API_TOKEN` **tidak** boleh mengelola pengguna.
+- `GET ?action=list_users&token=...` (Administrator) → daftar pengguna tanpa data PIN.
+- `POST { action: "create_user" | "update_user" | "reset_pin", token, ... }` (Administrator) → kelola akun; `update_user` dengan `data.hak` (array) mengatur hak akses, ganti `role` tanpa `hak` mengembalikan hak ke bawaan; tidak ada hapus akun; minimal satu Administrator aktif. Nama pengguna diawali huruf. Token lama `APP_API_TOKEN` **tidak** boleh mengelola pengguna.
 - `GET ?action=ping` → `{ ok: true, service, dbMode, timestamp }` (publik untuk health check).
 - `GET ?action=dashboard&token=...` → ringkasan total pasien, kunjungan, kunjungan bulan ini.
 - `GET ?action=list_patients&q=...&token=...` → daftar pasien; `q` mencocokkan nama, nomor RM, atau WA (`0812…` = `62812…`). Dipakai juga oleh pencarian pasien di form RM.
 - `GET ?action=list_records&patient_id=...&q=...&token=...` → riwayat rekam medis (terbaru di atas).
 - `POST { action: "create_patient", token, data }` → simpan pasien baru. `data.no_rm` opsional (1–6 angka, dilengkapi nol; ditolak bila sudah dipakai); kosong → `no_rm` 6 digit berikutnya.
-- `POST { action: "import_patients", token, rows, dryRun }` (admin, mode Sheets) → import pasien dari Excel. `dryRun: true` hanya memeriksa (maks 5000 baris); simpan maks 500 baris per kiriman. Hasil per baris `ok`/`skip`/`error`. Ganda: No RM sama, atau (tanpa No RM) nama + WA sama. WA boleh kosong saat import.
-- `POST { action: "create_record", token, sendWa, data, visit_id? }` → simpan rekam medis & opsional kirim ringkasan ke WhatsApp pasien. Bila `visit_id` diisi (mode Sheets), `record_id` kunjungan itu terisi dan kunjungan yang masih `registrasi`/`konsultasi` pindah ke `terapi` (Tindakan Terapi). `selesai` tetap ditekan petugas setelah terapi.
+- `POST { action: "import_patients", token, rows, dryRun }` (hak `import_pasien`, mode Sheets) → import pasien dari Excel. `dryRun: true` hanya memeriksa (maks 5000 baris); simpan maks 500 baris per kiriman. Hasil per baris `ok`/`skip`/`error`. Ganda: No RM sama, atau (tanpa No RM) nama + WA sama. WA boleh kosong saat import.
+- `POST { action: "create_record", token, sendWa, data, visit_id? }` → simpan rekam medis & opsional kirim ringkasan ke WhatsApp pasien. Bila `visit_id` diisi (mode Sheets), `record_id` kunjungan itu terisi dan kunjungan yang masih `registrasi`/`konsultasi` pindah ke `terapi` (Tindakan Terapi). Bila pengisi tidak berhak atas TCM/Tindakan (Admin), kunjungan hanya sampai `konsultasi`; Terapis melengkapi lewat `update_record` dengan `visit_id`, lalu kunjungan pindah ke `terapi`. `selesai` tetap ditekan petugas setelah terapi.
 - `GET ?action=list_visits&tanggal=...&token=...` (mode Sheets) → antrean tanggal itu (default hari ini WIB), urut jam datang.
 - `POST { action: "create_visit", token, patient_id }` → pasien masuk antrean (status `registrasi`). Ditolak bila pasien itu masih punya kunjungan hari ini yang belum `selesai`.
 - `POST { action: "move_visit", token, id, from, to, terapis? }` → pindah satu tahap maju/mundur. `from` = status yang dilihat petugas; bila status di server sudah berbeda → `{ ok: false, code: "CONFLICT" }`. Maju mengisi `jam_<to>`; mundur mengosongkan `jam_<from>`.
-- `POST { action: "delete_visit", token, id }` (admin) → hapus kunjungan dari antrean (mis. pasien batal).
+- `POST { action: "delete_visit", token, id }` (hak `hapus_antrean`) → hapus kunjungan dari antrean (mis. pasien batal).
 - Frontend menyegarkan antrean otomatis tiap 30 detik selama tab Dashboard terbuka dan halaman terlihat.
 - `POST { action: "notify_wa", token, target, message, recordId }` → kirim notifikasi/pengingat kontrol via API WhatsApp. Gagal → `{ ok: false, status, error }` berisi kode HTTP & isi jawaban gateway (maks 200 karakter, token disamarkan). Gateway tak terjangkau tidak menggagalkan penyimpanan RM.
 - WhatsApp `WA_PROVIDER=woowa` + `WA_DEVICE_ID` diisi (WooWa CRM): POST JSON `{ deviceId, number: "62…", message }` ke `WA_API_URL` = `https://crm.woo-wa.com/send/message-text`; `WA_API_TOKEN` tidak diperlukan. `WA_PROVIDER=woowa` tanpa `WA_DEVICE_ID` (WooWa Eco lama): POST JSON `{ key: WA_API_TOKEN, phone_no: "62…", message }` ke `WA_API_URL` (mis. `http://<ip-server-woowa>/api/send_message`); keduanya berhasil hanya bila jawaban berisi `Success` (atau JSON `status: success` / `success: true`). Untuk provider selain `woowa`, `WA_DEVICE_ID` dikirim sebagai header `x-device-id` dan field `device_id`. `generic`: header `Authorization: <token>`, body `{ target, message }`. `bearer`: `Authorization: Bearer <token>`.
-- `POST { action: "delete_record", token, id }` (admin) → hapus data rekam medis berdasarkan ID.
+- `POST { action: "delete_record", token, id }` (hak `hapus_rm`) → hapus data rekam medis berdasarkan ID.
 - `POST { action: "update_patient", token, id, data }` → perbarui data pasien (`no_rm`, `id`, `created_at` tetap); `nama` & `no_wa` baru ikut disalin ke `nama_pasien` & `no_wa` semua rekam medis pasien tersebut. Respons: `{ ok, data, recordsUpdated }`.
 - `POST { action: "update_record", token, id, data }` → perbarui rekam medis (`id`, `created_at`, `wa_terkirim` tetap). ID tidak ditemukan → `{ ok: false, error: "Data tidak ditemukan." }`.
 

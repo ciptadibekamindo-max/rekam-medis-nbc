@@ -64,6 +64,8 @@
       .nav-mini body { padding-left: 4.5rem; }
       .nav-mini #sidebar .nav-label { display: none; }
     }
+      /* Bagian RM yang terkunci untuk level akun ini */
+    fieldset[data-rm-section]:disabled input, fieldset[data-rm-section]:disabled select, fieldset[data-rm-section]:disabled textarea { background-color: #f1f5f9; color: #475569; cursor: not-allowed; }
   </style>
   <script>
     // Dipasang sebelum halaman tampil agar sidebar tidak berkedip lebar lalu menciut
@@ -111,20 +113,23 @@
       </div>
     </div>
     <nav aria-label="Menu utama" class="fixed bottom-0 inset-x-0 z-30 h-16 px-1 py-1.5 bg-white border-t border-slate-200 grid grid-flow-col auto-cols-fr gap-1 md:static md:h-auto md:flex-1 md:overflow-y-auto md:border-t-0 md:p-3 md:flex md:flex-col">
-      <button type="button" data-tab="dashboard" title="Dashboard" class="tab-btn tab-active flex flex-col md:flex-row items-center justify-center md:justify-start gap-0.5 md:gap-3 px-1 md:px-3 py-1.5 md:py-2.5 rounded-lg text-[11px] md:text-sm font-semibold text-slate-600 hover:bg-slate-100 transition">
+      <button type="button" data-tab="dashboard" title="Dashboard" class="tab-btn tab-active flex flex-col md:flex-row items-center justify-center md:justify-start gap-0.5 md:gap-3 px-1 md:px-3 py-1.5 md:py-2.5 rounded-lg text-[11px] leading-tight md:text-sm font-semibold text-slate-600 hover:bg-slate-100 transition">
         <svg class="h-5 w-5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4h7v7H4zM13 4h7v4h-7zM13 11h7v9h-7zM4 14h7v6H4z"/></svg><span class="nav-label">Dashboard</span>
       </button>
-      <button type="button" data-tab="input" title="Input RM" class="tab-btn flex flex-col md:flex-row items-center justify-center md:justify-start gap-0.5 md:gap-3 px-1 md:px-3 py-1.5 md:py-2.5 rounded-lg text-[11px] md:text-sm font-semibold text-slate-600 hover:bg-slate-100 transition">
+      <button type="button" data-tab="input" data-hak="rm_awal" title="Input RM" class="tab-btn flex flex-col md:flex-row items-center justify-center md:justify-start gap-0.5 md:gap-3 px-1 md:px-3 py-1.5 md:py-2.5 rounded-lg text-[11px] leading-tight md:text-sm font-semibold text-slate-600 hover:bg-slate-100 transition">
         <svg class="h-5 w-5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span class="nav-label">Input RM</span>
       </button>
-      <button type="button" data-tab="riwayat" title="Riwayat" class="tab-btn flex flex-col md:flex-row items-center justify-center md:justify-start gap-0.5 md:gap-3 px-1 md:px-3 py-1.5 md:py-2.5 rounded-lg text-[11px] md:text-sm font-semibold text-slate-600 hover:bg-slate-100 transition">
+      <button type="button" data-tab="riwayat" title="Riwayat" class="tab-btn flex flex-col md:flex-row items-center justify-center md:justify-start gap-0.5 md:gap-3 px-1 md:px-3 py-1.5 md:py-2.5 rounded-lg text-[11px] leading-tight md:text-sm font-semibold text-slate-600 hover:bg-slate-100 transition">
         <svg class="h-5 w-5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h9l4 4v14H6zM14 3v5h5M9 13h7M9 17h5"/></svg><span class="nav-label">Riwayat</span>
       </button>
-      <button type="button" data-tab="pasien" title="Pasien" class="tab-btn flex flex-col md:flex-row items-center justify-center md:justify-start gap-0.5 md:gap-3 px-1 md:px-3 py-1.5 md:py-2.5 rounded-lg text-[11px] md:text-sm font-semibold text-slate-600 hover:bg-slate-100 transition">
+      <button type="button" data-tab="pasien" title="Pasien" class="tab-btn flex flex-col md:flex-row items-center justify-center md:justify-start gap-0.5 md:gap-3 px-1 md:px-3 py-1.5 md:py-2.5 rounded-lg text-[11px] leading-tight md:text-sm font-semibold text-slate-600 hover:bg-slate-100 transition">
         <svg class="h-5 w-5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-6 8-6s8 2 8 6"/></svg><span class="nav-label">Pasien</span>
       </button>
-      <button type="button" data-tab="pengguna" title="Pengguna" class="tab-btn admin-only hidden flex flex-col md:flex-row items-center justify-center md:justify-start gap-0.5 md:gap-3 px-1 md:px-3 py-1.5 md:py-2.5 rounded-lg text-[11px] md:text-sm font-semibold text-slate-600 hover:bg-slate-100 transition">
+      <button type="button" data-tab="pengguna" title="Pengguna" class="tab-btn admin-only hidden flex flex-col md:flex-row items-center justify-center md:justify-start gap-0.5 md:gap-3 px-1 md:px-3 py-1.5 md:py-2.5 rounded-lg text-[11px] leading-tight md:text-sm font-semibold text-slate-600 hover:bg-slate-100 transition">
         <svg class="h-5 w-5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c0-3.5 2.9-5.5 6.5-5.5s6.5 2 6.5 5.5M16 5a3.5 3.5 0 0 1 0 6.5M18.5 14.8c1.9.8 3 2.5 3 5.2"/></svg><span class="nav-label">Pengguna</span>
+      </button>
+      <button type="button" data-tab="hak" title="Hak Akses" class="tab-btn admin-only hidden flex flex-col md:flex-row items-center justify-center md:justify-start gap-0.5 md:gap-3 px-1 md:px-3 py-1.5 md:py-2.5 rounded-lg text-[11px] leading-tight md:text-sm font-semibold text-slate-600 hover:bg-slate-100 transition">
+        <svg class="h-5 w-5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l7.5 3v5.5c0 4.5-3.2 7.8-7.5 9.5-4.3-1.7-7.5-5-7.5-9.5V6z"/><path d="M8.8 12l2.3 2.3 4.2-4.4"/></svg><span class="nav-label">Hak Akses</span>
       </button>
     </nav>
     <div class="hidden md:block shrink-0 p-3 border-t border-slate-200 space-y-1">
@@ -205,7 +210,7 @@
           </div>
           <div class="flex gap-2">
             <button type="button" id="btn-visit-refresh" class="px-3 py-2 rounded-lg border border-slate-300 text-xs font-semibold hover:bg-slate-50 transition">Muat ulang</button>
-            <button type="button" id="btn-visit-arrive" class="px-3.5 py-2 rounded-lg bg-nbc-green text-white text-xs font-bold hover:bg-nbc-dark transition">+ Pasien Datang</button>
+            <button type="button" id="btn-visit-arrive" data-hak="antrean" class="px-3.5 py-2 rounded-lg bg-nbc-green text-white text-xs font-bold hover:bg-nbc-dark transition">+ Pasien Datang</button>
           </div>
         </div>
         <p id="visit-message" class="hidden px-4 py-2 text-xs text-nbc-red bg-red-50 border-b border-red-100"></p>
@@ -218,8 +223,8 @@
           <p class="text-xs text-slate-500 mt-0.5">Catat kunjungan TCM/Thibun Nabawi atau daftarkan pasien baru.</p>
         </div>
         <div class="flex flex-wrap gap-2">
-          <button type="button" id="btn-quick-new-patient" class="px-3.5 py-2 rounded-lg border border-nbc-green text-nbc-green text-xs font-bold hover:bg-green-50 transition">+ Pasien Baru</button>
-          <button type="button" id="btn-quick-new-record" class="px-3.5 py-2 rounded-lg bg-nbc-green text-white text-xs font-bold hover:bg-nbc-dark transition">+ Input Rekam Medis</button>
+          <button type="button" id="btn-quick-new-patient" data-hak="pasien" class="px-3.5 py-2 rounded-lg border border-nbc-green text-nbc-green text-xs font-bold hover:bg-green-50 transition">+ Pasien Baru</button>
+          <button type="button" id="btn-quick-new-record" data-hak="rm_awal" class="px-3.5 py-2 rounded-lg bg-nbc-green text-white text-xs font-bold hover:bg-nbc-dark transition">+ Input Rekam Medis</button>
         </div>
       </div>
 
@@ -242,9 +247,11 @@
             <h2 id="rec-form-title" class="text-base sm:text-lg font-bold text-slate-900">Input Rekam Medis Pasien</h2>
             <p class="text-xs text-slate-500">Asesmen 4 Cara TCM (Wang, Wen, Wen, Qie) &amp; Thibun Nabawi</p>
           </div>
-          <button type="button" id="btn-modal-patient-inline" class="shrink-0 px-3 py-1.5 rounded-lg border border-nbc-green text-nbc-green text-xs font-bold hover:bg-green-50 transition">+ Pasien Baru</button>
+          <button type="button" id="btn-modal-patient-inline" data-hak="pasien" class="shrink-0 px-3 py-1.5 rounded-lg border border-nbc-green text-nbc-green text-xs font-bold hover:bg-green-50 transition">+ Pasien Baru</button>
         </div>
 
+        <fieldset data-rm-section="rm_awal" class="min-w-0 space-y-6">
+          <p class="rm-lock-note hidden text-xs font-semibold text-slate-600">🔒 Data awal hanya bisa dilihat oleh akun Anda.</p>
         <!-- Identitas Kunjungan -->
         <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
           <div class="sm:col-span-2 lg:col-span-2">
@@ -372,10 +379,12 @@
           <label for="rec-keluhan" class="block text-xs font-semibold text-slate-700 mb-1">Keluhan Utama &amp; Lama Keluhan *</label>
           <textarea id="rec-keluhan" rows="2" required placeholder="Contoh: Nyeri pinggang bawah menjalar ke kaki kanan sejak 2 minggu, mudah lelah..." class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-nbc-green"></textarea>
         </div>
+        </fieldset>
 
         <!-- Pemeriksaan 4 Cara TCM -->
-        <div class="rounded-xl bg-green-50/60 border border-green-200 p-4 space-y-4">
+        <fieldset data-rm-section="rm_tcm" class="min-w-0 rounded-xl bg-green-50/60 border border-green-200 p-4 space-y-4">
           <h3 class="text-sm font-bold text-nbc-dark">1. Pemeriksaan TCM (Si Zhen) &amp; Diferensiasi Sindrom</h3>
+          <p class="rm-lock-note hidden text-xs font-semibold text-slate-600">🔒 Bagian ini diisi oleh Terapis.</p>
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label for="rec-wang-lidah" class="block text-xs font-semibold text-slate-700 mb-1">Wang (Observasi Lidah &amp; Raut Muka)</label>
@@ -419,11 +428,12 @@
               </select>
             </div>
           </div>
-        </div>
+        </fieldset>
 
         <!-- Layanan & Rencana Terapi -->
-        <div class="rounded-xl bg-yellow-50/60 border border-yellow-200 p-4 space-y-4">
+        <fieldset data-rm-section="rm_tindakan" class="min-w-0 rounded-xl bg-yellow-50/60 border border-yellow-200 p-4 space-y-4">
           <h3 class="text-sm font-bold text-slate-900">2. Tindakan Terapi, Herbal &amp; Anjuran</h3>
+          <p class="rm-lock-note hidden text-xs font-semibold text-slate-600">🔒 Bagian ini diisi oleh Terapis.</p>
 
           <div>
             <span class="block text-xs font-semibold text-slate-700 mb-2">Layanan Diberikan (boleh pilih lebih dari satu)</span>
@@ -477,7 +487,7 @@
               <input id="rec-kontrol" type="date" class="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-nbc-green">
             </div>
           </div>
-        </div>
+        </fieldset>
 
         <!-- Opsi WhatsApp & Submit -->
         <div id="rec-save-bar" class="sticky bottom-16 md:bottom-0 z-10 -mx-4 sm:-mx-6 -mb-4 sm:-mb-6 px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3 bg-white border-t border-slate-200 rounded-b-xl shadow-[0_-4px_12px_rgba(0,0,0,0.05)]">
@@ -509,8 +519,8 @@
     <section id="tab-pasien" class="tab-panel hidden space-y-4">
       <div class="bg-white rounded-xl border border-slate-200 p-4 flex flex-col sm:flex-row gap-3">
         <input id="search-patients" type="search" placeholder="Cari nama, No. RM, atau nomor WhatsApp..." class="flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-nbc-green">
-        <button id="btn-open-import" type="button" class="admin-only hidden px-4 py-2 rounded-lg border border-nbc-green text-nbc-green text-sm font-bold hover:bg-green-50 transition">Import Pasien</button>
-        <button id="btn-open-patient-modal" type="button" class="px-4 py-2 rounded-lg bg-nbc-green text-white text-sm font-bold hover:bg-nbc-dark transition">+ Pasien Baru</button>
+        <button id="btn-open-import" data-hak="import_pasien" type="button" class="hidden px-4 py-2 rounded-lg border border-nbc-green text-nbc-green text-sm font-bold hover:bg-green-50 transition">Import Pasien</button>
+        <button id="btn-open-patient-modal" data-hak="pasien" type="button" class="px-4 py-2 rounded-lg bg-nbc-green text-white text-sm font-bold hover:bg-nbc-dark transition">+ Pasien Baru</button>
       </div>
       <p id="patients-note" class="hidden px-1 text-xs text-slate-500"></p>
       <div id="patients-list" class="grid grid-cols-1 md:grid-cols-2 gap-3">
@@ -523,13 +533,33 @@
       <div class="bg-white rounded-xl border border-slate-200 p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div>
           <h2 class="font-bold text-slate-900">Kelola Pengguna</h2>
-          <p class="text-xs text-slate-500">Akun admin &amp; terapis. Akun nonaktif tidak bisa masuk dan tidak muncul di daftar terapis.</p>
+          <p class="text-xs text-slate-500">Akun Administrator, Admin &amp; Terapis. Akun nonaktif tidak bisa masuk dan tidak muncul di daftar terapis.</p>
         </div>
         <button id="btn-add-user" type="button" class="px-4 py-2 rounded-lg bg-nbc-green text-white text-sm font-bold hover:bg-nbc-dark transition">+ Pengguna Baru</button>
       </div>
       <div id="users-list" class="grid grid-cols-1 md:grid-cols-2 gap-3">
         <p class="md:col-span-2 bg-white rounded-xl border border-slate-200 p-6 text-center text-sm text-slate-400">Memuat daftar pengguna...</p>
       </div>
+    </section>
+
+    <!-- TAB: HAK AKSES (khusus Administrator) -->
+    <section id="tab-hak" class="tab-panel hidden space-y-4">
+      <form id="form-access" class="bg-white rounded-xl border border-slate-200 p-4 sm:p-5 space-y-4 max-w-2xl">
+        <div>
+          <h2 class="font-bold text-slate-900">Hak Akses Pengguna</h2>
+          <p class="text-xs text-slate-500">Atur apa saja yang boleh dilakukan setiap akun.</p>
+        </div>
+        <div>
+          <label for="access-user" class="block text-xs font-semibold text-slate-700 mb-1">Pilih Akun</label>
+          <select id="access-user" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-nbc-green"></select>
+        </div>
+        <p id="access-note" class="text-xs text-slate-600">Memuat daftar pengguna...</p>
+        <div id="access-list" class="grid grid-cols-1 sm:grid-cols-2 gap-2"></div>
+        <div class="flex flex-wrap justify-end gap-2 pt-3 border-t border-slate-100">
+          <button id="btn-access-default" type="button" class="px-4 py-2 rounded-lg border border-slate-300 text-slate-700 text-xs font-semibold hover:bg-slate-50 disabled:opacity-60">Kembalikan ke Bawaan</button>
+          <button id="btn-access-save" type="submit" class="px-5 py-2 rounded-lg bg-nbc-green hover:bg-nbc-dark disabled:opacity-60 text-white text-xs font-bold">Simpan Hak Akses</button>
+        </div>
+      </form>
     </section>
 
   </main>
@@ -578,7 +608,7 @@
         <div id="arrive-results" class="max-h-80 overflow-y-auto divide-y divide-slate-100 rounded-lg border border-slate-200 text-sm"></div>
         <div class="flex items-center justify-between gap-2 pt-2 border-t border-slate-100">
           <p class="text-xs text-slate-500">Belum terdaftar?</p>
-          <button id="btn-arrive-new-patient" type="button" class="px-4 py-2 rounded-lg border border-nbc-green text-nbc-green text-xs font-bold hover:bg-green-50">+ Pasien Baru</button>
+          <button id="btn-arrive-new-patient" data-hak="pasien" type="button" class="px-4 py-2 rounded-lg border border-nbc-green text-nbc-green text-xs font-bold hover:bg-green-50">+ Pasien Baru</button>
         </div>
       </div>
     </div>
@@ -612,7 +642,7 @@
         <h3 id="modal-user-title" class="font-bold text-sm sm:text-base">Pengguna Baru</h3>
         <button type="button" data-close-modal="modal-user" class="text-white/80 hover:text-white text-xl leading-none">&times;</button>
       </div>
-      <form id="form-user" class="p-5 space-y-3.5">
+      <form id="form-user" class="p-5 space-y-3.5 max-h-[80vh] overflow-y-auto">
         <div>
           <label for="user-nama" class="block text-xs font-semibold text-slate-700 mb-1">Nama Lengkap *</label>
           <input id="user-nama" type="text" required class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-nbc-green">
@@ -630,11 +660,13 @@
         </div>
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
-            <label for="user-role" class="block text-xs font-semibold text-slate-700 mb-1">Peran</label>
+            <label for="user-role" class="block text-xs font-semibold text-slate-700 mb-1">Level Akun</label>
             <select id="user-role" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-nbc-green">
               <option value="terapis">Terapis</option>
               <option value="admin">Admin</option>
+              <option value="administrator">Administrator</option>
             </select>
+            <p class="mt-1 text-[11px] text-slate-500">Ganti level mengembalikan hak akses ke bawaan level itu.</p>
           </div>
           <div>
             <label for="user-jenis" class="block text-xs font-semibold text-slate-700 mb-1">Jenis</label>
@@ -754,6 +786,6 @@
   <!-- Toast -->
   <div id="toast" class="fixed top-16 right-4 z-50 hidden max-w-sm rounded-xl px-4 py-3 text-xs sm:text-sm font-semibold shadow-lg text-white no-print"></div>
 
-  <script src="./app.js?v=22d906e4"></script>
+  <script src="./app.js?v=6fc5a01f"></script>
 </body>
 </html>

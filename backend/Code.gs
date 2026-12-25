@@ -30,8 +30,40 @@ const LAB_GULA_JENIS = ['sewaktu', 'puasa', '2jpp'];
 
 const USER_HEADERS = [
   'id', 'created_at', 'nama', 'username', 'pin_salt', 'pin_hash',
-  'role', 'jenis', 'no_wa', 'tampil_terapis', 'aktif'
+  'role', 'jenis', 'no_wa', 'tampil_terapis', 'aktif', 'hak_akses'
 ];
+
+// Level akun & hak akses. Daftar ini harus sama dengan app.js (dijaga tests/access.test.js).
+// Administrator selalu punya semua hak dan satu-satunya yang mengelola pengguna.
+const ROLES = ['administrator', 'admin', 'terapis'];
+const HAK = {
+  pasien: 'Daftar dan edit pasien',
+  import_pasien: 'Import pasien dari Excel',
+  antrean: 'Atur antrean',
+  hapus_antrean: 'Hapus antrean',
+  rm_awal: 'RM: data awal',
+  rm_tcm: 'RM: Pemeriksaan TCM',
+  rm_tindakan: 'RM: Tindakan Terapi',
+  kirim_wa: 'Kirim WhatsApp',
+  hapus_rm: 'Hapus rekam medis'
+};
+const HAK_BAWAAN = {
+  admin: ['pasien', 'import_pasien', 'antrean', 'hapus_antrean', 'rm_awal', 'kirim_wa', 'hapus_rm'],
+  terapis: ['pasien', 'antrean', 'rm_awal', 'rm_tcm', 'rm_tindakan', 'kirim_wa']
+};
+// Tidak bisa dibuka untuk level tersebut
+const HAK_TERKUNCI = { admin: ['rm_tcm', 'rm_tindakan'], terapis: [] };
+// Hak yang wajib dimiliki per aksi POST (RM diperiksa per bagian di handler-nya)
+const ACTION_HAK = {
+  create_patient: 'pasien', update_patient: 'pasien', import_patients: 'import_pasien',
+  create_visit: 'antrean', move_visit: 'antrean', delete_visit: 'hapus_antrean',
+  create_record: 'rm_awal', delete_record: 'hapus_rm', notify_wa: 'kirim_wa'
+};
+// Kolom RM per bagian; kolom lain termasuk data awal
+const RM_SECTIONS = {
+  rm_tcm: ['tcm_wang_lidah', 'tcm_wen_suara', 'tcm_wen_tanya', 'tcm_qie_nadi', 'tcm_diferensiasi_sindrom', 'thibun_mizaj', 'prognosis'],
+  rm_tindakan: ['layanan', 'titik_terapi', 'resep_herbal', 'anjuran_edukasi', 'jadwal_kontrol']
+};
 const SESSION_DAYS = 7;
 
 // Antrean kunjungan harian (sheet Kunjungan)
@@ -80,10 +112,55 @@ function hashPin_(pin, salt) {
 function listUsersRaw_() {
   return sheetToObjects_('Pengguna', USER_HEADERS).map(u => Object.assign(u, {
     username: normUsername_(u.username),
-    role: u.role === 'admin' ? 'admin' : 'terapis',
+    role: storedRole_(u),
     tampil_terapis: toBool_(u.tampil_terapis),
     aktif: toBool_(u.aktif)
   }));
+}
+
+// Sebelum ada level Administrator, 'admin' berarti akses penuh. Baris lama itu dikenali
+// dari hak_akses yang kosong; akun Admin baru selalu punya hak_akses berawalan "v1:".
+function storedRole_(u) {
+  if (u.role === 'admin') return String(u.hak_akses || '').trim() ? 'admin' : 'administrator';
+  return u.role === 'administrator' ? 'administrator' : 'terapis';
+}
+
+function cleanHak_(list, role) {
+  return Object.keys(HAK).filter(h => list.indexOf(h) >= 0 && HAK_TERKUNCI[role].indexOf(h) < 0);
+}
+
+function packHak_(list, role) {
+  return role === 'administrator' ? '' : `v1:${cleanHak_(list, role).join(',')}`;
+}
+
+// Hak yang berlaku untuk pengguna (role sudah dinormalkan)
+function hakOf_(u) {
+  if (u.role === 'administrator') return Object.keys(HAK);
+  const raw = String(u.hak_akses || '').trim();
+  return cleanHak_(raw ? raw.replace(/^v1:/, '').split(',') : HAK_BAWAAN[u.role], u.role);
+}
+
+function hasHak_(user, hak) {
+  return user.hak.indexOf(hak) >= 0;
+}
+
+// Boleh mengisi TCM atau Tindakan, jadi RM-nya dianggap sudah melewati konsultasi
+function isClinical_(user) {
+  return hasHak_(user, 'rm_tcm') || hasHak_(user, 'rm_tindakan');
+}
+
+function noHakError_(hak) {
+  return jsonResponse_({ ok: false, code: 'FORBIDDEN', error: `Akun Anda tidak punya hak "${HAK[hak]}". Hubungi Administrator.` });
+}
+
+// Hanya kolom RM yang boleh diisi pengguna ini
+function allowedRecordFields_(fields, user) {
+  const out = {};
+  Object.keys(fields).forEach(f => {
+    const section = Object.keys(RM_SECTIONS).find(s => RM_SECTIONS[s].indexOf(f) >= 0) || 'rm_awal';
+    if (hasHak_(user, section)) out[f] = fields[f];
+  });
+  return out;
 }
 
 // Data pengguna yang aman dikirim ke frontend (tanpa pin_salt / pin_hash)
@@ -92,7 +169,8 @@ function publicUser_(u) {
     id: u.id,
     nama: String(u.nama || ''),
     username: u.username,
-    role: u.role === 'admin' ? 'admin' : 'terapis',
+    role: u.role,
+    hak: hakOf_(u),
     jenis: String(u.jenis || ''),
     no_wa: String(u.no_wa || ''),
     tampil_terapis: !!u.tampil_terapis,
@@ -102,7 +180,7 @@ function publicUser_(u) {
 
 // Token lama APP_API_TOKEN (masa peralihan) diperlakukan sebagai admin
 const LEGACY_ADMIN = {
-  id: 'legacy', nama: 'Admin (token lama)', username: '', role: 'admin',
+  id: 'legacy', nama: 'Admin (token lama)', username: '', role: 'administrator', hak: Object.keys(HAK),
   jenis: '', no_wa: '', tampil_terapis: false, aktif: true
 };
 
@@ -161,11 +239,11 @@ function authError_() {
 const USER_ADMIN_ACTIONS = ['create_user', 'update_user', 'reset_pin'];
 
 function legacyForbiddenError_() {
-  return jsonResponse_({ ok: false, code: 'FORBIDDEN', error: 'Token lama tidak boleh mengelola pengguna. Masuk dengan akun admin.' });
+  return jsonResponse_({ ok: false, code: 'FORBIDDEN', error: 'Token lama tidak boleh mengelola pengguna. Masuk dengan akun Administrator.' });
 }
 
 function forbiddenError_() {
-  return jsonResponse_({ ok: false, code: 'FORBIDDEN', error: 'Hanya admin yang boleh melakukan ini.' });
+  return jsonResponse_({ ok: false, code: 'FORBIDDEN', error: 'Hanya Administrator yang boleh melakukan ini.' });
 }
 
 // Diawali huruf agar Sheets tidak mengubahnya menjadi angka (mis. "007" → 7)
@@ -221,13 +299,14 @@ function clearLoginFail_(username) {
 }
 
 function countActiveAdmins_(users) {
-  return users.filter(u => u.role === 'admin' && u.aktif).length;
+  return users.filter(u => u.role === 'administrator' && u.aktif).length;
 }
 
 function handleCreateUser_(body) {
   const d = body.data || {};
   const users = listUsersRaw_();
-  const role = d.role === 'admin' ? 'admin' : 'terapis';
+  const role = d.role || 'terapis';
+  if (ROLES.indexOf(role) < 0) return jsonResponse_({ ok: false, error: 'Level akun tidak dikenali.' });
   const u = {
     id: Utilities.getUuid(),
     created_at: new Date().toISOString(),
@@ -237,7 +316,8 @@ function handleCreateUser_(body) {
     jenis: d.jenis === 'freelance' ? 'freelance' : 'tetap',
     no_wa: normalizePhone_(d.no_wa),
     tampil_terapis: d.tampil_terapis === undefined ? role === 'terapis' : toBool_(d.tampil_terapis),
-    aktif: true
+    aktif: true,
+    hak_akses: packHak_(HAK_BAWAAN[role] || [], role)
   };
   const err = validateUser_(u, users);
   if (err) return jsonResponse_({ ok: false, error: err });
@@ -259,7 +339,14 @@ function handleUpdateUser_(body) {
   const merged = Object.assign({}, current);
   if (d.nama !== undefined) merged.nama = String(d.nama).trim();
   if (d.username !== undefined) merged.username = normUsername_(d.username);
-  if (d.role !== undefined) merged.role = d.role === 'admin' ? 'admin' : 'terapis';
+  if (d.role !== undefined) {
+    if (ROLES.indexOf(d.role) < 0) return jsonResponse_({ ok: false, error: 'Level akun tidak dikenali.' });
+    merged.role = d.role;
+  }
+  // Hak dikirim dari menu Hak Akses; ganti level tanpa daftar hak → bawaan level baru
+  const hak = Array.isArray(d.hak) ? d.hak
+    : (merged.role !== current.role ? HAK_BAWAAN[merged.role] || [] : hakOf_(current));
+  merged.hak_akses = packHak_(hak, merged.role);
   if (d.jenis !== undefined) merged.jenis = d.jenis === 'freelance' ? 'freelance' : 'tetap';
   if (d.no_wa !== undefined) merged.no_wa = normalizePhone_(d.no_wa);
   if (d.tampil_terapis !== undefined) merged.tampil_terapis = toBool_(d.tampil_terapis);
@@ -269,7 +356,7 @@ function handleUpdateUser_(body) {
   if (err) return jsonResponse_({ ok: false, error: err });
   const after = users.map(u => (String(u.id) === String(merged.id) ? merged : u));
   if (countActiveAdmins_(after) === 0) {
-    return jsonResponse_({ ok: false, error: 'Harus ada minimal satu admin aktif.' });
+    return jsonResponse_({ ok: false, error: 'Harus ada minimal satu Administrator aktif.' });
   }
   formatUserSheet_();
   updateSheetRowById_('Pengguna', USER_HEADERS, merged.id, {
@@ -279,7 +366,8 @@ function handleUpdateUser_(body) {
     jenis: merged.jenis,
     no_wa: merged.no_wa,
     tampil_terapis: merged.tampil_terapis,
-    aktif: merged.aktif
+    aktif: merged.aktif,
+    hak_akses: merged.hak_akses
   });
   if (!merged.aktif) purgeSessions_(merged.id);
   return jsonResponse_({ ok: true, data: publicUser_(merged) });
@@ -333,7 +421,7 @@ function handleLogin_(body) {
         username: adminUser,
         pin_salt: salt,
         pin_hash: hashPin_(adminPin, salt),
-        role: 'admin',
+        role: 'administrator',
         jenis: 'tetap',
         no_wa: '',
         tampil_terapis: false,
@@ -572,17 +660,19 @@ function handleMoveVisit_(body, user) {
   return jsonResponse_({ ok: true, data: Object.assign(visit, fields) });
 }
 
-// RM yang dibuat dari antrean ditautkan ke kunjungannya. Pasien yang belum sampai
-// Tindakan Terapi dipindah ke sana (RM diisi saat konsultasi, lalu terapi).
-// Selesai tetap ditekan petugas setelah terapi.
-function linkVisitRecord_(visitId, recordId, user) {
+// RM yang dibuat dari antrean ditautkan ke kunjungannya. Bila pengisinya berhak atas
+// TCM/Tindakan, pasien pindah ke Tindakan Terapi; bila hanya data awal (Admin), pasien
+// ke Konsultasi menunggu dilengkapi Terapis. Selesai tetap ditekan petugas.
+function linkVisitRecord_(visitId, recordId, user, terapis) {
   const visit = listVisitsRaw_().find(v => String(v.id) === String(visitId));
   if (!visit) return false;
   const fields = { record_id: recordId, diubah_oleh: user.nama };
-  if (VISIT_STEPS.indexOf(visit.status) < VISIT_STEPS.indexOf('terapi')) {
+  if (!visit.terapis && terapis) fields.terapis = terapis;
+  const target = isClinical_(user) ? 'terapi' : 'konsultasi';
+  if (VISIT_STEPS.indexOf(visit.status) < VISIT_STEPS.indexOf(target)) {
     const now = new Date().toISOString();
-    fields.status = 'terapi';
-    fields.jam_terapi = now;
+    fields.status = target;
+    if (target === 'terapi') fields.jam_terapi = now;
     if (!visit.jam_konsultasi) fields.jam_konsultasi = now;
   }
   return updateSheetRowById_('Kunjungan', VISIT_HEADERS, visit.id, fields);
@@ -1021,7 +1111,7 @@ function doGet(e) {
       return jsonResponse_({ ok: true, data: terapis });
     }
     if (action === 'list_users') {
-      if (user.role !== 'admin') return forbiddenError_();
+      if (user.role !== 'administrator') return forbiddenError_();
       if (user.id === 'legacy') return legacyForbiddenError_();
       return jsonResponse_({ ok: true, data: listUsersRaw_().map(publicUser_) });
     }
@@ -1062,9 +1152,8 @@ function doPost(e) {
       return jsonResponse_({ ok: true });
     }
 
-    // Aksi khusus admin
-    const ADMIN_ACTIONS = ['create_user', 'update_user', 'reset_pin', 'delete_record', 'import_patients', 'delete_visit'];
-    if (ADMIN_ACTIONS.indexOf(action) >= 0 && user.role !== 'admin') return forbiddenError_();
+    if (USER_ADMIN_ACTIONS.indexOf(action) >= 0 && user.role !== 'administrator') return forbiddenError_();
+    if (ACTION_HAK[action] && !hasHak_(user, ACTION_HAK[action])) return noHakError_(ACTION_HAK[action]);
     if (USER_ADMIN_ACTIONS.indexOf(action) >= 0 && user.id === 'legacy') return legacyForbiddenError_();
     if (action === 'create_user') return handleCreateUser_(body);
     if (action === 'update_user') return handleUpdateUser_(body);
@@ -1119,7 +1208,11 @@ function doPost(e) {
       const row = Object.assign({
         id: Utilities.getUuid(),
         created_at: new Date().toISOString()
-      }, buildRecordFields_(d), { wa_terkirim: false });
+      }, allowedRecordFields_(buildRecordFields_(d), user), { wa_terkirim: false });
+      // Bagian yang tidak boleh diisi pengguna ini disimpan kosong
+      Object.keys(RM_SECTIONS).forEach(s => {
+        if (!hasHak_(user, s)) RM_SECTIONS[s].forEach(f => { row[f] = f === 'jadwal_kontrol' ? null : ''; });
+      });
 
       let saved = row;
       if (mode === 'supabase') {
@@ -1127,12 +1220,14 @@ function doPost(e) {
         saved = inserted[0];
       } else {
         appendObjectToSheet_('RekamMedis', RECORD_HEADERS, row);
-        if (body.visit_id) linkVisitRecord_(body.visit_id, row.id, user);
+        if (body.visit_id) linkVisitRecord_(body.visit_id, row.id, user, row.terapis);
       }
 
       let waResult = null;
       if (body.sendWa && body.waMessage) {
-        waResult = sendWhatsApp_(row.no_wa, body.waMessage);
+        waResult = hasHak_(user, 'kirim_wa')
+          ? sendWhatsApp_(row.no_wa, body.waMessage)
+          : { ok: false, error: 'Akun Anda tidak punya hak mengirim WhatsApp.' };
         if (waResult && waResult.ok) {
           if (mode === 'supabase') {
             supabaseRequest_(`medical_records?id=eq.${encodeURIComponent(saved.id)}`, 'PATCH', { wa_terkirim: true });
@@ -1187,12 +1282,14 @@ function doPost(e) {
     if (action === 'update_record') {
       const d = body.data || {};
       if (!body.id) return jsonResponse_({ ok: false, error: 'Parameter id wajib diisi.' });
-      if (!String(d.nama_pasien || '').trim() || !String(d.keluhan_utama || '').trim()) {
+      const canAwal = hasHak_(user, 'rm_awal');
+      if (!canAwal && !isClinical_(user)) return noHakError_('rm_awal');
+      if (canAwal && (!String(d.nama_pasien || '').trim() || !String(d.keluhan_utama || '').trim())) {
         return jsonResponse_({ ok: false, error: 'Nama pasien dan keluhan utama wajib diisi.' });
       }
-      const programError = programError_(d);
+      const programError = canAwal ? programError_(d) : '';
       if (programError) return jsonResponse_({ ok: false, error: programError });
-      const fields = buildRecordFields_(d);
+      const fields = allowedRecordFields_(buildRecordFields_(d), user);
       if (mode === 'supabase') {
         const updated = supabaseRequest_(`medical_records?id=eq.${encodeURIComponent(body.id)}`, 'PATCH', fields);
         if (!updated || !updated.length) return jsonResponse_({ ok: false, error: 'Data tidak ditemukan.' });
@@ -1200,6 +1297,11 @@ function doPost(e) {
       }
       if (!updateSheetRowById_('RekamMedis', RECORD_HEADERS, body.id, fields)) {
         return jsonResponse_({ ok: false, error: 'Data tidak ditemukan.' });
+      }
+      // "Lengkapi RM" dari antrean: hanya untuk RM yang memang tertaut ke kunjungan itu
+      if (body.visit_id && isClinical_(user)) {
+        const visit = listVisitsRaw_().find(v => String(v.id) === String(body.visit_id));
+        if (visit && String(visit.record_id) === String(body.id)) linkVisitRecord_(visit.id, body.id, user, fields.terapis);
       }
       return jsonResponse_({ ok: true, data: Object.assign({ id: body.id }, fields) });
     }

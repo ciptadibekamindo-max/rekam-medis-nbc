@@ -113,11 +113,11 @@ test('admin aktif terakhir tidak bisa dinonaktifkan atau diturunkan', () => {
   const { gas, admin } = setup();
   const off = gas.post({ action: 'update_user', token: admin, id: 'u-adm', data: { aktif: false } });
   assert.equal(off.ok, false);
-  assert.equal(off.error, 'Harus ada minimal satu admin aktif.');
+  assert.equal(off.error, 'Harus ada minimal satu Administrator aktif.');
   const demote = gas.post({ action: 'update_user', token: admin, id: 'u-adm', data: { role: 'terapis' } });
-  assert.equal(demote.error, 'Harus ada minimal satu admin aktif.');
+  assert.equal(demote.error, 'Harus ada minimal satu Administrator aktif.');
   // Setelah ada admin kedua, boleh
-  gas.post({ action: 'create_user', token: admin, data: newUser({ username: 'adm2', role: 'admin' }) });
+  gas.post({ action: 'create_user', token: admin, data: newUser({ username: 'adm2', role: 'administrator' }) });
   assert.equal(gas.post({ action: 'update_user', token: admin, id: 'u-adm', data: { role: 'terapis' } }).ok, true);
 });
 
@@ -148,7 +148,7 @@ test('token lama tidak boleh mengelola pengguna, tapi tetap boleh hapus RM', () 
   const gas = withUsers(g => [userRow(g)]);
   const c = gas.post({ action: 'create_user', token: 't', data: newUser({ role: 'admin' }) });
   assert.equal(c.code, 'FORBIDDEN');
-  assert.equal(c.error, 'Token lama tidak boleh mengelola pengguna. Masuk dengan akun admin.');
+  assert.equal(c.error, 'Token lama tidak boleh mengelola pengguna. Masuk dengan akun Administrator.');
   assert.equal(gas.get({ action: 'list_users', token: 't' }).code, 'FORBIDDEN');
   assert.equal(gas.post({ action: 'update_user', token: 't', id: 'u-ter', data: { role: 'admin' } }).code, 'FORBIDDEN');
   assert.equal(gas.post({ action: 'reset_pin', token: 't', id: 'u-ter', pin: '123456' }).code, 'FORBIDDEN');

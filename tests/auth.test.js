@@ -10,7 +10,7 @@ test('admin pertama dibuat dari ADMIN_USERNAME/ADMIN_PIN saat belum ada pengguna
   assert.equal(res.ok, true, res.error);
   assert.ok(res.data.token && res.data.token.length >= 32);
   assert.equal(res.data.user.username, 'admin');
-  assert.equal(res.data.user.role, 'admin');
+  assert.equal(res.data.user.role, 'administrator');
   assert.equal('pin_hash' in res.data.user, false);
   assert.equal('pin_salt' in res.data.user, false);
   const sheet = gas.sheet('Pengguna');
@@ -80,7 +80,7 @@ test('token lama APP_API_TOKEN tetap diterima sebagai admin', () => {
   const gas = loadGas();
   assert.equal(gas.get({ action: 'dashboard', token: 't' }).ok, true);
   const me = gas.get({ action: 'me', token: 't' });
-  assert.equal(me.data.role, 'admin');
+  assert.equal(me.data.role, 'administrator');
 });
 
 test('logout menghapus sesi', () => {
