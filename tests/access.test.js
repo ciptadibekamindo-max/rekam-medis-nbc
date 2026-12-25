@@ -155,3 +155,34 @@ test('app.js: daftar hak, bawaan & kunci sama dengan server; can() mengikuti hak
   assert.equal(as({ role: 'admin', hak: ['pasien'] })('rm_tcm'), false);
   assert.equal(as({ role: 'terapis', hak: ['rm_tcm'] })('rm_tcm'), true);
 });
+
+test('tombol Selesai: hanya yang berhak Tindakan Terapi (Terapis/Administrator), Admin ditolak', () => {
+  const s = setup();
+  const p = s.gas.post({ action: 'create_patient', token: s.adm, data: PATIENT }).data;
+  const v = s.gas.post({ action: 'create_visit', token: s.adm, patient_id: p.id }).data;
+  const move = (token, from, to) => s.gas.post({ action: 'move_visit', token, id: v.id, from, to });
+  assert.equal(move(s.adm, 'registrasi', 'konsultasi').ok, true);
+  assert.equal(move(s.adm, 'konsultasi', 'terapi').ok, true);
+  const no = move(s.adm, 'terapi', 'selesai');
+  assert.equal(no.code, 'FORBIDDEN');
+  assert.match(no.error, /Terapis/);
+  assert.equal(rows(s.gas, 'Kunjungan')[0].status, 'terapi');
+  assert.equal(move(s.ter, 'terapi', 'selesai').ok, true);
+  assert.equal(move(s.own, 'selesai', 'terapi').ok, true);
+  assert.equal(move(s.own, 'terapi', 'selesai').ok, true);
+});
+
+test('app.js: kartu antrean menampilkan tombol Selesai hanya untuk Terapis/Administrator', () => {
+  const app = { console, document: { addEventListener() {} }, localStorage: { getItem: () => null, setItem() {} } };
+  vm.createContext(app);
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8') + '\n;globalThis.__x = { state, HAK_BAWAAN };', app);
+  const card = (role, status) => {
+    app.__x.state.user = { role, hak: app.__x.HAK_BAWAAN[role] || [] };
+    return app.renderVisitCard({ id: 'v1', status, nama_pasien: 'Siti', no_rm: '000001', jam_registrasi: '2026-12-25T01:00:00.000Z' });
+  };
+  assert.ok(!card('admin', 'terapi').includes('data-to="selesai"'));
+  assert.ok(card('admin', 'terapi').includes('data-to="konsultasi"'));
+  assert.ok(card('admin', 'konsultasi').includes('data-to="terapi"'));
+  assert.ok(card('terapis', 'terapi').includes('data-to="selesai"'));
+  assert.ok(card('administrator', 'terapi').includes('data-to="selesai"'));
+});

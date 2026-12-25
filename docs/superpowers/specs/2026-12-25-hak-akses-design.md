@@ -24,4 +24,5 @@ Administrator selalu punya semua hak. Kelola pengguna dan hak akses hanya untuk 
 - Data: kolom `hak_akses` di sheet `Pengguna` (`v1:` + daftar hak). Baris lama `role=admin` dengan `hak_akses` kosong dibaca sebagai Administrator, jadi tidak ada yang terkunci.
 - Ganti level tanpa mengirim hak → hak kembali ke bawaan level baru.
 - Alur: RM dari antrean oleh akun tanpa hak TCM/Tindakan → pasien ke Konsultasi. Terapis menekan "Lengkapi RM" → pasien ke Tindakan Terapi.
+- Tombol Selesai (Tindakan Terapi → Selesai) hanya untuk pemilik hak `rm_tindakan`: Terapis dan Administrator, bukan Admin.
 - Token lama `APP_API_TOKEN` tetap berhak penuh atas data, tetapi tidak bisa mengelola pengguna.

@@ -641,6 +641,10 @@ function handleCreateVisit_(body, user) {
 }
 
 function handleMoveVisit_(body, user) {
+  // Terapi hanya boleh dinyatakan selesai oleh yang mengerjakannya
+  if (body.to === 'selesai' && !hasHak_(user, 'rm_tindakan')) {
+    return jsonResponse_({ ok: false, code: 'FORBIDDEN', error: 'Hanya Terapis yang boleh menekan Selesai.' });
+  }
   const visit = listVisitsRaw_().find(v => String(v.id) === String(body.id));
   if (!body.id || !visit) return jsonResponse_({ ok: false, error: 'Kunjungan tidak ditemukan.' });
   const from = VISIT_STEPS.indexOf(body.from);
