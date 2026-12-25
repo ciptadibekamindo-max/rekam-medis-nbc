@@ -31,8 +31,8 @@
 `id`, `created_at`, `nama`, `username` (unik, huruf kecil), `pin_salt`, `pin_hash` (`sha256:<hex>`, PIN asli tidak disimpan), `role` (`administrator`/`admin`/`terapis`), `jenis` (`tetap`/`freelance`), `no_wa`, `tampil_terapis` (muncul di dropdown terapis), `aktif`, `hak_akses` (`v1:` + daftar hak dipisah koma: `pasien`, `import_pasien`, `antrean`, `hapus_antrean`, `rm_awal`, `rm_tcm`, `rm_tindakan`, `kirim_wa`, `hapus_rm`; kosong = bawaan level). Baris lama `role=admin` dengan `hak_akses` kosong dibaca sebagai Administrator.
 
 ### Antrean kunjungan (Sheet: `Kunjungan`, hanya mode Google Sheets)
-`id`, `created_at`, `tanggal` (teks `yyyy-MM-dd` WIB), `patient_id`, `no_rm` (teks), `nama_pasien`, `status` (`registrasi` → `konsultasi` → `terapi` → `selesai`), `terapis`, `record_id`, `jam_registrasi`, `jam_konsultasi`, `jam_terapi`, `jam_selesai`, `diubah_oleh` (nama petugas terakhir).
-- Satu baris per kedatangan. Dashboard hanya menampilkan kunjungan hari ini; data hari sebelumnya tetap tersimpan.
+`id`, `created_at`, `tanggal` (teks `yyyy-MM-dd` WIB), `patient_id`, `no_rm` (teks), `nama_pasien`, `status` (`registrasi` → `konsultasi` → `terapi` → `selesai`), `terapis`, `record_id`, `jam_registrasi`, `jam_konsultasi`, `jam_terapi`, `jam_selesai`, `diubah_oleh` (nama petugas terakhir), `oleh_registrasi` (akun yang mendaftarkan, tidak pernah berubah), `oleh_selesai` (akun yang menekan Selesai; dikosongkan bila mundur dari `selesai`).
+- Satu baris per kedatangan. Dashboard menampilkan antrean hari ini; pilihan **Tanggal** membuka riwayat hari sebelumnya (hanya lihat + Lihat RM) berisi jam dan petugas tiap tahap. Kunjungan sebelum kolom `oleh_*` ada ditulis "tidak tercatat".
 
 ## 4. Kontrak Endpoint REST API (`Code.gs`)
 - Semua aksi selain `ping` dan `login` wajib mengirim `token` sesi. Token tidak valid/kedaluwarsa → `{ ok: false, code: "AUTH" }`; aksi tanpa hak akses → `{ ok: false, code: "FORBIDDEN" }`. Kolom RM di bagian yang tidak berhak diabaikan saat simpan (nilai lama tidak berubah).

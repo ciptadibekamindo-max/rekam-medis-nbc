@@ -28,6 +28,9 @@ const state = {
   editingPatientId: null,
   visits: [],
   visitSeq: 0,
+  visitDate: '',            // tanggal riwayat antrean yang dibuka ('' = hari ini)
+  visitHistory: [],
+  visitHistorySeq: 0,
   visitBusy: false,
   pendingVisitMove: null,
   oldLayanan: '',           // layanan RM lama yang belum punya terapis per tindakan
@@ -178,8 +181,7 @@ function wipeUserData() {
   state.visitAfterPatient = false;
   state.pendingVisitMove = null;
   state.arrivePatients = [];
-  setVisitMessage('');
-  renderVisits();
+  showVisitsToday();
   resetRecordForm(); // isian milik pengguna sebelumnya tidak terbawa ke akun berikutnya
   renderDashboard();
   renderPatients();
@@ -451,6 +453,20 @@ function formatTimeId(value) {
   return d.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'Asia/Jakarta' });
 }
 
+// Baris petugas per tahap untuk riwayat antrean. Hanya tahap yang sudah dilalui;
+// kunjungan sebelum fitur ini ada tidak menyimpan petugas registrasi & selesai.
+function visitTimeline(v) {
+  const unknown = 'tidak tercatat';
+  const lines = [{ jam: formatTimeId(v.jam_registrasi || v.created_at), tahap: 'Registrasi', oleh: v.oleh_registrasi || unknown }];
+  if (v.jam_konsultasi) lines.push({ jam: formatTimeId(v.jam_konsultasi), tahap: 'Konsultasi', oleh: v.terapis || 'belum ditentukan' });
+  if (v.jam_terapi) {
+    const tindakan = (v.tindakan || []).map(t => (t.terapis ? `${t.jenis} (${t.terapis})` : t.jenis)).join(', ');
+    lines.push({ jam: formatTimeId(v.jam_terapi), tahap: 'Tindakan', oleh: tindakan || 'belum diisi' });
+  }
+  if (v.status === 'selesai') lines.push({ jam: formatTimeId(v.jam_selesai), tahap: 'Selesai', oleh: v.oleh_selesai || unknown });
+  return lines;
+}
+
 // Antrean disegarkan otomatis hanya bila ada yang melihatnya dan tidak ada aksi berjalan
 function shouldPollVisits({ loggedIn, visible, tab, busy }) {
   return !!(loggedIn && visible && tab === 'dashboard' && !busy);
@@ -706,6 +722,7 @@ async function refreshAll(searchRec = '', searchPat = '') {
     renderPatients();
     renderRecords();
     $('visit-section').classList.toggle('hidden', !visitsEnabled());
+    renderVisitMode();
     await loadVisits();
   } catch (err) {
     updateConnectionBadge(false);
@@ -1622,7 +1639,7 @@ function currentTab() {
 }
 
 function findVisit(id) {
-  return state.visits.find(v => String(v.id) === String(id));
+  return (state.visitDate ? state.visitHistory : state.visits).find(v => String(v.id) === String(id));
 }
 
 function setVisitMessage(msg) {
@@ -1635,8 +1652,11 @@ function renderVisitCard(v) {
   const { prev, next } = visitNeighbors(v.status);
   const id = escapeHtml(v.id);
   const info = [v.no_rm, `datang ${formatTimeId(v.jam_registrasi || v.created_at)}`].filter(Boolean);
-  const petugas = [v.terapis ? `Konsultasi: ${v.terapis}` : '',
-    ...(v.tindakan || []).map(t => `${t.jenis}${t.terapis ? `: ${t.terapis}` : ''}`)].filter(Boolean);
+  const petugas = [v.oleh_registrasi ? `Registrasi: ${v.oleh_registrasi}` : '',
+    v.terapis ? `Konsultasi: ${v.terapis}` : '',
+    ...(v.tindakan || []).map(t => `${t.jenis}${t.terapis ? `: ${t.terapis}` : ''}`),
+    v.status === 'selesai' && v.oleh_selesai ? `Selesai: ${[v.oleh_selesai, formatTimeId(v.jam_selesai)].filter(Boolean).join(', ')}` : ''
+  ].filter(Boolean);
   const btnBase = 'px-2 py-1 rounded-md text-[11px] font-semibold transition';
   const buttons = [];
   // Level Admin hanya bisa memajukan antrean (dijaga juga di server)
@@ -1675,6 +1695,75 @@ function renderVisits() {
     </div>`).join('');
 }
 
+// ---- Riwayat antrean per tanggal (hanya untuk dilihat) ----
+function renderVisitHistoryItem(v) {
+  return `
+    <div class="rounded-lg border border-slate-200 bg-white p-3 space-y-1.5">
+      <div class="flex items-start justify-between gap-2">
+        <p class="font-semibold text-sm text-slate-900 min-w-0 break-words">${escapeHtml(v.nama_pasien)} <span class="font-normal text-slate-500">• ${escapeHtml(v.no_rm)}</span></p>
+        <span class="shrink-0 px-2 py-0.5 rounded-full text-[11px] font-semibold ${v.status === 'selesai' ? 'bg-green-50 text-nbc-green' : 'bg-yellow-50 text-yellow-900'}">${escapeHtml(VISIT_LABEL[v.status] || v.status)}</span>
+      </div>
+      ${visitTimeline(v).map(l => `<p class="text-xs text-slate-600 flex gap-2"><span class="w-10 shrink-0 text-slate-400">${escapeHtml(l.jam || '-')}</span><span class="w-20 shrink-0">${escapeHtml(l.tahap)}</span><span class="min-w-0 break-words font-medium text-slate-800">${escapeHtml(l.oleh)}</span></p>`).join('')}
+      ${v.record_id ? `<button type="button" data-action="visit-view-record" data-id="${escapeHtml(v.id)}" class="px-2 py-1 rounded-md text-[11px] font-semibold transition border border-nbc-green text-nbc-green hover:bg-green-50">Lihat RM</button>` : ''}
+    </div>`;
+}
+
+// Papan hari ini atau daftar riwayat, sesuai state.visitDate
+function renderVisitMode() {
+  const past = !!state.visitDate;
+  $('visit-title').textContent = past ? 'Riwayat Antrean' : 'Antrean Hari Ini';
+  $('visit-board').classList.toggle('hidden', past);
+  $('visit-history').classList.toggle('hidden', !past);
+  $('btn-visit-today').classList.toggle('hidden', !past);
+  $('visit-date').max = todayISO();
+  $('visit-date').value = state.visitDate || todayISO();
+}
+
+function showVisitsToday() {
+  state.visitDate = '';
+  state.visitHistory = [];
+  state.visitHistorySeq += 1; // jawaban riwayat yang masih di jalan diabaikan
+  $('visit-history').innerHTML = '';
+  $('visit-updated').textContent = 'Diperbarui otomatis tiap 30 detik.';
+  setVisitMessage('');
+  renderVisitMode();
+  renderVisits();
+}
+
+async function loadVisitHistory() {
+  const seq = ++state.visitHistorySeq;
+  const tanggal = state.visitDate;
+  state.visitHistory = [];
+  setVisitMessage('');
+  $('visit-updated').textContent = 'Memuat riwayat...';
+  $('visit-history').innerHTML = '';
+  try {
+    const res = await apiGet({ action: 'list_visits', tanggal });
+    if (seq !== state.visitHistorySeq || !state.user) return;
+    if (!res.ok) throw new Error(res.error || 'Gagal memuat riwayat antrean.');
+    state.visitHistory = res.data || [];
+    $('visit-updated').textContent = `${formatDateId(tanggal)} • ${state.visitHistory.length} pasien`;
+    $('visit-history').innerHTML = state.visitHistory.map(renderVisitHistoryItem).join('') ||
+      '<p class="text-xs text-slate-400 text-center py-4 lg:col-span-2">Tidak ada antrean pada tanggal ini.</p>';
+  } catch (err) {
+    if (seq !== state.visitHistorySeq) return;
+    $('visit-updated').textContent = formatDateId(tanggal);
+    setVisitMessage(err.message);
+  }
+}
+
+function handleVisitDateChange(value) {
+  // Kosong / tahun belum selesai diketik: tunggu tanggal lengkap
+  if (!/^2\d{3}-\d{2}-\d{2}$/.test(value)) return undefined;
+  if (value >= todayISO()) {
+    showVisitsToday();
+    return loadVisits({ silent: true });
+  }
+  state.visitDate = value;
+  renderVisitMode();
+  return loadVisitHistory();
+}
+
 // silent: dipakai polling, galat tidak memunculkan toast berulang
 function visitsEnabled() {
   return !!(state.dashboard && state.dashboard.dbMode === 'sheets');
@@ -1689,12 +1778,13 @@ async function loadVisits({ silent = false } = {}) {
     if (seq !== state.visitSeq || state.visitBusy || !state.user) return;
     if (!res.ok) throw new Error(res.error || 'Gagal memuat antrean.');
     state.visits = res.data || [];
+    renderArriveResults();
+    if (state.visitDate) return; // sedang membuka riwayat: tampilannya tidak disentuh
     setVisitMessage('');
     $('visit-updated').textContent = `Diperbarui ${formatTimeId(new Date().toISOString())} • otomatis tiap 30 detik.`;
     renderVisits();
-    renderArriveResults();
   } catch (err) {
-    if (seq !== state.visitSeq) return;
+    if (seq !== state.visitSeq || state.visitDate) return;
     setVisitMessage(err.message);
     if (!silent) showToast(err.message, 'error');
   }
@@ -1720,7 +1810,7 @@ function createVisit(patientId, btn) {
     const res = await apiPost({ action: 'create_visit', patient_id: patientId });
     if (!res.ok) throw new Error(res.error || 'Gagal memasukkan pasien ke antrean.');
     state.visits.push(res.data);
-    renderVisits();
+    showVisitsToday();
     closeModal('modal-visit-arrive');
     switchTab('dashboard');
     showToast(`${res.data.nama_pasien} masuk antrean (Registrasi).`);
@@ -2411,6 +2501,13 @@ document.addEventListener('DOMContentLoaded', () => {
   $('btn-visit-refresh').addEventListener('click', (e) => {
     const btn = e.currentTarget;
     setLoadingButton(btn, true, 'Memuat...');
+    (state.visitDate ? loadVisitHistory() : loadVisits()).finally(() => setLoadingButton(btn, false));
+  });
+  $('visit-date').addEventListener('change', (e) => handleVisitDateChange(e.currentTarget.value));
+  $('btn-visit-today').addEventListener('click', (e) => {
+    const btn = e.currentTarget;
+    setLoadingButton(btn, true, 'Memuat...');
+    showVisitsToday();
     loadVisits().finally(() => setLoadingButton(btn, false));
   });
   $('btn-arrive-new-patient').addEventListener('click', () => {

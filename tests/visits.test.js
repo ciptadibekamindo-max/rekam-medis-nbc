@@ -4,7 +4,8 @@ const { userRow, withUsers, login, rowObj } = require('./user-helpers');
 
 const PATIENT_HEADERS = ['id', 'no_rm', 'created_at', 'nama', 'no_wa', 'jenis_kelamin', 'tgl_lahir', 'alamat', 'riwayat_alergi'];
 const VISIT_HEADERS = ['id', 'created_at', 'tanggal', 'patient_id', 'no_rm', 'nama_pasien', 'status', 'terapis',
-  'record_id', 'jam_registrasi', 'jam_konsultasi', 'jam_terapi', 'jam_selesai', 'diubah_oleh'];
+  'record_id', 'jam_registrasi', 'jam_konsultasi', 'jam_terapi', 'jam_selesai', 'diubah_oleh',
+  'oleh_registrasi', 'oleh_selesai'];
 
 // Sama dengan Utilities.formatDate tiruan di harness
 const today = () => new Date().toISOString().slice(0, 10);
@@ -96,6 +97,36 @@ test('move_visit maju mengisi jam tahap & terapis; mundur mengosongkan jam tahap
   assert.equal(row.status, 'registrasi');
   assert.equal(row.jam_konsultasi, '');
   assert.equal(row.diubah_oleh, 'Admin (token lama)');
+});
+
+test('petugas registrasi tidak pernah tertimpa; petugas selesai dicatat dan dikosongkan bila mundur', () => {
+  const { gas, terapis } = setup();
+  const v = create(gas, 'p1').data; // didaftarkan "Admin (token lama)"
+  assert.deepEqual([v.oleh_registrasi, v.oleh_selesai], ['Admin (token lama)', '']);
+  move(gas, v.id, 'registrasi', 'konsultasi', {}, terapis);
+  move(gas, v.id, 'konsultasi', 'registrasi', {}, terapis);
+  move(gas, v.id, 'registrasi', 'konsultasi', {}, terapis);
+  move(gas, v.id, 'konsultasi', 'terapi', {}, terapis);
+  assert.equal(visitRows(gas)[0].oleh_selesai, '');
+  assert.equal(move(gas, v.id, 'terapi', 'selesai', {}, terapis).data.oleh_selesai, 'Ani Terapis');
+  const done = list(gas).data[0];
+  assert.deepEqual([done.oleh_registrasi, done.oleh_selesai], ['Admin (token lama)', 'Ani Terapis']);
+  move(gas, v.id, 'selesai', 'terapi');
+  const row = visitRows(gas)[0];
+  assert.deepEqual([row.oleh_registrasi, row.oleh_selesai], ['Admin (token lama)', '']);
+});
+
+test('sheet Kunjungan lama: kolom petugas ditambah di ujung kanan, data lama utuh', () => {
+  const { gas, terapis } = setup();
+  gas.ctx.SpreadsheetApp.getActiveSpreadsheet().insertSheet('Kunjungan');
+  const old = VISIT_HEADERS.slice(0, -2);
+  gas.sheet('Kunjungan').push(old.slice());
+  gas.sheet('Kunjungan').push(old.map(h => ({ id: 'v0', tanggal: today(), nama_pasien: 'Lama', status: 'terapi', diubah_oleh: 'X' })[h] ?? ''));
+  assert.equal(list(gas).ok, true);
+  assert.equal(move(gas, 'v0', 'terapi', 'selesai', {}, terapis).ok, true);
+  assert.deepEqual(gas.sheet('Kunjungan')[0], VISIT_HEADERS);
+  const row = visitRows(gas)[0];
+  assert.deepEqual([row.nama_pasien, row.oleh_registrasi || '', row.oleh_selesai], ['Lama', '', 'Ani Terapis']);
 });
 
 test('move_visit menolak loncat dua tahap dan status tak dikenal', () => {

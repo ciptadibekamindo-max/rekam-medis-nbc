@@ -175,6 +175,19 @@ test('visitNeighbors memberi tahap sebelum & sesudah (null di ujung)', () => {
   assert.deepEqual(n('aneh'), { prev: null, next: null });
 });
 
+test('visitTimeline: petugas per tahap yang sudah dilalui; data lama "tidak tercatat"', () => {
+  const lines = (v) => JSON.parse(JSON.stringify(app.visitTimeline(v))).map(l => `${l.tahap}: ${l.oleh}`);
+  const jam = '2026-12-24T01:15:00.000Z';
+  assert.deepEqual(lines({ status: 'selesai', jam_registrasi: jam, jam_konsultasi: jam, jam_terapi: jam, jam_selesai: jam,
+    oleh_registrasi: 'Siti', terapis: 'Ani', oleh_selesai: 'Budi',
+    tindakan: [{ jenis: 'Bekam', terapis: 'Budi' }, { jenis: 'Akupresure', terapis: '' }] }),
+  ['Registrasi: Siti', 'Konsultasi: Ani', 'Tindakan: Bekam (Budi), Akupresure', 'Selesai: Budi']);
+  assert.deepEqual(lines({ status: 'selesai', created_at: jam }), ['Registrasi: tidak tercatat', 'Selesai: tidak tercatat']);
+  assert.deepEqual(lines({ status: 'terapi', oleh_registrasi: 'Siti', jam_konsultasi: jam, jam_terapi: jam, tindakan: [] }),
+    ['Registrasi: Siti', 'Konsultasi: belum ditentukan', 'Tindakan: belum diisi']);
+  assert.equal(app.visitTimeline({ status: 'registrasi', jam_registrasi: jam })[0].jam, '08.15');
+});
+
 test('groupVisits mengelompokkan per status, status tak dikenal → registrasi', () => {
   const g = app.groupVisits([
     { id: 1, status: 'konsultasi' }, { id: 2, status: 'registrasi' },

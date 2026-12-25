@@ -74,7 +74,9 @@ const SESSION_DAYS = 7;
 // Antrean kunjungan harian (sheet Kunjungan)
 const VISIT_HEADERS = [
   'id', 'created_at', 'tanggal', 'patient_id', 'no_rm', 'nama_pasien', 'status', 'terapis',
-  'record_id', 'jam_registrasi', 'jam_konsultasi', 'jam_terapi', 'jam_selesai', 'diubah_oleh'
+  'record_id', 'jam_registrasi', 'jam_konsultasi', 'jam_terapi', 'jam_selesai', 'diubah_oleh',
+  // Nama akun yang mendaftarkan & yang menekan Selesai (diubah_oleh tertimpa setiap perubahan)
+  'oleh_registrasi', 'oleh_selesai'
 ];
 const VISIT_STEPS = ['registrasi', 'konsultasi', 'terapi', 'selesai'];
 const LOGIN_MAX_FAIL = 5;
@@ -649,7 +651,9 @@ function handleCreateVisit_(body, user) {
     jam_konsultasi: '',
     jam_terapi: '',
     jam_selesai: '',
-    diubah_oleh: user.nama
+    diubah_oleh: user.nama,
+    oleh_registrasi: user.nama,
+    oleh_selesai: ''
   };
   appendObjectsToSheet_('Kunjungan', VISIT_HEADERS, [visit], ['tanggal', 'no_rm']);
   return jsonResponse_({ ok: true, data: visit });
@@ -676,6 +680,8 @@ function handleMoveVisit_(body, user) {
   const fields = { status: body.to, diubah_oleh: user.nama };
   if (to > from) fields[`jam_${body.to}`] = new Date().toISOString();
   else fields[`jam_${body.from}`] = '';
+  if (body.to === 'selesai') fields.oleh_selesai = user.nama;
+  if (body.from === 'selesai') fields.oleh_selesai = '';
   const terapis = String(body.terapis || '').trim();
   if (terapis) fields.terapis = terapis;
   updateSheetRowById_('Kunjungan', VISIT_HEADERS, visit.id, fields);
