@@ -76,8 +76,19 @@ const VISIT_HEADERS = [
   'id', 'created_at', 'tanggal', 'patient_id', 'no_rm', 'nama_pasien', 'status', 'terapis',
   'record_id', 'jam_registrasi', 'jam_konsultasi', 'jam_terapi', 'jam_selesai', 'diubah_oleh',
   // Nama akun yang mendaftarkan & yang menekan Selesai (diubah_oleh tertimpa setiap perubahan)
-  'oleh_registrasi', 'oleh_selesai'
+  'oleh_registrasi', 'oleh_selesai',
+  // 'ya' sejak Selesai ditekan; kunjungan sebelum fitur sterilisasi ada tetap kosong
+  'wajib_steril'
 ];
+// Catatan sterilisasi: satu baris per tindakan, terpisah dari RM
+const STERIL_HEADERS = [
+  'id', 'created_at', 'tanggal', 'visit_id', 'record_id', 'no_rm', 'nama_pasien', 'tindakan', 'terapis',
+  'alat', 'pakaian', 'tempat', 'catatan', 'petugas_id', 'petugas', 'jam', 'diubah_oleh', 'jam_diubah'
+];
+// Pilihan harus sama dengan app.js (dijaga tests/steril.test.js)
+const STERIL_ALAT = ['Disterilkan', 'Sekali pakai, dibuang', 'Tidak memakai alat'];
+const STERIL_PAKAIAN = ['Diganti bersih', 'Tidak dipakai'];
+const STERIL_TEMPAT = 'Sudah dibersihkan';
 const VISIT_STEPS = ['registrasi', 'konsultasi', 'terapi', 'selesai'];
 const LOGIN_MAX_FAIL = 5;
 // Kunci bertahap per 5 kali gagal berturut-turut: 15 menit, 1 jam, lalu 24 jam
@@ -612,21 +623,90 @@ function visitsOnlySheetsError_() {
   return jsonResponse_({ ok: false, error: 'Antrean pasien hanya tersedia untuk mode Google Sheets.' });
 }
 
-function listVisits_(tanggal) {
+// Sheet Sterilisasi baru dibuat saat catatan pertama disimpan, bukan saat dibaca
+function listSteril_() {
+  const ss = getSpreadsheet_();
+  return ss && ss.getSheetByName('Sterilisasi') ? sheetToObjects_('Sterilisasi', STERIL_HEADERS) : [];
+}
+
+function visitTindakan_(rec) {
+  return layananList_(rec && rec.layanan).map((jenis, i) => ({ jenis: jenis, terapis: String(rec[`terapis_tindakan_${i + 1}`] || '') }));
+}
+
+// Antrean satu tanggal + kunjungan dari semua tanggal yang sterilisasinya belum lengkap
+function visitsWithSteril_(tanggal) {
   const day = /^\d{4}-\d{2}-\d{2}$/.test(String(tanggal || '')) ? tanggal : todayWib_();
+  const needSteril = v => v.status === 'selesai' && v.wajib_steril === 'ya';
   const visits = listVisitsRaw_()
-    .filter(v => v.tanggal === day)
+    .filter(v => v.tanggal === day || needSteril(v))
     .sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)));
   // Terapis konsultasi & tindakan diambil dari RM yang tertaut
   const records = visits.some(v => v.record_id) ? sheetToObjects_('RekamMedis', RECORD_HEADERS) : [];
-  return visits.map(v => {
-    const rec = v.record_id && records.find(r => String(r.id) === String(v.record_id));
-    if (!rec) return Object.assign(v, { tindakan: [] });
-    return Object.assign(v, {
-      terapis: String(rec.terapis || '') || v.terapis,
-      tindakan: layananList_(rec.layanan).map((jenis, i) => ({ jenis: jenis, terapis: String(rec[`terapis_tindakan_${i + 1}`] || '') }))
+  const recordById = new Map(records.map(r => [String(r.id), r]));
+  const sterilByVisit = new Map();
+  listSteril_().forEach(s => {
+    const key = String(s.visit_id);
+    sterilByVisit.set(key, (sterilByVisit.get(key) || []).concat(s));
+  });
+  visits.forEach(v => {
+    const rec = v.record_id ? recordById.get(String(v.record_id)) : null;
+    Object.assign(v, {
+      terapis: String((rec && rec.terapis) || '') || v.terapis,
+      tindakan: visitTindakan_(rec),
+      steril: sterilByVisit.get(String(v.id)) || []
     });
   });
+  return {
+    data: visits.filter(v => v.tanggal === day),
+    sterilBelum: visits.filter(v => needSteril(v) &&
+      v.tindakan.some(t => !v.steril.some(s => s.tindakan === t.jenis)))
+  };
+}
+
+// Simpan / perbaiki catatan sterilisasi satu tindakan. Semua akun boleh mengisi;
+// memperbaiki hanya oleh pengisinya atau Administrator.
+function handleSaveSteril_(body, user) {
+  const d = body.data || {};
+  const jenis = String(body.tindakan || '').trim();
+  const visit = listVisitsRaw_().find(v => String(v.id) === String(body.visit_id));
+  if (!body.visit_id || !visit) return jsonResponse_({ ok: false, error: 'Kunjungan tidak ditemukan.' });
+  if (STERIL_ALAT.indexOf(d.alat) < 0) return jsonResponse_({ ok: false, error: 'Pilih keterangan alat.' });
+  if (STERIL_PAKAIAN.indexOf(d.pakaian) < 0) return jsonResponse_({ ok: false, error: 'Pilih keterangan pakaian/kain.' });
+  if (d.tempat !== STERIL_TEMPAT) return jsonResponse_({ ok: false, error: 'Tempat terapi harus sudah dibersihkan.' });
+  const now = new Date().toISOString();
+  const isi = { alat: d.alat, pakaian: d.pakaian, tempat: d.tempat, catatan: String(d.catatan || '').trim().slice(0, 300) };
+
+  const old = listSteril_().find(s => String(s.visit_id) === String(visit.id) && s.tindakan === jenis);
+  if (old) {
+    if (user.role !== 'administrator' && String(old.petugas_id) !== String(user.id)) {
+      return jsonResponse_({
+        ok: false, code: 'CONFLICT', data: old,
+        error: `Sterilisasi ${jenis} sudah diisi ${old.petugas}. Hanya pengisinya atau Administrator yang bisa memperbaiki.`
+      });
+    }
+    const fields = Object.assign(isi, { diubah_oleh: user.nama, jam_diubah: now });
+    updateSheetRowById_('Sterilisasi', STERIL_HEADERS, old.id, fields);
+    return jsonResponse_({ ok: true, data: Object.assign(old, fields) });
+  }
+
+  if (['terapi', 'selesai'].indexOf(visit.status) < 0) {
+    return jsonResponse_({ ok: false, error: 'Sterilisasi diisi mulai tahap Tindakan Terapi.' });
+  }
+  const tindakan = visitTindakan_(visit.record_id ? findRecord_(visit.record_id, 'sheets') : null).find(t => t.jenis === jenis);
+  if (!tindakan) return jsonResponse_({ ok: false, error: 'Tindakan ini tidak ada di rekam medis pasien. Muat ulang antrean.' });
+  const row = Object.assign({
+    id: Utilities.getUuid(),
+    created_at: now,
+    tanggal: visit.tanggal,
+    visit_id: visit.id,
+    record_id: visit.record_id,
+    no_rm: visit.no_rm,
+    nama_pasien: visit.nama_pasien,
+    tindakan: jenis,
+    terapis: tindakan.terapis
+  }, isi, { petugas_id: user.id, petugas: user.nama, jam: now, diubah_oleh: '', jam_diubah: '' });
+  appendObjectsToSheet_('Sterilisasi', STERIL_HEADERS, [row], ['tanggal', 'no_rm', 'catatan']);
+  return jsonResponse_({ ok: true, data: row });
 }
 
 function handleCreateVisit_(body, user) {
@@ -653,7 +733,8 @@ function handleCreateVisit_(body, user) {
     jam_selesai: '',
     diubah_oleh: user.nama,
     oleh_registrasi: user.nama,
-    oleh_selesai: ''
+    oleh_selesai: '',
+    wajib_steril: ''
   };
   appendObjectsToSheet_('Kunjungan', VISIT_HEADERS, [visit], ['tanggal', 'no_rm']);
   return jsonResponse_({ ok: true, data: visit });
@@ -680,8 +761,8 @@ function handleMoveVisit_(body, user) {
   const fields = { status: body.to, diubah_oleh: user.nama };
   if (to > from) fields[`jam_${body.to}`] = new Date().toISOString();
   else fields[`jam_${body.from}`] = '';
-  if (body.to === 'selesai') fields.oleh_selesai = user.nama;
-  if (body.from === 'selesai') fields.oleh_selesai = '';
+  if (body.to === 'selesai') Object.assign(fields, { oleh_selesai: user.nama, wajib_steril: 'ya' });
+  if (body.from === 'selesai') Object.assign(fields, { oleh_selesai: '', wajib_steril: '' });
   const terapis = String(body.terapis || '').trim();
   if (terapis) fields.terapis = terapis;
   updateSheetRowById_('Kunjungan', VISIT_HEADERS, visit.id, fields);
@@ -1186,7 +1267,7 @@ function doGet(e) {
     }
     if (action === 'list_visits') {
       if (getDbMode_() !== 'sheets') return visitsOnlySheetsError_();
-      return jsonResponse_({ ok: true, data: listVisits_(p.tanggal || '') });
+      return jsonResponse_(Object.assign({ ok: true }, visitsWithSteril_(p.tanggal || '')));
     }
 
     return jsonResponse_({ ok: false, error: `Action GET tidak dikenali: ${action}` });
@@ -1231,6 +1312,11 @@ function doPost(e) {
       if (!body.id) return jsonResponse_({ ok: false, error: 'Parameter id wajib diisi.' });
       deleteSheetRowById_('Kunjungan', VISIT_HEADERS, body.id);
       return jsonResponse_({ ok: true, id: body.id });
+    }
+
+    if (action === 'save_steril') {
+      if (mode !== 'sheets') return visitsOnlySheetsError_();
+      return handleSaveSteril_(body, user);
     }
 
     if (action === 'create_patient') {

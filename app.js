@@ -31,6 +31,8 @@ const state = {
   visitDate: '',            // tanggal riwayat antrean yang dibuka ('' = hari ini)
   visitHistory: [],
   visitHistorySeq: 0,
+  sterilBelum: [],          // kunjungan (semua tanggal) yang sterilisasinya belum lengkap
+  sterilVisit: null,        // salinan kunjungan yang dibuka di formulir sterilisasi
   visitBusy: false,
   pendingVisitMove: null,
   oldLayanan: '',           // layanan RM lama yang belum punya terapis per tindakan
@@ -166,7 +168,7 @@ function applyRecordAccess() {
 // Hapus semua data pasien/RM dari memori & layar saat keluar atau sesi berakhir,
 // agar tidak terlihat atau ikut tercetak oleh pengguna berikutnya di perangkat yang sama.
 function wipeUserData() {
-  ['modal-patient', 'modal-user', 'modal-import', 'print-area', 'modal-visit-arrive', 'modal-visit-terapis'].forEach(closeModal);
+  ['modal-patient', 'modal-user', 'modal-import', 'print-area', 'modal-visit-arrive', 'modal-visit-terapis', 'modal-steril', 'modal-steril-list'].forEach(closeModal);
   resetImportModal();
   $('print-content').innerHTML = '';
   state.patients = [];
@@ -181,6 +183,11 @@ function wipeUserData() {
   state.visitAfterPatient = false;
   state.pendingVisitMove = null;
   state.arrivePatients = [];
+  state.sterilBelum = [];
+  state.sterilVisit = null;
+  $('steril-forms').innerHTML = '';
+  $('steril-list').innerHTML = '';
+  renderSterilBanner();
   showVisitsToday();
   resetRecordForm(); // isian milik pengguna sebelumnya tidak terbawa ke akun berikutnya
   renderDashboard();
@@ -464,7 +471,48 @@ function visitTimeline(v) {
     lines.push({ jam: formatTimeId(v.jam_terapi), tahap: 'Tindakan', oleh: tindakan || 'belum diisi' });
   }
   if (v.status === 'selesai') lines.push({ jam: formatTimeId(v.jam_selesai), tahap: 'Selesai', oleh: v.oleh_selesai || unknown });
+  const s = sterilInfo(v);
+  s.items.filter(x => x.note).forEach(x => lines.push({
+    jam: formatTimeId(x.note.jam), tahap: 'Sterilisasi', oleh: `${x.jenis}: ${sterilSummary(x.note)} (${sterilBy(x.note, v)})`
+  }));
+  if (s.wajib) s.belum.forEach(jenis => lines.push({ jam: '', tahap: 'Sterilisasi', oleh: `${jenis}: belum diisi` }));
   return lines;
+}
+
+// ---------------- Sterilisasi (fungsi murni) ----------------
+// Pilihan harus sama dengan Code.gs
+var STERIL_ALAT = ['Disterilkan', 'Sekali pakai, dibuang', 'Tidak memakai alat'];
+var STERIL_PAKAIAN = ['Diganti bersih', 'Tidak dipakai'];
+var STERIL_TEMPAT = 'Sudah dibersihkan';
+
+// Tindakan kunjungan beserta catatan sterilisasinya. Catatan untuk tindakan yang
+// kemudian dihapus dari RM tetap ditampilkan.
+function sterilInfo(v) {
+  const notes = v.steril || [];
+  const items = (v.tindakan || []).map(t => ({ jenis: t.jenis, terapis: t.terapis, note: notes.find(n => n.tindakan === t.jenis) || null }));
+  const belum = items.filter(x => !x.note).map(x => x.jenis);
+  notes.filter(n => !items.some(x => x.jenis === n.tindakan)).forEach(n => items.push({ jenis: n.tindakan, terapis: n.terapis, note: n }));
+  return { items, belum, wajib: v.status === 'selesai' && v.wajib_steril === 'ya' };
+}
+
+function sterilSummary(n) {
+  return [
+    n.alat === 'Tidak memakai alat' ? 'tanpa alat' : `alat ${String(n.alat || '').toLowerCase()}`,
+    n.pakaian === 'Tidak dipakai' ? 'tanpa kain' : `kain ${String(n.pakaian || '').toLowerCase()}`,
+    'tempat dibersihkan',
+    n.catatan ? `catatan: ${n.catatan}` : ''
+  ].filter(Boolean).join(', ');
+}
+
+// Nama petugas; tanggal ditambahkan bila diisi bukan pada hari kunjungan
+function sterilBy(n, v) {
+  const d = new Date(n.jam);
+  const day = Number.isNaN(d.getTime()) ? '' : d.toLocaleDateString('en-CA', { timeZone: 'Asia/Jakarta' });
+  return `${n.petugas}${day && v.tanggal && day !== v.tanggal ? `, ${formatDateId(day)}` : ''}`;
+}
+
+function sterilPendingCount(visits) {
+  return (visits || []).reduce((sum, v) => sum + sterilInfo(v).belum.length, 0);
 }
 
 // Antrean disegarkan otomatis hanya bila ada yang melihatnya dan tidak ada aksi berjalan
@@ -1659,6 +1707,11 @@ function renderVisitCard(v) {
   ].filter(Boolean);
   const btnBase = 'px-2 py-1 rounded-md text-[11px] font-semibold transition';
   const buttons = [];
+  const steril = sterilInfo(v);
+  if (steril.items.length && !steril.belum.length) {
+    const last = steril.items.map(x => x.note.jam).sort().pop();
+    petugas.push(`Steril: ${[...new Set(steril.items.map(x => x.note.petugas))].join(' & ')}, ${formatTimeId(last)}`);
+  }
   // Level Admin hanya bisa memajukan antrean (dijaga juga di server)
   const canGoBack = can('antrean') && (isAdministrator() || state.user.role !== 'admin');
   if (prev && canGoBack) buttons.push(`<button type="button" data-action="visit-move" data-id="${id}" data-to="${prev}" class="${btnBase} border border-slate-300 text-slate-600 hover:bg-slate-50">← Kembali</button>`);
@@ -1673,14 +1726,24 @@ function renderVisitCard(v) {
   } else if (can('rm_awal') && (v.status === 'konsultasi' || v.status === 'terapi')) {
     buttons.push(`<button type="button" data-action="visit-record" data-id="${id}" class="${btnBase} border border-nbc-green text-nbc-green hover:bg-green-50">Isi RM</button>`);
   }
+  buttons.push(sterilButton(v));
   if (can('hapus_antrean')) buttons.push(`<button type="button" data-action="visit-delete" data-id="${id}" class="${btnBase} text-nbc-red hover:bg-red-50">Hapus</button>`);
   return `
     <div class="rounded-lg border border-slate-200 bg-white p-2.5 space-y-1.5">
       <p class="font-semibold text-sm text-slate-900 truncate">${escapeHtml(v.nama_pasien)}</p>
       <p class="text-[11px] text-slate-500">${info.map(escapeHtml).join(' • ')}</p>
       ${petugas.map(p => `<p class="text-[11px] text-slate-600">${escapeHtml(p)}</p>`).join('')}
+      ${steril.wajib && steril.belum.length ? `<p class="text-[11px] font-semibold text-nbc-red bg-red-50 rounded px-1.5 py-1">Belum steril: ${escapeHtml(steril.belum.join(', '))}</p>` : ''}
       <div class="flex flex-wrap gap-1">${buttons.join('')}</div>
     </div>`;
+}
+
+// Mulai tahap Tindakan Terapi. Kunjungan lama (sebelum fitur ini) tidak diberi tombol.
+function sterilButton(v) {
+  const s = sterilInfo(v);
+  if (!s.items.length || !(v.status === 'terapi' || s.wajib || (v.steril || []).length)) return '';
+  const style = s.wajib && s.belum.length ? 'bg-nbc-red text-white hover:bg-red-700' : 'border border-slate-300 text-slate-600 hover:bg-slate-50';
+  return `<button type="button" data-action="steril-open" data-id="${escapeHtml(v.id)}" class="px-2 py-1 rounded-md text-[11px] font-semibold transition ${style}">Sterilisasi</button>`;
 }
 
 function renderVisits() {
@@ -1704,8 +1767,132 @@ function renderVisitHistoryItem(v) {
         <span class="shrink-0 px-2 py-0.5 rounded-full text-[11px] font-semibold ${v.status === 'selesai' ? 'bg-green-50 text-nbc-green' : 'bg-yellow-50 text-yellow-900'}">${escapeHtml(VISIT_LABEL[v.status] || v.status)}</span>
       </div>
       ${visitTimeline(v).map(l => `<p class="text-xs text-slate-600 flex gap-2"><span class="w-10 shrink-0 text-slate-400">${escapeHtml(l.jam || '-')}</span><span class="w-20 shrink-0">${escapeHtml(l.tahap)}</span><span class="min-w-0 break-words font-medium text-slate-800">${escapeHtml(l.oleh)}</span></p>`).join('')}
-      ${v.record_id ? `<button type="button" data-action="visit-view-record" data-id="${escapeHtml(v.id)}" class="px-2 py-1 rounded-md text-[11px] font-semibold transition border border-nbc-green text-nbc-green hover:bg-green-50">Lihat RM</button>` : ''}
+      <div class="flex flex-wrap gap-1">
+        ${v.record_id ? `<button type="button" data-action="visit-view-record" data-id="${escapeHtml(v.id)}" class="px-2 py-1 rounded-md text-[11px] font-semibold transition border border-nbc-green text-nbc-green hover:bg-green-50">Lihat RM</button>` : ''}
+        ${sterilButton(v)}
+      </div>
     </div>`;
+}
+
+function renderVisitHistory() {
+  $('visit-history').innerHTML = state.visitHistory.map(renderVisitHistoryItem).join('') ||
+    '<p class="text-xs text-slate-400 text-center py-4 lg:col-span-2">Tidak ada antrean pada tanggal ini.</p>';
+}
+
+// ---- Sterilisasi (tampilan) ----
+function renderSterilBanner() {
+  const n = sterilPendingCount(state.sterilBelum);
+  $('btn-steril-banner').textContent = `${n} tindakan belum steril. Klik untuk melihat dan mengisi.`;
+  $('btn-steril-banner').classList.toggle('hidden', !n);
+}
+
+function findSterilVisit(id) {
+  return [...state.visits, ...state.visitHistory, ...state.sterilBelum].find(v => String(v.id) === String(id));
+}
+
+function openSterilList() {
+  $('steril-list').innerHTML = state.sterilBelum.map(v => `
+    <div class="px-3 py-2.5 flex items-center justify-between gap-3">
+      <div class="min-w-0">
+        <p class="font-semibold text-sm text-slate-900 break-words">${escapeHtml(v.nama_pasien)}</p>
+        <p class="text-[11px] text-slate-500">${escapeHtml([formatDateId(v.tanggal), `selesai ${formatTimeId(v.jam_selesai)}`].join(' • '))}</p>
+        <p class="text-[11px] font-semibold text-nbc-red">${escapeHtml(sterilInfo(v).belum.join(', '))}</p>
+      </div>
+      ${sterilButton(v)}
+    </div>`).join('') || '<p class="p-4 text-slate-400 text-center text-xs">Semua tindakan sudah steril.</p>';
+  openModal('modal-steril-list');
+}
+
+function sterilOptions(name, options, selected) {
+  return options.map(o => `<label class="flex items-center gap-2 text-sm"><input type="radio" name="${name}" value="${escapeHtml(o)}" ${o === selected ? 'checked' : ''} class="accent-nbc-green"> ${escapeHtml(o)}</label>`).join('');
+}
+
+// Satu blok per tindakan: ringkasan bila sudah diisi, formulir bila belum / sedang diperbaiki
+function renderSterilBlock(v, i, editing = false) {
+  const { jenis, terapis, note } = sterilInfo(v).items[i];
+  const title = `<p class="font-semibold text-sm text-slate-900">${escapeHtml(jenis)}${terapis ? ` <span class="font-normal text-slate-500">(${escapeHtml(terapis)})</span>` : ''}</p>`;
+  if (note && !editing) {
+    const mine = isAdministrator() || String(note.petugas_id) === String(state.user.id);
+    return `${title}
+      <p class="text-xs text-slate-600">${escapeHtml(sterilSummary(note))}</p>
+      <p class="text-xs font-semibold text-nbc-green">Steril: ${escapeHtml(sterilBy(note, v))}, ${escapeHtml(formatTimeId(note.jam))}</p>
+      ${mine ? `<button type="button" data-action="steril-edit" data-idx="${i}" class="text-xs font-semibold text-nbc-green hover:underline">Perbaiki</button>` : ''}`;
+  }
+  const n = note || {};
+  const label = 'text-xs font-semibold text-slate-700';
+  return `${title}
+    <fieldset class="space-y-1"><legend class="${label}">Alat *</legend>${sterilOptions(`steril-alat-${i}`, STERIL_ALAT, n.alat)}</fieldset>
+    <fieldset class="space-y-1"><legend class="${label}">Pakaian/kain *</legend>${sterilOptions(`steril-pakaian-${i}`, STERIL_PAKAIAN, n.pakaian)}</fieldset>
+    <fieldset><legend class="${label}">Tempat terapi *</legend><label class="flex items-center gap-2 text-sm"><input type="checkbox" id="steril-tempat-${i}" ${n.tempat ? 'checked' : ''} class="accent-nbc-green"> ${escapeHtml(STERIL_TEMPAT)}</label></fieldset>
+    <div><label for="steril-catatan-${i}" class="${label}">Catatan</label>
+      <input type="text" id="steril-catatan-${i}" maxlength="300" value="${escapeHtml(n.catatan || '')}" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-nbc-green"></div>
+    <button type="button" data-action="steril-save" data-idx="${i}" class="px-4 py-2 rounded-lg bg-nbc-green hover:bg-nbc-dark disabled:opacity-60 text-white text-xs font-bold">Simpan</button>`;
+}
+
+function openSterilForm(id) {
+  const v = findSterilVisit(id);
+  if (!v) return;
+  // Salinan: penyegaran otomatis tidak mengubah urutan blok yang sedang diisi
+  state.sterilVisit = { ...v, steril: [...(v.steril || [])] };
+  $('steril-patient').textContent = `${v.nama_pasien} (${v.no_rm}) • ${formatDateId(v.tanggal)}`;
+  $('steril-forms').innerHTML = sterilInfo(state.sterilVisit).items.map((x, i) =>
+    `<div id="steril-block-${i}" class="rounded-lg border border-slate-200 p-3 space-y-2">${renderSterilBlock(state.sterilVisit, i)}</div>`).join('');
+  closeModal('modal-steril-list');
+  openModal('modal-steril');
+}
+
+function editSteril(i) {
+  $(`steril-block-${i}`).innerHTML = renderSterilBlock(state.sterilVisit, i, true);
+}
+
+// Pasang catatan ke formulir dan ke semua daftar yang sedang ditampilkan
+function applySterilNote(note, i) {
+  const put = v => { v.steril = [...(v.steril || []).filter(n => n.tindakan !== note.tindakan), note]; };
+  if (state.sterilVisit && String(state.sterilVisit.id) === String(note.visit_id)) {
+    put(state.sterilVisit);
+    const block = $(`steril-block-${i}`);
+    if (block) block.innerHTML = renderSterilBlock(state.sterilVisit, i);
+  }
+  new Set([...state.visits, ...state.visitHistory, ...state.sterilBelum]).forEach(v => {
+    if (String(v.id) === String(note.visit_id)) put(v);
+  });
+  state.sterilBelum = state.sterilBelum.filter(v => sterilInfo(v).belum.length);
+  renderSterilBanner();
+  renderVisits();
+  if (state.visitDate) renderVisitHistory();
+}
+
+function saveSteril(i, btn) {
+  const v = state.sterilVisit;
+  if (!v) return;
+  const jenis = sterilInfo(v).items[i].jenis;
+  const picked = name => (document.querySelector(`input[name="${name}-${i}"]:checked`) || {}).value || '';
+  const data = {
+    alat: picked('steril-alat'),
+    pakaian: picked('steril-pakaian'),
+    tempat: $(`steril-tempat-${i}`).checked ? STERIL_TEMPAT : '',
+    catatan: $(`steril-catatan-${i}`).value.trim()
+  };
+  if (!data.alat || !data.pakaian || !data.tempat) {
+    showToast('Lengkapi Alat, Pakaian/kain, dan Tempat terapi.', 'warning');
+    return;
+  }
+  if (state.visitBusy) {
+    showToast('Masih memproses aksi sebelumnya. Coba lagi sebentar.', 'warning');
+    return;
+  }
+  runVisitAction(btn, 'Menyimpan...', async () => {
+    const res = await apiPost({ action: 'save_steril', visit_id: v.id, tindakan: jenis, data });
+    if (res.code === 'CONFLICT' && res.data) {
+      applySterilNote(res.data, i);
+      showToast(res.error, 'warning');
+      return;
+    }
+    if (!res.ok) throw new Error(res.error || 'Gagal menyimpan sterilisasi.');
+    applySterilNote(res.data, i);
+    showToast(`Sterilisasi ${jenis} tersimpan.`);
+    if (state.sterilVisit === v && !sterilInfo(v).belum.length) closeModal('modal-steril');
+  });
 }
 
 // Papan hari ini atau daftar riwayat, sesuai state.visitDate
@@ -1743,8 +1930,7 @@ async function loadVisitHistory() {
     if (!res.ok) throw new Error(res.error || 'Gagal memuat riwayat antrean.');
     state.visitHistory = res.data || [];
     $('visit-updated').textContent = `${formatDateId(tanggal)} • ${state.visitHistory.length} pasien`;
-    $('visit-history').innerHTML = state.visitHistory.map(renderVisitHistoryItem).join('') ||
-      '<p class="text-xs text-slate-400 text-center py-4 lg:col-span-2">Tidak ada antrean pada tanggal ini.</p>';
+    renderVisitHistory();
   } catch (err) {
     if (seq !== state.visitHistorySeq) return;
     $('visit-updated').textContent = formatDateId(tanggal);
@@ -1778,6 +1964,8 @@ async function loadVisits({ silent = false } = {}) {
     if (seq !== state.visitSeq || state.visitBusy || !state.user) return;
     if (!res.ok) throw new Error(res.error || 'Gagal memuat antrean.');
     state.visits = res.data || [];
+    state.sterilBelum = res.sterilBelum || [];
+    renderSterilBanner();
     renderArriveResults();
     if (state.visitDate) return; // sedang membuka riwayat: tampilannya tidak disentuh
     setVisitMessage('');
@@ -2503,6 +2691,7 @@ document.addEventListener('DOMContentLoaded', () => {
     setLoadingButton(btn, true, 'Memuat...');
     (state.visitDate ? loadVisitHistory() : loadVisits()).finally(() => setLoadingButton(btn, false));
   });
+  $('btn-steril-banner').addEventListener('click', openSterilList);
   $('visit-date').addEventListener('change', (e) => handleVisitDateChange(e.currentTarget.value));
   $('btn-visit-today').addEventListener('click', (e) => {
     const btn = e.currentTarget;
@@ -2644,6 +2833,9 @@ document.addEventListener('DOMContentLoaded', () => {
     if (action === 'visit-view-record') openVisitRecord(id, btn, false);
     if (action === 'visit-record') startRecordFromVisit(id, btn);
     if (action === 'visit-create') createVisit(id, btn);
+    if (action === 'steril-open') openSterilForm(id);
+    if (action === 'steril-edit') editSteril(Number(btn.dataset.idx));
+    if (action === 'steril-save') saveSteril(Number(btn.dataset.idx), btn);
     if (action === 'pick-patient') pickRecordPatient(id);
     if (action === 'detail-record') openRecordPrint(id);
     if (action === 'send-wa') handleSendWaForRecord(id, btn);

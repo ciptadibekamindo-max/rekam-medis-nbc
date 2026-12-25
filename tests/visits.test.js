@@ -5,7 +5,7 @@ const { userRow, withUsers, login, rowObj } = require('./user-helpers');
 const PATIENT_HEADERS = ['id', 'no_rm', 'created_at', 'nama', 'no_wa', 'jenis_kelamin', 'tgl_lahir', 'alamat', 'riwayat_alergi'];
 const VISIT_HEADERS = ['id', 'created_at', 'tanggal', 'patient_id', 'no_rm', 'nama_pasien', 'status', 'terapis',
   'record_id', 'jam_registrasi', 'jam_konsultasi', 'jam_terapi', 'jam_selesai', 'diubah_oleh',
-  'oleh_registrasi', 'oleh_selesai'];
+  'oleh_registrasi', 'oleh_selesai', 'wajib_steril'];
 
 // Sama dengan Utilities.formatDate tiruan di harness
 const today = () => new Date().toISOString().slice(0, 10);
@@ -119,7 +119,7 @@ test('petugas registrasi tidak pernah tertimpa; petugas selesai dicatat dan diko
 test('sheet Kunjungan lama: kolom petugas ditambah di ujung kanan, data lama utuh', () => {
   const { gas, terapis } = setup();
   gas.ctx.SpreadsheetApp.getActiveSpreadsheet().insertSheet('Kunjungan');
-  const old = VISIT_HEADERS.slice(0, -2);
+  const old = VISIT_HEADERS.slice(0, -3);
   gas.sheet('Kunjungan').push(old.slice());
   gas.sheet('Kunjungan').push(old.map(h => ({ id: 'v0', tanggal: today(), nama_pasien: 'Lama', status: 'terapi', diubah_oleh: 'X' })[h] ?? ''));
   assert.equal(list(gas).ok, true);

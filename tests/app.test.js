@@ -188,6 +188,17 @@ test('visitTimeline: petugas per tahap yang sudah dilalui; data lama "tidak terc
   assert.equal(app.visitTimeline({ status: 'registrasi', jam_registrasi: jam })[0].jam, '08.15');
 });
 
+test('sterilisasi: hitungan, ringkasan, dan baris riwayat', () => {
+  const note = { tindakan: 'Bekam', alat: 'Sekali pakai, dibuang', pakaian: 'Tidak dipakai', petugas: 'Budi', jam: '2026-12-25T02:55:00.000Z' };
+  const v = { status: 'selesai', wajib_steril: 'ya', tanggal: '2026-12-24', oleh_registrasi: 'Siti', oleh_selesai: 'Ani',
+    tindakan: [{ jenis: 'Bekam', terapis: 'Budi' }, { jenis: 'Ruqyah', terapis: 'Ani' }], steril: [note] };
+  assert.equal(app.sterilPendingCount([v, { ...v, steril: [] }]), 3);
+  const lines = JSON.parse(JSON.stringify(app.visitTimeline(v))).filter(l => l.tahap === 'Sterilisasi').map(l => l.oleh);
+  assert.match(lines[0], /^Bekam: alat sekali pakai, dibuang, tanpa kain, tempat dibersihkan \(Budi, 25 Des 2026\)$/);
+  assert.equal(lines[1], 'Ruqyah: belum diisi');
+  assert.equal(app.visitTimeline({ ...v, wajib_steril: '', steril: [] }).filter(l => l.tahap === 'Sterilisasi').length, 0);
+});
+
 test('groupVisits mengelompokkan per status, status tak dikenal → registrasi', () => {
   const g = app.groupVisits([
     { id: 1, status: 'konsultasi' }, { id: 2, status: 'registrasi' },
