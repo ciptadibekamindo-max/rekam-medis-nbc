@@ -25,4 +25,5 @@ Administrator selalu punya semua hak. Kelola pengguna dan hak akses hanya untuk 
 - Ganti level tanpa mengirim hak → hak kembali ke bawaan level baru.
 - Alur: RM dari antrean oleh akun tanpa hak TCM/Tindakan → pasien ke Konsultasi. Terapis menekan "Lengkapi RM" → pasien ke Tindakan Terapi.
 - Tombol Selesai (Tindakan Terapi → Selesai) hanya untuk pemilik hak `rm_tindakan`: Terapis dan Administrator, bukan Admin. Tidak bergantung pada hak `antrean`.
+- Level Admin hanya bisa memajukan antrean; mengembalikan ke tahap sebelumnya hanya Terapis (dengan hak `antrean`) dan Administrator.
 - Token lama `APP_API_TOKEN` tetap berhak penuh atas data, tetapi tidak bisa mengelola pengguna.

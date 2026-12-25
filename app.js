@@ -1595,7 +1595,9 @@ function renderVisitCard(v) {
   const info = [v.no_rm, `datang ${formatTimeId(v.jam_registrasi || v.created_at)}`, v.terapis].filter(Boolean);
   const btnBase = 'px-2 py-1 rounded-md text-[11px] font-semibold transition';
   const buttons = [];
-  if (prev && can('antrean')) buttons.push(`<button type="button" data-action="visit-move" data-id="${id}" data-to="${prev}" class="${btnBase} border border-slate-300 text-slate-600 hover:bg-slate-50">← Kembali</button>`);
+  // Level Admin hanya bisa memajukan antrean (dijaga juga di server)
+  const canGoBack = can('antrean') && (isAdministrator() || state.user.role !== 'admin');
+  if (prev && canGoBack) buttons.push(`<button type="button" data-action="visit-move" data-id="${id}" data-to="${prev}" class="${btnBase} border border-slate-300 text-slate-600 hover:bg-slate-50">← Kembali</button>`);
   // Selesai hanya untuk yang berhak mengisi Tindakan Terapi (dijaga juga di server)
   if (next && can(next === 'selesai' ? 'rm_tindakan' : 'antrean')) buttons.push(`<button type="button" data-action="visit-move" data-id="${id}" data-to="${next}" class="${btnBase} bg-nbc-green text-white hover:bg-nbc-dark">${escapeHtml(VISIT_LABEL[next])} →</button>`);
   if (v.record_id) {

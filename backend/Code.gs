@@ -652,6 +652,9 @@ function handleMoveVisit_(body, user) {
   if (from < 0 || to < 0 || Math.abs(to - from) !== 1) {
     return jsonResponse_({ ok: false, error: 'Status hanya bisa maju atau mundur satu tahap.' });
   }
+  if (to < from && user.role === 'admin') {
+    return jsonResponse_({ ok: false, code: 'FORBIDDEN', error: 'Admin tidak bisa mengembalikan pasien ke tahap sebelumnya. Minta Terapis atau Administrator.' });
+  }
   if (visit.status !== body.from) {
     return jsonResponse_({ ok: false, code: 'CONFLICT', error: `Status ${visit.nama_pasien} sudah diubah petugas lain. Daftar dimuat ulang.` });
   }

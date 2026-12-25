@@ -181,7 +181,11 @@ test('app.js: kartu antrean menampilkan tombol Selesai hanya untuk Terapis/Admin
     return app.renderVisitCard({ id: 'v1', status, nama_pasien: 'Siti', no_rm: '000001', jam_registrasi: '2026-12-25T01:00:00.000Z' });
   };
   assert.ok(!card('admin', 'terapi').includes('data-to="selesai"'));
-  assert.ok(card('admin', 'terapi').includes('data-to="konsultasi"'));
+  for (const st of ['konsultasi', 'terapi', 'selesai']) {
+    assert.ok(!card('admin', st).includes('← Kembali'), st);
+    assert.ok(card('terapis', st).includes('← Kembali'), st);
+    assert.ok(card('administrator', st).includes('← Kembali'), st);
+  }
   assert.ok(card('admin', 'konsultasi').includes('data-to="terapi"'));
   assert.ok(card('terapis', 'terapi').includes('data-to="selesai"'));
   assert.ok(card('administrator', 'terapi').includes('data-to="selesai"'));
@@ -207,4 +211,26 @@ test('Terapis tanpa hak Atur antrean tetap bisa menekan Selesai, tapi tidak bisa
   const html = app.renderVisitCard({ id: 'v1', status: 'terapi', nama_pasien: 'Siti', jam_registrasi: '2026-12-25T01:00:00.000Z' });
   assert.ok(html.includes('data-to="selesai"'));
   assert.ok(!html.includes('data-to="konsultasi"'));
+});
+
+test('Admin bisa memajukan antrean tapi tidak bisa mengembalikan ke tahap sebelumnya', () => {
+  const s = setup();
+  const p = s.gas.post({ action: 'create_patient', token: s.adm, data: PATIENT }).data;
+  const v = s.gas.post({ action: 'create_visit', token: s.adm, patient_id: p.id }).data;
+  const move = (token, from, to) => s.gas.post({ action: 'move_visit', token, id: v.id, from, to });
+  const status = () => rows(s.gas, 'Kunjungan')[0].status;
+  const ditolak = (from, to) => {
+    const r = move(s.adm, from, to);
+    assert.equal(r.code, 'FORBIDDEN');
+    assert.match(r.error, /mengembalikan/);
+    assert.equal(status(), from);
+  };
+  assert.equal(move(s.adm, 'registrasi', 'konsultasi').ok, true);
+  ditolak('konsultasi', 'registrasi');
+  assert.equal(move(s.adm, 'konsultasi', 'terapi').ok, true);
+  ditolak('terapi', 'konsultasi');
+  assert.equal(move(s.ter, 'terapi', 'selesai').ok, true);
+  ditolak('selesai', 'terapi');
+  assert.equal(move(s.ter, 'selesai', 'terapi').ok, true);
+  assert.equal(move(s.own, 'terapi', 'konsultasi').ok, true);
 });
