@@ -94,7 +94,7 @@ test('update_record supabase: PATCH ke id ter-encode dengan header apikey', () =
   gas.onFetch(() => ({ code: 200, body: JSON.stringify([{ id: 'a b', keluhan_utama: 'baru' }]) }));
   const res = gas.post({ action: 'update_record', token: 't', id: 'a b', data: editData() });
   assert.equal(res.ok, true, res.error);
-  const call = gas.fetchCalls[0];
+  const call = gas.fetchCalls.find(c => c.opts.method === 'PATCH');
   assert.equal(call.url, 'https://x.supabase.co/rest/v1/medical_records?id=eq.a%20b');
   assert.equal(call.opts.method, 'PATCH');
   assert.equal(call.opts.headers.apikey, 'sb_secret_k');
@@ -201,7 +201,7 @@ test('update_patient supabase: PATCH pasien lalu rekam medis miliknya', () => {
 
 // ---------------- cek darah (kolom lab_*) ----------------
 const LAB_HEADERS = ['lab_gula_darah', 'lab_gula_jenis', 'lab_asam_urat', 'lab_kolesterol', 'lab_hemoglobin'];
-const PROGRAM_HEADERS = ['kategori_pasien', 'jumlah_sesi', 'jadwal_sesi', 'diagnosa_dokter', 'prognosis'];
+const PROGRAM_HEADERS = ['kategori_pasien', 'jumlah_sesi', 'jadwal_sesi', 'diagnosa_dokter', 'prognosis', 'terapis_tindakan_1', 'terapis_tindakan_2'];
 
 test('create_record pada sheet lama 23 kolom menambah kolom baru di kanan', () => {
   const oldRow = recordRow();

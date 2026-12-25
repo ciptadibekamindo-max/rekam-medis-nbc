@@ -65,7 +65,7 @@ test('create_record menyimpan diagnosa dokter & prognosis; pilihan asing dikoson
   assert.equal(post({ diagnosa_dokter: ' HNP L4-L5 ', prognosis: 'Cenderung Baik' }).ok, true);
   assert.equal(lastRow(gas).diagnosa_dokter, 'HNP L4-L5');
   assert.equal(lastRow(gas).prognosis, 'Cenderung Baik');
-  assert.deepEqual(gas.sheet('RekamMedis')[0].slice(-2), ['diagnosa_dokter', 'prognosis']);
+  assert.deepEqual(gas.sheet('RekamMedis')[0].slice(-4, -2), ['diagnosa_dokter', 'prognosis']);
   post({ prognosis: 'lain' });
   assert.equal(lastRow(gas).prognosis, '');
   assert.equal(lastRow(gas).diagnosa_dokter, '');

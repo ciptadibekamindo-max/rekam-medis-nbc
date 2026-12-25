@@ -21,8 +21,12 @@ const RECORD_HEADERS = [
   'lab_gula_darah', 'lab_gula_jenis', 'lab_asam_urat', 'lab_kolesterol', 'lab_hemoglobin',
   // Kategori pasien & jadwal sesi pengobatan
   'kategori_pasien', 'jumlah_sesi', 'jadwal_sesi',
-  'diagnosa_dokter', 'prognosis'
+  'diagnosa_dokter', 'prognosis',
+  // Terapis per tindakan, urutannya sama dengan isi kolom layanan (terapis = terapis konsultasi)
+  'terapis_tindakan_1', 'terapis_tindakan_2'
 ];
+
+const MAX_TINDAKAN = 2;
 
 const PROGNOSIS = ['Baik', 'Cenderung Baik', 'Meragukan', 'Cenderung Buruk'];
 
@@ -62,7 +66,8 @@ const ACTION_HAK = {
 // Kolom RM per bagian; kolom lain termasuk data awal
 const RM_SECTIONS = {
   rm_tcm: ['tcm_wang_lidah', 'tcm_wen_suara', 'tcm_wen_tanya', 'tcm_qie_nadi', 'tcm_diferensiasi_sindrom', 'thibun_mizaj', 'prognosis'],
-  rm_tindakan: ['layanan', 'titik_terapi', 'resep_herbal', 'anjuran_edukasi', 'jadwal_kontrol']
+  rm_tindakan: ['layanan', 'titik_terapi', 'resep_herbal', 'anjuran_edukasi', 'jadwal_kontrol',
+    'terapis_tindakan_1', 'terapis_tindakan_2']
 };
 const SESSION_DAYS = 7;
 
@@ -607,9 +612,19 @@ function visitsOnlySheetsError_() {
 
 function listVisits_(tanggal) {
   const day = /^\d{4}-\d{2}-\d{2}$/.test(String(tanggal || '')) ? tanggal : todayWib_();
-  return listVisitsRaw_()
+  const visits = listVisitsRaw_()
     .filter(v => v.tanggal === day)
     .sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)));
+  // Terapis konsultasi & tindakan diambil dari RM yang tertaut
+  const records = visits.some(v => v.record_id) ? sheetToObjects_('RekamMedis', RECORD_HEADERS) : [];
+  return visits.map(v => {
+    const rec = v.record_id && records.find(r => String(r.id) === String(v.record_id));
+    if (!rec) return Object.assign(v, { tindakan: [] });
+    return Object.assign(v, {
+      terapis: String(rec.terapis || '') || v.terapis,
+      tindakan: layananList_(rec.layanan).map((jenis, i) => ({ jenis: jenis, terapis: String(rec[`terapis_tindakan_${i + 1}`] || '') }))
+    });
+  });
 }
 
 function handleCreateVisit_(body, user) {
@@ -979,6 +994,38 @@ function diagnosisFields_(d) {
   return fields;
 }
 
+function layananList_(v) {
+  return String(v || '').split(',').map(s => s.trim()).filter(Boolean);
+}
+
+// Tindakan dalam satu sesi: maksimal 2 jenis berbeda, masing-masing dengan terapis.
+// `stored` = RM yang sedang diedit. Mengembalikan { error } atau { fields }.
+function checkTindakan_(d, stored) {
+  const list = layananList_(d.layanan);
+  const names = [d.terapis_tindakan_1, d.terapis_tindakan_2].map(t => String(t || '').trim());
+  const sent = d.terapis_tindakan_1 !== undefined || d.terapis_tindakan_2 !== undefined;
+  const unchanged = !!stored && layananList_(stored.layanan).join() === list.join();
+  const storedHasNames = !!stored && !!(stored.terapis_tindakan_1 || stored.terapis_tindakan_2);
+  // RM lama (belum ada terapis per tindakan) tetap bisa disimpan selama tindakannya tidak diubah
+  if (unchanged && (!sent || (!storedHasNames && !names.some(Boolean)))) return { fields: {} };
+  if (list.length > MAX_TINDAKAN) return { error: `Maksimal ${MAX_TINDAKAN} jenis tindakan dalam satu sesi.` };
+  if (new Set(list).size !== list.length) return { error: 'Jenis tindakan 1 dan 2 tidak boleh sama.' };
+  // Aplikasi versi lama tidak mengirim terapis tindakan
+  const missing = sent ? list.find((jenis, i) => !names[i]) : '';
+  if (missing) return { error: `Pilih terapis untuk ${missing}.` };
+  return { fields: {
+    terapis_tindakan_1: list[0] ? names[0] : '',
+    terapis_tindakan_2: list[1] ? names[1] : ''
+  } };
+}
+
+// RM tersimpan berdasarkan id, atau undefined
+function findRecord_(id, mode) {
+  return mode === 'supabase'
+    ? (supabaseRequest_(`medical_records?id=eq.${encodeURIComponent(id)}&limit=1`, 'GET') || [])[0]
+    : sheetToObjects_('RekamMedis', RECORD_HEADERS).find(r => String(r.id) === String(id));
+}
+
 // Kategori pasien & jadwal sesi. Field yang tidak dikirim (aplikasi versi lama)
 // tidak disertakan, supaya edit RM tidak menghapus jadwal yang sudah tersimpan.
 function programFields_(d) {
@@ -1214,10 +1261,12 @@ function doPost(e) {
       }
       const programError = programError_(d);
       if (programError) return jsonResponse_({ ok: false, error: programError });
+      const tindakan = hasHak_(user, 'rm_tindakan') ? checkTindakan_(d) : { fields: {} };
+      if (tindakan.error) return jsonResponse_({ ok: false, error: tindakan.error });
       const row = Object.assign({
         id: Utilities.getUuid(),
         created_at: new Date().toISOString()
-      }, allowedRecordFields_(buildRecordFields_(d), user), { wa_terkirim: false });
+      }, allowedRecordFields_(buildRecordFields_(d), user), tindakan.fields, { wa_terkirim: false });
       // Bagian yang tidak boleh diisi pengguna ini disimpan kosong
       Object.keys(RM_SECTIONS).forEach(s => {
         if (!hasHak_(user, s)) RM_SECTIONS[s].forEach(f => { row[f] = f === 'jadwal_kontrol' ? null : ''; });
@@ -1298,7 +1347,14 @@ function doPost(e) {
       }
       const programError = canAwal ? programError_(d) : '';
       if (programError) return jsonResponse_({ ok: false, error: programError });
-      const fields = allowedRecordFields_(buildRecordFields_(d), user);
+      let tindakan = { fields: {} };
+      if (hasHak_(user, 'rm_tindakan')) {
+        const stored = findRecord_(body.id, mode);
+        if (!stored) return jsonResponse_({ ok: false, error: 'Data tidak ditemukan.' });
+        tindakan = checkTindakan_(d, stored);
+        if (tindakan.error) return jsonResponse_({ ok: false, error: tindakan.error });
+      }
+      const fields = Object.assign(allowedRecordFields_(buildRecordFields_(d), user), tindakan.fields);
       if (mode === 'supabase') {
         const updated = supabaseRequest_(`medical_records?id=eq.${encodeURIComponent(body.id)}`, 'PATCH', fields);
         if (!updated || !updated.length) return jsonResponse_({ ok: false, error: 'Data tidak ditemukan.' });

@@ -30,6 +30,7 @@ const state = {
   visitSeq: 0,
   visitBusy: false,
   pendingVisitMove: null,
+  oldLayanan: '',           // layanan RM lama yang belum punya terapis per tindakan
   accessUserId: null,       // akun yang dipilih di menu Hak Akses
   recordVisit: null,        // kunjungan antrean yang sedang dibuatkan RM
   visitAfterPatient: false, // pasien baru dari "Pasien Datang" langsung masuk antrean
@@ -1002,11 +1003,55 @@ async function loadActiveProgram(patientId) {
 }
 
 // Layanan yang sudah dihapus dari pilihan tetap ditampilkan saat RM lama diedit
-function renderOldLayanan(values) {
-  $('layanan-lama').innerHTML = values.map(v => `
-    <label class="inline-flex items-center gap-1.5 bg-white border border-slate-300 rounded-lg px-3 py-1.5 cursor-pointer hover:border-nbc-green">
-      <input type="checkbox" name="layanan" value="${escapeHtml(v)}" checked class="accent-nbc-green"> ${escapeHtml(v)} (data lama)
-    </label>`).join('');
+// ---------------- Tindakan terapi (maksimal 2 per sesi) ----------------
+const LAYANAN = ['Akupunktur', 'Bekam Basah', 'Bekam Kering', 'Totok Punggung', 'Gurah', 'Akupresure', 'Ruqyah', 'Herbal & Thibun Nabawi'];
+
+// Jenis tindakan disimpan berurutan di `layanan`; terapisnya di terapis_tindakan_1/2
+function tindakanList(rec) {
+  return String(rec.layanan || '').split(',').map(s => s.trim()).filter(Boolean)
+    .map((jenis, i) => ({ jenis, terapis: String(rec[`terapis_tindakan_${i + 1}`] || '') }));
+}
+
+function tindakanText(rec) {
+  return tindakanList(rec).map(t => (t.terapis ? `${t.jenis} (${t.terapis})` : t.jenis)).join(', ');
+}
+
+// RM lama hanya punya satu terapis untuk semuanya
+function terapisLabel(rec) {
+  return tindakanList(rec).some(t => t.terapis) ? 'Terapis Konsultasi' : 'Terapis';
+}
+
+function renderTindakanForm(list) {
+  const tooMany = list.length > 2; // RM lama: ditampilkan sebagai catatan, dua baris dikosongkan
+  [1, 2].forEach(n => {
+    const t = (!tooMany && list[n - 1]) || { jenis: '', terapis: '' };
+    const options = t.jenis && !LAYANAN.includes(t.jenis) ? [t.jenis, ...LAYANAN] : LAYANAN;
+    $(`rec-tindakan-${n}`).innerHTML = `<option value="">${n === 1 ? '-- Pilih tindakan --' : '-- Tidak ada --'}</option>` + options.map(o =>
+      `<option value="${escapeHtml(o)}">${escapeHtml(o)}${LAYANAN.includes(o) ? '' : ' (data lama)'}</option>`).join('');
+    $(`rec-tindakan-${n}`).value = t.jenis;
+    renderTerapisOptions(t.terapis, $(`rec-tindakan-terapis-${n}`));
+  });
+  $('rec-tindakan-lama').textContent = tooMany
+    ? `Data lama: ${list.map(t => t.jenis).join(', ')}. Tetap tersimpan selama baris di atas dikosongkan.` : '';
+  $('rec-tindakan-lama').classList.toggle('hidden', !tooMany);
+}
+
+// Baris form → field RM, atau { error }. `oldLayanan` = layanan RM lama tanpa terapis per tindakan.
+function collectTindakan(rows, oldLayanan = '') {
+  const filled = rows.filter(r => r.jenis || r.terapis);
+  const layanan = filled.map(r => r.jenis).join(', ');
+  const asIs = { layanan: oldLayanan, terapis_tindakan_1: '', terapis_tindakan_2: '' };
+  if (oldLayanan && !filled.some(r => r.terapis)
+    && (layanan === oldLayanan || (!filled.length && oldLayanan.split(',').length > 2))) return asIs;
+  if (filled.some(r => !r.jenis)) return { error: 'Pilih jenis tindakan untuk terapis yang sudah dipilih.' };
+  if (filled.length === 2 && filled[0].jenis === filled[1].jenis) return { error: 'Jenis tindakan 1 dan 2 tidak boleh sama.' };
+  const missing = filled.find(r => !r.terapis);
+  if (missing) return { error: `Pilih terapis untuk ${missing.jenis}.` };
+  return {
+    layanan,
+    terapis_tindakan_1: filled[0] ? filled[0].terapis : '',
+    terapis_tindakan_2: filled[1] ? filled[1].terapis : ''
+  };
 }
 
 function updateAllergyNotice() {
@@ -1078,7 +1123,7 @@ function renderRecords() {
         <div class="flex flex-wrap items-start justify-between gap-2">
           <div>
             <h3 class="font-bold text-slate-900 text-sm">${escapeHtml(r.nama_pasien)} <span class="text-xs font-normal text-slate-500">• ${escapeHtml(r.no_rm)}</span></h3>
-            <p class="text-xs text-slate-500">${formatDateId(r.tanggal_kunjungan)} • Terapis: ${escapeHtml(r.terapis || '-')}</p>
+            <p class="text-xs text-slate-500">${formatDateId(r.tanggal_kunjungan)} • ${terapisLabel(r)}: ${escapeHtml(r.terapis || '-')}</p>
           </div>
           <div class="flex flex-wrap gap-1.5">${kategoriBadge}${waBadge}${kontrolBadge}</div>
         </div>
@@ -1087,7 +1132,7 @@ function renderRecords() {
           <p><strong>Keluhan:</strong> ${escapeHtml(r.keluhan_utama)}</p>
           ${r.tcm_diferensiasi_sindrom ? `<p><strong>Sindrom TCM:</strong> ${escapeHtml(r.tcm_diferensiasi_sindrom)}</p>` : ''}
           ${r.prognosis ? `<p><strong>Prognosis:</strong> ${escapeHtml(r.prognosis)}</p>` : ''}
-          ${r.layanan ? `<p><strong>Layanan:</strong> ${escapeHtml(r.layanan)}</p>` : ''}
+          ${r.layanan ? `<p><strong>Tindakan:</strong> ${escapeHtml(tindakanText(r))}</p>` : ''}
           ${labLine ? `<p><strong>Cek darah:</strong> ${escapeHtml(labLine)}</p>` : ''}
           ${sesi.length ? `<details><summary class="cursor-pointer font-semibold text-nbc-green">Lihat jadwal ${sesi.length} sesi</summary>
             <ol class="mt-1 grid grid-cols-1 sm:grid-cols-2 gap-x-4">${sesi.map((d, i) => `<li>${i + 1}. ${escapeHtml(formatSessionDate(d))}</li>`).join('')}</ol></details>` : ''}
@@ -1149,7 +1194,7 @@ function openRecordPrint(recId) {
 
     <table style="width:100%; border-collapse:collapse; font-size:12px; margin-bottom:12px;">
       <tr><td style="width:28%; padding:3px 0;"><strong>Nama Pasien</strong></td><td>: ${escapeHtml(rec.nama_pasien)}</td><td style="width:20%;"><strong>Tensi / Nadi</strong></td><td>: ${escapeHtml(rec.vital_tensi || '-')} mmHg / ${escapeHtml(rec.vital_nadi_bpm || '-')} BPM</td></tr>
-      <tr><td style="padding:3px 0;"><strong>No. WhatsApp</strong></td><td>: ${escapeHtml(rec.no_wa || '-')}</td><td><strong>Terapis</strong></td><td>: ${escapeHtml(rec.terapis || '-')}</td></tr>
+      <tr><td style="padding:3px 0;"><strong>No. WhatsApp</strong></td><td>: ${escapeHtml(rec.no_wa || '-')}</td><td><strong>${terapisLabel(rec)}</strong></td><td>: ${escapeHtml(rec.terapis || '-')}</td></tr>
       ${rec.diagnosa_dokter ? `<tr><td style="padding:3px 0;"><strong>Diagnosa Dokter</strong></td><td colspan="3">: ${escapeHtml(rec.diagnosa_dokter)}</td></tr>` : ''}
       <tr><td style="padding:3px 0;"><strong>Keluhan Utama</strong></td><td colspan="3">: ${escapeHtml(rec.keluhan_utama)}</td></tr>
       ${labLine ? `<tr><td style="padding:3px 0;"><strong>Cek Darah</strong></td><td colspan="3">: ${escapeHtml(labLine)}</td></tr>` : ''}
@@ -1169,7 +1214,7 @@ function openRecordPrint(recId) {
 
     <div style="border:1px solid #000; padding:10px; margin-bottom:14px; font-size:12px;">
       <p style="margin:0 0 6px; font-weight:700; text-transform:uppercase; font-size:11px;">Tindakan Terapi &amp; Resep</p>
-      <p style="margin:2px 0;"><strong>Layanan:</strong> ${escapeHtml(rec.layanan || '-')}</p>
+      <p style="margin:2px 0;"><strong>Tindakan:</strong> ${escapeHtml(tindakanText(rec) || '-')}</p>
       <p style="margin:2px 0;"><strong>Titik Terapi / Sunnah:</strong> ${escapeHtml(rec.titik_terapi || '-')}</p>
       <p style="margin:2px 0;"><strong>Resep Herbal / Thibun Nabawi:</strong> ${escapeHtml(rec.resep_herbal || '-')}</p>
       <p style="margin:2px 0;"><strong>Anjuran / Edukasi:</strong> ${escapeHtml(rec.anjuran_edukasi || '-')}</p>
@@ -1246,13 +1291,9 @@ function startEditRecord(recId) {
   if (!$('rec-gula-jenis').value) $('rec-gula-jenis').value = 'sewaktu';
   clearProgramForm();
   fillProgramForm(rec);
-  renderOldLayanan([]);
-  const layananSet = new Set(String(rec.layanan || '').split(',').map(s => s.trim()).filter(Boolean));
-  document.querySelectorAll('input[name="layanan"]').forEach(cb => {
-    cb.checked = layananSet.has(cb.value);
-    layananSet.delete(cb.value);
-  });
-  renderOldLayanan([...layananSet]);
+  const tindakan = tindakanList(rec);
+  state.oldLayanan = tindakan.some(t => t.terapis) ? '' : tindakan.map(t => t.jenis).join(', ');
+  renderTindakanForm(tindakan);
   // Pasien rekam medis ini mungkin tidak ada di daftar (terfilter pencarian,
   // batas 200, atau data lama tanpa patient_id): sediakan opsi dari data rekam medis.
   const inList = rec.patient_id && state.patients.some(p => String(p.id) === String(rec.patient_id));
@@ -1277,7 +1318,8 @@ function resetRecordForm() {
   $('rec-patient-select').value = ''; // input tersembunyi tidak ikut form.reset()
   closePatientResults();
   clearProgramForm();
-  renderOldLayanan([]);
+  state.oldLayanan = '';
+  renderTindakanForm([]);
   $('rec-tanggal').value = todayISO();
   state.editingRecordId = null;
   state.editingRecordPatient = null;
@@ -1547,8 +1589,7 @@ function defaultTerapisName() {
 
 // Isi ulang dropdown. Nama yang tidak ada di daftar (mis. RM lama, terapis
 // nonaktif) tetap ditampilkan sebagai opsi agar tidak hilang saat edit.
-function renderTerapisOptions(selected) {
-  const sel = $('rec-terapis');
+function renderTerapisOptions(selected, sel = $('rec-terapis')) {
   const want = String(selected ?? sel.value ?? '');
   const options = state.terapis.map(t => ({ nama: t.nama, note: t.jenis === 'freelance' ? ' (Freelance)' : '' }));
   if (want && !options.some(o => o.nama === want)) {
@@ -1564,6 +1605,7 @@ function renderTerapisOptions(selected) {
 function syncTerapisOptions() {
   const current = $('rec-terapis').value;
   renderTerapisOptions(state.editingRecordId ? current : (current || defaultTerapisName()));
+  [1, 2].forEach(n => renderTerapisOptions(undefined, $(`rec-tindakan-terapis-${n}`)));
 }
 
 // ---------------- Antrean Hari Ini (tampilan) ----------------
@@ -1592,7 +1634,9 @@ function setVisitMessage(msg) {
 function renderVisitCard(v) {
   const { prev, next } = visitNeighbors(v.status);
   const id = escapeHtml(v.id);
-  const info = [v.no_rm, `datang ${formatTimeId(v.jam_registrasi || v.created_at)}`, v.terapis].filter(Boolean);
+  const info = [v.no_rm, `datang ${formatTimeId(v.jam_registrasi || v.created_at)}`].filter(Boolean);
+  const petugas = [v.terapis ? `Konsultasi: ${v.terapis}` : '',
+    ...(v.tindakan || []).map(t => `${t.jenis}${t.terapis ? `: ${t.terapis}` : ''}`)].filter(Boolean);
   const btnBase = 'px-2 py-1 rounded-md text-[11px] font-semibold transition';
   const buttons = [];
   // Level Admin hanya bisa memajukan antrean (dijaga juga di server)
@@ -1614,6 +1658,7 @@ function renderVisitCard(v) {
     <div class="rounded-lg border border-slate-200 bg-white p-2.5 space-y-1.5">
       <p class="font-semibold text-sm text-slate-900 truncate">${escapeHtml(v.nama_pasien)}</p>
       <p class="text-[11px] text-slate-500">${info.map(escapeHtml).join(' • ')}</p>
+      ${petugas.map(p => `<p class="text-[11px] text-slate-600">${escapeHtml(p)}</p>`).join('')}
       <div class="flex flex-wrap gap-1">${buttons.join('')}</div>
     </div>`;
 }
@@ -2152,7 +2197,14 @@ async function handleRecordSubmit(e) {
     $('rec-program').scrollIntoView({ behavior: 'smooth', block: 'center' });
     return;
   }
-  const layananArr = [...document.querySelectorAll('input[name="layanan"]:checked')].map(cb => cb.value);
+  const tindakan = collectTindakan([1, 2].map(n => ({
+    jenis: $(`rec-tindakan-${n}`).value, terapis: $(`rec-tindakan-terapis-${n}`).value
+  })), state.oldLayanan);
+  if (tindakan.error && can('rm_tindakan')) {
+    showToast(tindakan.error, 'warning');
+    $('rec-tindakan-1').scrollIntoView({ behavior: 'smooth', block: 'center' });
+    return;
+  }
   const editingId = state.editingRecordId;
   const sendWa = !editingId && $('rec-send-wa').checked;
   const btn = $('btn-submit-record');
@@ -2177,7 +2229,9 @@ async function handleRecordSubmit(e) {
       prognosis: $('rec-prognosis').value,
       vital_tensi: $('rec-tensi').value.trim(),
       vital_nadi_bpm: $('rec-bpm').value.trim(),
-      layanan: layananArr.join(', '),
+      layanan: tindakan.layanan || '',
+      terapis_tindakan_1: tindakan.terapis_tindakan_1 || '',
+      terapis_tindakan_2: tindakan.terapis_tindakan_2 || '',
       titik_terapi: $('rec-titik').value.trim(),
       resep_herbal: $('rec-herbal').value.trim(),
       anjuran_edukasi: $('rec-anjuran').value.trim(),
@@ -2306,6 +2360,7 @@ async function handleTestPing() {
 // ---------------- Inisialisasi Aplikasi ----------------
 document.addEventListener('DOMContentLoaded', () => {
   $('rec-tanggal').value = todayISO();
+  renderTindakanForm([]);
 
   // Muat pengaturan ke modal
   const cfg = getConfig();
@@ -2445,6 +2500,12 @@ document.addEventListener('DOMContentLoaded', () => {
   $('form-record').addEventListener('focusout', (e) => {
     if (e.target.dataset.sessionIndex !== undefined && e.target.isConnected) commitSessionDate(e.target);
   });
+  // Memilih jenis tindakan mengisi terapisnya dengan akun yang sedang masuk (bisa diganti)
+  [1, 2].forEach(n => $(`rec-tindakan-${n}`).addEventListener('change', () => {
+    const ter = $(`rec-tindakan-terapis-${n}`);
+    if (!$(`rec-tindakan-${n}`).value) ter.value = '';
+    else if (!ter.value) ter.value = defaultTerapisName();
+  }));
   $('rec-gula-jenis').addEventListener('change', updateLabStatuses);
   document.addEventListener('input', (e) => {
     if (e.target.classList && e.target.classList.contains('lab-input')) updateLabStatuses();

@@ -22,7 +22,7 @@ test('create_record menyimpan kategori & jadwal di kolom baru sebelah kanan', ()
   assert.equal(res.ok, true, res.error);
   const sheet = gas.sheet('RekamMedis');
   assert.deepEqual(sheet[0].slice(0, 2), ['id', 'keluhan_utama']);
-  assert.deepEqual(sheet[0].slice(-5, -2), ['kategori_pasien', 'jumlah_sesi', 'jadwal_sesi']);
+  assert.deepEqual(sheet[0].slice(-7, -4), ['kategori_pasien', 'jumlah_sesi', 'jadwal_sesi']);
   const row = rows(gas)[1];
   assert.equal(row.kategori_pasien, 'pengobatan');
   assert.strictEqual(row.jumlah_sesi, 7);

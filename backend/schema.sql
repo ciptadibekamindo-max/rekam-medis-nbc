@@ -67,3 +67,8 @@ alter table public.medical_records
 alter table public.medical_records
   add column if not exists diagnosa_dokter text default '',
   add column if not exists prognosis text default '';
+
+-- Migrasi untuk tabel yang sudah ada (terapis per tindakan)
+alter table public.medical_records
+  add column if not exists terapis_tindakan_1 text default '',
+  add column if not exists terapis_tindakan_2 text default '';
