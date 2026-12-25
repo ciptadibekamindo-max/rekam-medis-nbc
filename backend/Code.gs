@@ -61,6 +61,7 @@ const HAK_TERKUNCI = { admin: ['rm_tcm', 'rm_tindakan'], terapis: [] };
 const ACTION_HAK = {
   create_patient: 'pasien', update_patient: 'pasien', import_patients: 'import_pasien',
   create_visit: 'antrean', move_visit: 'antrean', delete_visit: 'hapus_antrean',
+  save_booking: 'antrean', set_booking_status: 'antrean', set_libur: 'antrean',
   create_record: 'rm_awal', delete_record: 'hapus_rm', notify_wa: 'kirim_wa'
 };
 // Kolom RM per bagian; kolom lain termasuk data awal
@@ -89,6 +90,34 @@ const STERIL_HEADERS = [
 const STERIL_ALAT = ['Disterilkan', 'Sekali pakai, dibuang', 'Tidak memakai alat'];
 const STERIL_PAKAIAN = ['Diganti bersih', 'Tidak dipakai'];
 const STERIL_TEMPAT = 'Sudah dibersihkan';
+// Booking terapi: satu baris per booking; pindah waktu = baris baru, baris lama menjadi "Ubah Jadwal"
+const BOOKING_HEADERS = [
+  'id', 'created_at', 'tanggal', 'jam', 'patient_id', 'no_rm', 'nama_pasien', 'no_wa', 'terapis', 'tindakan',
+  'catatan', 'status', 'visit_id', 'pindah_dari', 'pindah_ke', 'dibuat_oleh', 'diubah_oleh', 'jam_diubah', 'riwayat'
+];
+const BOOKING_TEXT_COLS = ['tanggal', 'jam', 'no_rm', 'no_wa', 'catatan', 'riwayat'];
+// Hari libur: terapis kosong = klinik tutup sehari penuh
+const LIBUR_HEADERS = ['id', 'created_at', 'tanggal', 'terapis', 'keterangan', 'dibuat_oleh'];
+const BOOKING_MENUNGGU = ['Terjadwal', 'Terkonfirmasi'];
+const BOOKING_MENGISI = ['Terjadwal', 'Terkonfirmasi', 'Datang'];
+// Perpindahan status yang boleh ditekan langsung (pindah waktu lewat save_booking)
+const BOOKING_NEXT = {
+  'Terjadwal': ['Terkonfirmasi', 'Ubah Jadwal', 'Datang', 'Batal', 'Tidak datang'],
+  'Terkonfirmasi': ['Ubah Jadwal', 'Datang', 'Batal', 'Tidak datang'],
+  'Ubah Jadwal': ['Terjadwal', 'Batal'],
+  'Batal': ['Terjadwal'],
+  'Tidak datang': ['Terjadwal'],
+  'Datang': ['Terjadwal']
+};
+const SLOT_MENIT = 60;
+// Bawaan bila Administrator belum mengubah lewat menu Jadwal (0 = Ahad … 6 = Sabtu)
+const JADWAL_BAWAAN = {
+  ruangan: 4,
+  jam: {
+    0: ['09:00', '19:00'], 1: ['09:00', '21:00'], 2: ['09:00', '21:00'], 3: ['09:00', '21:00'],
+    4: ['09:00', '21:00'], 5: ['14:00', '17:00'], 6: ['09:00', '21:00']
+  }
+};
 const VISIT_STEPS = ['registrasi', 'konsultasi', 'terapi', 'selesai'];
 const LOGIN_MAX_FAIL = 5;
 // Kunci bertahap per 5 kali gagal berturut-turut: 15 menit, 1 jam, lalu 24 jam
@@ -623,10 +652,14 @@ function visitsOnlySheetsError_() {
   return jsonResponse_({ ok: false, error: 'Antrean pasien hanya tersedia untuk mode Google Sheets.' });
 }
 
-// Sheet Sterilisasi baru dibuat saat catatan pertama disimpan, bukan saat dibaca
-function listSteril_() {
+// Sheet tambahan baru dibuat saat baris pertama disimpan, bukan saat dibaca
+function readSheetIfExists_(name, headers) {
   const ss = getSpreadsheet_();
-  return ss && ss.getSheetByName('Sterilisasi') ? sheetToObjects_('Sterilisasi', STERIL_HEADERS) : [];
+  return ss && ss.getSheetByName(name) ? sheetToObjects_(name, headers) : [];
+}
+
+function listSteril_() {
+  return readSheetIfExists_('Sterilisasi', STERIL_HEADERS);
 }
 
 function visitTindakan_(rec) {
@@ -709,13 +742,14 @@ function handleSaveSteril_(body, user) {
   return jsonResponse_({ ok: true, data: row });
 }
 
-function handleCreateVisit_(body, user) {
-  const patient = sheetToObjects_('Pasien', PATIENT_HEADERS).find(p => String(p.id) === String(body.patient_id));
-  if (!body.patient_id || !patient) return jsonResponse_({ ok: false, error: 'Pasien tidak ditemukan.' });
+// Masukkan pasien ke antrean hari ini. Mengembalikan { error } atau { visit }.
+function addVisit_(patientId, user, terapis) {
+  const patient = sheetToObjects_('Pasien', PATIENT_HEADERS).find(p => String(p.id) === String(patientId));
+  if (!patientId || !patient) return { error: 'Pasien tidak ditemukan.' };
   const day = todayWib_();
   const active = listVisitsRaw_().some(v =>
     v.tanggal === day && String(v.patient_id) === String(patient.id) && v.status !== 'selesai');
-  if (active) return jsonResponse_({ ok: false, error: `${patient.nama} sudah ada di antrean hari ini.` });
+  if (active) return { error: `${patient.nama} sudah ada di antrean hari ini.` };
   const now = new Date().toISOString();
   const visit = {
     id: Utilities.getUuid(),
@@ -725,7 +759,7 @@ function handleCreateVisit_(body, user) {
     no_rm: normRm_(patient.no_rm),
     nama_pasien: String(patient.nama || ''),
     status: 'registrasi',
-    terapis: '',
+    terapis: terapis || '',
     record_id: '',
     jam_registrasi: now,
     jam_konsultasi: '',
@@ -737,7 +771,18 @@ function handleCreateVisit_(body, user) {
     wajib_steril: ''
   };
   appendObjectsToSheet_('Kunjungan', VISIT_HEADERS, [visit], ['tanggal', 'no_rm']);
-  return jsonResponse_({ ok: true, data: visit });
+  return { visit: visit };
+}
+
+// "+ Pasien Datang". Bila pasien punya booking hari ini, booking itu ikut menjadi Datang.
+function handleCreateVisit_(body, user) {
+  const day = todayWib_();
+  const booking = listBookingsRaw_().find(b => b.tanggal === day &&
+    String(b.patient_id) === String(body.patient_id) && BOOKING_MENUNGGU.indexOf(b.status) >= 0);
+  const res = addVisit_(body.patient_id, user, booking ? booking.terapis : '');
+  if (res.error) return jsonResponse_({ ok: false, error: res.error });
+  if (booking) changeBooking_(booking, { status: 'Datang', visit_id: res.visit.id }, user);
+  return jsonResponse_({ ok: true, data: res.visit });
 }
 
 function handleMoveVisit_(body, user) {
@@ -785,6 +830,298 @@ function linkVisitRecord_(visitId, recordId, user, terapis) {
     if (!visit.jam_konsultasi) fields.jam_konsultasi = now;
   }
   return updateSheetRowById_('Kunjungan', VISIT_HEADERS, visit.id, fields);
+}
+
+// ---------------- Booking & Jadwal Terapi ----------------
+function listBookingsRaw_() {
+  return readSheetIfExists_('Booking', BOOKING_HEADERS).map(b => Object.assign(b, {
+    tanggal: visitDate_(b.tanggal),
+    no_rm: normRm_(b.no_rm),
+    no_wa: String(b.no_wa || ''),
+    terapis: String(b.terapis || '')
+  }));
+}
+
+function listLibur_() {
+  return readSheetIfExists_('Libur', LIBUR_HEADERS).map(l => Object.assign(l, {
+    tanggal: visitDate_(l.tanggal), terapis: String(l.terapis || ''), keterangan: String(l.keterangan || '')
+  }));
+}
+
+function jadwalKlinik_() {
+  try {
+    return JSON.parse(getProp_('JADWAL_KLINIK') || 'null') || JADWAL_BAWAAN;
+  } catch (e) {
+    return JADWAL_BAWAAN;
+  }
+}
+
+function toMinutes_(jam) {
+  const m = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(String(jam || ''));
+  return m ? Number(m[1]) * 60 + Number(m[2]) : -1;
+}
+
+// Jam mulai booking pada satu tanggal menurut jam buka hari itu
+function slotsOf_(cfg, tanggal) {
+  const range = cfg.jam[new Date(`${tanggal}T00:00:00Z`).getUTCDay()];
+  const slots = [];
+  if (!range) return slots;
+  for (let m = toMinutes_(range[0]); m + SLOT_MENIT <= toMinutes_(range[1]); m += SLOT_MENIT) {
+    slots.push(`${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`);
+  }
+  return slots;
+}
+
+function slotPassed_(tanggal, jam) {
+  const today = todayWib_();
+  if (tanggal !== today) return tanggal < today;
+  return toMinutes_(jam) + SLOT_MENIT <= toMinutes_(Utilities.formatDate(new Date(), 'Asia/Jakarta', 'HH:mm'));
+}
+
+function jamText_(jam) {
+  return String(jam).replace(':', '.');
+}
+
+function terapisNames_() {
+  return listUsersRaw_().filter(u => u.aktif && u.tampil_terapis).map(u => String(u.nama || ''));
+}
+
+// Pesan error bila booking tidak muat di slot, atau ''. `ignoreId` = booking yang sedang dipindah/diubah.
+function slotError_(b, bookings, ignoreId) {
+  const cfg = jadwalKlinik_();
+  const libur = listLibur_().filter(l => l.tanggal === b.tanggal);
+  const tutup = libur.find(l => !l.terapis);
+  if (tutup) return `Klinik libur pada tanggal ini${tutup.keterangan ? ` (${tutup.keterangan})` : ''}.`;
+  if (slotsOf_(cfg, b.tanggal).indexOf(b.jam) < 0) return 'Jam ini di luar jam buka klinik.';
+  if (b.terapis && libur.some(l => l.terapis === b.terapis)) return `${b.terapis} libur pada tanggal ini.`;
+  const others = bookings.filter(x => x.tanggal === b.tanggal && String(x.id) !== String(ignoreId || ''));
+  const dup = others.find(x => String(x.patient_id) === String(b.patient_id) && BOOKING_MENUNGGU.indexOf(x.status) >= 0);
+  if (dup) return `${b.nama_pasien} sudah punya booking pukul ${jamText_(dup.jam)} pada tanggal ini.`;
+  const same = others.filter(x => x.jam === b.jam && BOOKING_MENGISI.indexOf(x.status) >= 0);
+  if (same.length >= cfg.ruangan) return `Pukul ${jamText_(b.jam)} sudah penuh (${cfg.ruangan} ruangan).`;
+  if (b.terapis && same.some(x => x.terapis === b.terapis)) return `${b.terapis} sudah punya pasien pukul ${jamText_(b.jam)}.`;
+  return '';
+}
+
+function bookingLog_(user, text) {
+  return `${Utilities.formatDate(new Date(), 'Asia/Jakarta', 'yyyy-MM-dd HH:mm')} ${user.nama}: ${text}`;
+}
+
+// Ubah booking tersimpan sambil mencatat petugas & jamnya
+function changeBooking_(b, fields, user, note) {
+  const all = Object.assign({}, fields, {
+    diubah_oleh: user.nama,
+    jam_diubah: new Date().toISOString(),
+    riwayat: [b.riwayat, bookingLog_(user, note || fields.status)].filter(Boolean).join('\n')
+  });
+  updateSheetRowById_('Booking', BOOKING_HEADERS, b.id, all);
+  return Object.assign(b, all);
+}
+
+// Pasien yang menurut RM punya sesi/kontrol pada `day` tetapi belum punya booking atau kunjungan.
+// Hanya RM terbaru tiap pasien yang dipakai, karena jadwal lama bisa sudah diganti.
+function withoutTime_(day, bookings) {
+  if (day < todayWib_()) return [];
+  const newer = (a, b) => visitDate_(a.tanggal_kunjungan).localeCompare(visitDate_(b.tanggal_kunjungan)) ||
+    String(a.created_at).localeCompare(String(b.created_at));
+  const last = new Map();
+  const program = new Map();
+  sheetToObjects_('RekamMedis', RECORD_HEADERS).forEach(r => {
+    const key = String(r.patient_id || '');
+    if (!key) return;
+    if (!last.has(key) || newer(r, last.get(key)) >= 0) last.set(key, r);
+    if (r.kategori_pasien === 'pengobatan' && (!program.has(key) || newer(r, program.get(key)) >= 0)) program.set(key, r);
+  });
+  const skip = new Set(bookings.filter(b => b.tanggal === day).map(b => String(b.patient_id))
+    .concat(listVisitsRaw_().filter(v => v.tanggal === day).map(v => String(v.patient_id))));
+  const out = [];
+  last.forEach((r, key) => {
+    if (skip.has(key)) return;
+    const dates = sessionDates_((program.get(key) || {}).jadwal_sesi);
+    const n = dates.indexOf(day) + 1;
+    if (!n && visitDate_(r.jadwal_kontrol) !== day) return;
+    out.push({
+      patient_id: key, nama_pasien: String(r.nama_pasien || ''), no_rm: normRm_(r.no_rm),
+      alasan: n ? `Sesi ${n} dari ${dates.length}` : 'Kontrol'
+    });
+  });
+  return out.sort((a, b) => a.nama_pasien.localeCompare(b.nama_pasien));
+}
+
+function jadwalHarian_(tanggal) {
+  const today = todayWib_();
+  const day = isIsoDate_(String(tanggal || '')) ? tanggal : today;
+  const cfg = jadwalKlinik_();
+  const bookings = listBookingsRaw_();
+  const libur = listLibur_();
+  const tutup = libur.find(l => l.tanggal === day && !l.terapis);
+  const visitIds = new Set(listVisitsRaw_().map(v => String(v.id)));
+  const byTime = (a, b) => `${a.tanggal} ${a.jam} ${a.created_at}`.localeCompare(`${b.tanggal} ${b.jam} ${b.created_at}`);
+  return {
+    tanggal: day,
+    hariIni: today,
+    jamSekarang: Utilities.formatDate(new Date(), 'Asia/Jakarta', 'HH:mm'),
+    slots: tutup ? [] : slotsOf_(cfg, day),
+    ruangan: cfg.ruangan,
+    tutup: tutup ? { keterangan: tutup.keterangan } : null,
+    terapis: terapisNames_(),
+    terapisLibur: libur.filter(l => l.tanggal === day && l.terapis).map(l => l.terapis),
+    // antrean_ada = false: kunjungannya sudah dihapus, booking boleh dikembalikan
+    bookings: bookings.filter(b => b.tanggal === day).sort(byTime)
+      .map(b => Object.assign(b, { antrean_ada: visitIds.has(String(b.visit_id)) })),
+    belumJam: tutup ? [] : withoutTime_(day, bookings),
+    jadwalUlang: bookings.filter(b => b.status === 'Ubah Jadwal' && !b.pindah_ke).sort(byTime),
+    terlewat: bookings.filter(b => b.tanggal < today && BOOKING_MENUNGGU.indexOf(b.status) >= 0).sort(byTime),
+    pengaturan: {
+      jam: cfg.jam,
+      ruangan: cfg.ruangan,
+      libur: libur.filter(l => !l.terapis && l.tanggal >= today).map(l => ({ tanggal: l.tanggal, keterangan: l.keterangan }))
+        .sort((a, b) => a.tanggal.localeCompare(b.tanggal))
+    }
+  };
+}
+
+// Tiga pemakaian: booking baru; `id` = ubah terapis/tindakan/catatan; `from_id` = pindah waktu
+function handleSaveBooking_(body, user) {
+  const d = body.data || {};
+  const bookings = listBookingsRaw_();
+  const text = (v, max) => String(v || '').trim().slice(0, max);
+  const isi = { terapis: text(d.terapis, 100), tindakan: text(d.tindakan, 100), catatan: text(d.catatan, 300) };
+  const refId = body.id || body.from_id;
+  const old = refId ? bookings.find(b => String(b.id) === String(refId)) : null;
+  if (refId && !old) return jsonResponse_({ ok: false, error: 'Booking tidak ditemukan.' });
+  if (isi.terapis && !(old && old.terapis === isi.terapis) && terapisNames_().indexOf(isi.terapis) < 0) {
+    return jsonResponse_({ ok: false, error: 'Terapis tidak ada di daftar terapis aktif.' });
+  }
+
+  if (body.id) {
+    if (BOOKING_MENUNGGU.indexOf(old.status) < 0) {
+      return jsonResponse_({ ok: false, code: 'CONFLICT', error: `Booking ini sudah berstatus ${old.status}. Jadwal dimuat ulang.` });
+    }
+    const err = isi.terapis !== old.terapis ? slotError_(Object.assign({}, old, isi), bookings, old.id) : '';
+    if (err) return jsonResponse_({ ok: false, error: err });
+    return jsonResponse_({ ok: true, data: changeBooking_(old, isi, user, 'isi booking diubah') });
+  }
+
+  if (old && (BOOKING_MENUNGGU.concat('Ubah Jadwal').indexOf(old.status) < 0 || old.pindah_ke)) {
+    return jsonResponse_({ ok: false, code: 'CONFLICT', error: 'Booking ini sudah diubah petugas lain. Jadwal dimuat ulang.' });
+  }
+  const patientId = old ? old.patient_id : d.patient_id;
+  const patient = sheetToObjects_('Pasien', PATIENT_HEADERS).find(p => String(p.id) === String(patientId));
+  if (!patientId || !patient) return jsonResponse_({ ok: false, error: 'Pilih pasien terlebih dahulu.' });
+  if (!isIsoDate_(String(d.tanggal || ''))) return jsonResponse_({ ok: false, error: 'Tanggal booking tidak valid.' });
+  if (toMinutes_(d.jam) < 0) return jsonResponse_({ ok: false, error: 'Pilih jam booking.' });
+  if (slotPassed_(d.tanggal, d.jam)) return jsonResponse_({ ok: false, error: 'Waktu ini sudah lewat.' });
+  const row = Object.assign({
+    id: Utilities.getUuid(),
+    created_at: new Date().toISOString(),
+    tanggal: d.tanggal,
+    jam: d.jam,
+    patient_id: patient.id,
+    no_rm: normRm_(patient.no_rm),
+    nama_pasien: String(patient.nama || ''),
+    no_wa: normalizePhone_(patient.no_wa)
+  }, isi, {
+    status: 'Terjadwal',
+    visit_id: '',
+    pindah_dari: old ? old.id : '',
+    pindah_ke: '',
+    dibuat_oleh: user.nama,
+    diubah_oleh: '',
+    jam_diubah: '',
+    riwayat: bookingLog_(user, old ? `Terjadwal (pindah dari ${old.tanggal} ${jamText_(old.jam)})` : 'Terjadwal')
+  });
+  const err = slotError_(row, bookings, old ? old.id : '');
+  if (err) return jsonResponse_({ ok: false, error: err });
+  appendObjectsToSheet_('Booking', BOOKING_HEADERS, [row], BOOKING_TEXT_COLS);
+  if (old) {
+    changeBooking_(old, { status: 'Ubah Jadwal', pindah_ke: row.id }, user, `Ubah Jadwal ke ${row.tanggal} ${jamText_(row.jam)}`);
+  }
+  return jsonResponse_({ ok: true, data: row });
+}
+
+function handleSetBookingStatus_(body, user) {
+  const bookings = listBookingsRaw_();
+  const b = bookings.find(x => String(x.id) === String(body.id));
+  if (!body.id || !b) return jsonResponse_({ ok: false, error: 'Booking tidak ditemukan.' });
+  if (b.status !== body.from || b.pindah_ke) {
+    return jsonResponse_({ ok: false, code: 'CONFLICT', error: `Booking ${b.nama_pasien} sudah diubah petugas lain. Jadwal dimuat ulang.` });
+  }
+  const to = String(body.to || '');
+  if ((BOOKING_NEXT[b.status] || []).indexOf(to) < 0) {
+    return jsonResponse_({ ok: false, error: `Status ${b.status} tidak bisa diubah menjadi ${to}.` });
+  }
+  const today = todayWib_();
+  const fields = { status: to };
+
+  if (to === 'Datang') {
+    // Pasien mungkin sudah dimasukkan ke antrean tanpa lewat booking: tautkan saja
+    let visit = listVisitsRaw_().find(v => v.tanggal === b.tanggal && String(v.patient_id) === String(b.patient_id));
+    if (!visit) {
+      if (b.tanggal !== today) return jsonResponse_({ ok: false, error: 'Datang hanya bisa ditekan pada hari booking.' });
+      const res = addVisit_(b.patient_id, user, b.terapis);
+      if (res.error) return jsonResponse_({ ok: false, error: res.error });
+      visit = res.visit;
+    }
+    fields.visit_id = visit.id;
+  }
+  if (to === 'Tidak datang' && (b.tanggal > today ||
+    (b.tanggal === today && toMinutes_(b.jam) > toMinutes_(Utilities.formatDate(new Date(), 'Asia/Jakarta', 'HH:mm'))))) {
+    return jsonResponse_({ ok: false, error: 'Waktu booking belum tiba.' });
+  }
+  if (to === 'Terjadwal') {
+    if (b.status === 'Datang' && listVisitsRaw_().some(v => String(v.id) === String(b.visit_id))) {
+      return jsonResponse_({ ok: false, error: 'Pasien masih ada di antrean. Hapus dulu dari antrean bila salah tekan.' });
+    }
+    // Pada hari yang sama jam yang sudah lewat tetap boleh, mis. pasien ternyata datang terlambat
+    if (b.tanggal < today) return jsonResponse_({ ok: false, error: 'Tanggal booking sudah lewat. Buat booking baru.' });
+    const err = slotError_(b, bookings, b.id);
+    if (err) return jsonResponse_({ ok: false, error: err });
+    fields.visit_id = '';
+  }
+  return jsonResponse_({ ok: true, data: changeBooking_(b, fields, user, to === 'Terjadwal' ? 'dikembalikan ke Terjadwal' : to) });
+}
+
+// Tandai / batalkan libur. terapis kosong = klinik (khusus Administrator).
+function handleSetLibur_(body, user) {
+  const tanggal = String(body.tanggal || '');
+  const terapis = String(body.terapis || '').trim();
+  if (!isIsoDate_(tanggal)) return jsonResponse_({ ok: false, error: 'Tanggal libur tidak valid.' });
+  if (!terapis && user.role !== 'administrator') return forbiddenError_();
+  const same = listLibur_().filter(l => l.tanggal === tanggal && l.terapis === terapis);
+  if (!body.libur) {
+    same.forEach(l => deleteSheetRowById_('Libur', LIBUR_HEADERS, l.id));
+  } else if (!same.length) {
+    if (terapis && terapisNames_().indexOf(terapis) < 0) return jsonResponse_({ ok: false, error: 'Terapis tidak ditemukan.' });
+    appendObjectsToSheet_('Libur', LIBUR_HEADERS, [{
+      id: Utilities.getUuid(), created_at: new Date().toISOString(), tanggal: tanggal, terapis: terapis,
+      keterangan: String(body.keterangan || '').trim().slice(0, 100), dibuat_oleh: user.nama
+    }], ['tanggal', 'keterangan']);
+  }
+  // Booking yang sudah ada tidak dibatalkan otomatis; petugas diberi tahu jumlahnya
+  const terdampak = body.libur ? listBookingsRaw_().filter(b => b.tanggal === tanggal &&
+    BOOKING_MENUNGGU.indexOf(b.status) >= 0 && (!terapis || b.terapis === terapis)).length : 0;
+  return jsonResponse_({ ok: true, terdampak: terdampak });
+}
+
+function handleSaveJadwal_(body) {
+  const d = body.data || {};
+  const ruangan = Number(d.ruangan);
+  if (!Number.isInteger(ruangan) || ruangan < 1 || ruangan > 50) return jsonResponse_({ ok: false, error: 'Jumlah ruangan harus 1 sampai 50.' });
+  const jam = {};
+  for (let h = 0; h < 7; h++) {
+    const r = (d.jam || {})[h];
+    if (!r) { jam[h] = null; continue; }
+    const buka = toMinutes_(r[0]);
+    const tutup = toMinutes_(r[1]);
+    if (buka < 0 || tutup < 0 || tutup - buka < SLOT_MENIT) {
+      return jsonResponse_({ ok: false, error: 'Jam tutup harus minimal 60 menit setelah jam buka.' });
+    }
+    jam[h] = [r[0], r[1]];
+  }
+  const cfg = { ruangan: ruangan, jam: jam };
+  scriptProps_().setProperty('JADWAL_KLINIK', JSON.stringify(cfg));
+  return jsonResponse_({ ok: true, data: cfg });
 }
 
 // ---------------- Adapter Google Sheets ----------------
@@ -1270,6 +1607,11 @@ function doGet(e) {
       return jsonResponse_(Object.assign({ ok: true }, visitsWithSteril_(p.tanggal || '')));
     }
 
+    if (action === 'list_bookings') {
+      if (getDbMode_() !== 'sheets') return visitsOnlySheetsError_();
+      return jsonResponse_({ ok: true, data: jadwalHarian_(p.tanggal || '') });
+    }
+
     return jsonResponse_({ ok: false, error: `Action GET tidak dikenali: ${action}` });
   } catch (err) {
     return jsonResponse_({ ok: false, error: err.message });
@@ -1312,6 +1654,14 @@ function doPost(e) {
       if (!body.id) return jsonResponse_({ ok: false, error: 'Parameter id wajib diisi.' });
       deleteSheetRowById_('Kunjungan', VISIT_HEADERS, body.id);
       return jsonResponse_({ ok: true, id: body.id });
+    }
+
+    if (['save_booking', 'set_booking_status', 'set_libur', 'save_jadwal'].indexOf(action) >= 0) {
+      if (mode !== 'sheets') return visitsOnlySheetsError_();
+      if (action === 'save_booking') return handleSaveBooking_(body, user);
+      if (action === 'set_booking_status') return handleSetBookingStatus_(body, user);
+      if (action === 'set_libur') return handleSetLibur_(body, user);
+      return user.role === 'administrator' ? handleSaveJadwal_(body) : forbiddenError_();
     }
 
     if (action === 'save_steril') {
@@ -1425,6 +1775,8 @@ function doPost(e) {
       const ownRecords = sheetToObjects_('RekamMedis', RECORD_HEADERS)
         .filter(r => String(r.patient_id) === String(body.id));
       ownRecords.forEach(r => updateSheetRowById_('RekamMedis', RECORD_HEADERS, r.id, recordFields));
+      listBookingsRaw_().filter(b => String(b.patient_id) === String(body.id) && (b.nama_pasien !== nama || b.no_wa !== noWa))
+        .forEach(b => updateSheetRowById_('Booking', BOOKING_HEADERS, b.id, recordFields));
       const patient = sheetToObjects_('Pasien', PATIENT_HEADERS).find(p => String(p.id) === String(body.id));
       return jsonResponse_({ ok: true, data: patient, recordsUpdated: ownRecords.length });
     }

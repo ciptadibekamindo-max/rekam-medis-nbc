@@ -39,6 +39,15 @@
 - Satu baris per tindakan per kunjungan. Tidak pernah masuk RM, cetak resume, atau WA; tidak ikut terhapus bersama antrean/RM.
 - Bisa diisi semua akun mulai tahap `terapi`; tidak menahan tombol Selesai. Setelah Selesai, tindakan yang belum diisi ditandai merah di kartu dan dihitung di peringatan Dashboard (termasuk hari sebelumnya).
 
+### Booking & jadwal terapi (Sheet: `Booking`, `Libur`; hanya mode Google Sheets)
+`Booking`: `id`, `created_at`, `tanggal`, `jam` (teks `HH:mm`), `patient_id`, `no_rm`, `nama_pasien`, `no_wa`, `terapis` (boleh kosong), `tindakan` (rencana), `catatan`, `status`, `visit_id`, `pindah_dari`, `pindah_ke`, `dibuat_oleh`, `diubah_oleh`, `jam_diubah`, `riwayat` (satu baris per perubahan: waktu, petugas, status).
+`Libur`: `id`, `created_at`, `tanggal`, `terapis` (kosong = klinik tutup), `keterangan`, `dibuat_oleh`.
+- Slot 60 menit sesuai jam buka. Bawaan: Senin–Kamis & Sabtu 09.00–21.00, Jumat 14.00–17.00, Ahad 09.00–19.00, 4 ruangan. Administrator mengubahnya di menu Jadwal (Script Property `JADWAL_KLINIK`, bukan rahasia).
+- Batas per slot: jumlah ruangan, dan satu pasien per terapis. Yang mengisi slot: `Terjadwal`, `Terkonfirmasi`, `Datang`. Satu pasien hanya boleh punya satu booking menunggu per tanggal. Pasien tanpa booking tidak dihitung.
+- Status: `Terjadwal`, `Terkonfirmasi`, `Ubah Jadwal`, `Datang`, `Batal`, `Tidak datang`. Pindah waktu membuat baris baru dan baris lama menjadi `Ubah Jadwal` + `pindah_ke`; `Ubah Jadwal` tanpa `pindah_ke` tampil di "Perlu dijadwalkan ulang".
+- `Datang` memasukkan pasien ke antrean (terapis ikut terisi). "+ Pasien Datang" di Dashboard ikut menandai booking hari itu.
+- "Belum ada jam" dibaca dari `jadwal_sesi`/`jadwal_kontrol` RM terbaru tiap pasien; RM tidak diubah.
+
 ## 4. Kontrak Endpoint REST API (`Code.gs`)
 - Semua aksi selain `ping` dan `login` wajib mengirim `token` sesi. Token tidak valid/kedaluwarsa → `{ ok: false, code: "AUTH" }`; aksi tanpa hak akses → `{ ok: false, code: "FORBIDDEN" }`. Kolom RM di bagian yang tidak berhak diabaikan saat simpan (nilai lama tidak berubah).
 - `POST { action: "login", username, pin }` → `{ ok, data: { token, expiresAt, user } }` (sesi 7 hari; tiap 5x PIN salah berturut-turut → dikunci bertahap 15 menit, 1 jam, lalu 24 jam; reset PIN oleh admin membuka kunci).
@@ -58,6 +67,11 @@
 - `POST { action: "save_steril", token, visit_id, tindakan, data: { alat, pakaian, tempat, catatan? } }` (semua akun, mode Sheets) → simpan catatan sterilisasi satu tindakan. Sudah ada → diperbaiki bila oleh pengisinya/Administrator (`petugas` & `jam` tetap); akun lain → `{ ok: false, code: "CONFLICT", data }`.
 - `POST { action: "create_visit", token, patient_id }` → pasien masuk antrean (status `registrasi`). Ditolak bila pasien itu masih punya kunjungan hari ini yang belum `selesai`.
 - `POST { action: "move_visit", token, id, from, to, terapis? }` → pindah satu tahap maju/mundur. `from` = status yang dilihat petugas; bila status di server sudah berbeda → `{ ok: false, code: "CONFLICT" }`. Maju mengisi `jam_<to>`; mundur mengosongkan `jam_<from>`. Level Admin tidak bisa mundur (`FORBIDDEN`). Pindah ke `selesai` cukup dengan hak `rm_tindakan`, tanpa `antrean` (Terapis/Administrator); Admin → `FORBIDDEN`.
+- `GET ?action=list_bookings&tanggal=...&token=...` (mode Sheets) → `{ tanggal, hariIni, jamSekarang, slots, ruangan, tutup, terapis, terapisLibur, bookings, belumJam, jadwalUlang, terlewat, pengaturan }`.
+- `POST { action: "save_booking", token, data: { patient_id, tanggal, jam, terapis, tindakan, catatan } }` (hak `antrean`) → booking baru. Dengan `from_id` = pindah waktu; dengan `id` = ubah terapis/tindakan/catatan saja.
+- `POST { action: "set_booking_status", token, id, from, to }` (hak `antrean`) → ubah status; `from` usang → `CONFLICT`.
+- `POST { action: "set_libur", token, tanggal, terapis, libur, keterangan? }` → libur terapis (hak `antrean`) atau klinik (`terapis` kosong, Administrator). `terdampak` = jumlah booking menunggu pada tanggal itu; booking tidak dibatalkan otomatis.
+- `POST { action: "save_jadwal", token, data: { jam: { 0..6: [buka, tutup] | null }, ruangan } }` (Administrator).
 - `POST { action: "delete_visit", token, id }` (hak `hapus_antrean`) → hapus kunjungan dari antrean (mis. pasien batal).
 - Frontend menyegarkan antrean otomatis tiap 30 detik selama tab Dashboard terbuka dan halaman terlihat.
 - `POST { action: "notify_wa", token, target, message, recordId }` → kirim notifikasi/pengingat kontrol via API WhatsApp. Gagal → `{ ok: false, status, error }` berisi kode HTTP & isi jawaban gateway (maks 200 karakter, token disamarkan). Gateway tak terjangkau tidak menggagalkan penyimpanan RM.

@@ -112,12 +112,15 @@
         <p class="text-[11px] text-slate-500 truncate">Rekam Medis TCM &amp; Thibun</p>
       </div>
     </div>
-    <nav aria-label="Menu utama" class="fixed bottom-0 inset-x-0 z-30 h-16 px-1 py-1.5 bg-white border-t border-slate-200 grid grid-flow-col auto-cols-fr gap-1 md:static md:h-auto md:flex-1 md:overflow-y-auto md:border-t-0 md:p-3 md:flex md:flex-col">
+    <nav aria-label="Menu utama" class="fixed bottom-0 inset-x-0 z-30 h-16 px-1 py-1.5 bg-white border-t border-slate-200 grid grid-flow-col auto-cols-[minmax(3.6rem,1fr)] overflow-x-auto overflow-y-hidden [scrollbar-width:none] whitespace-nowrap gap-1 md:static md:h-auto md:flex-1 md:overflow-x-hidden md:overflow-y-auto md:border-t-0 md:p-3 md:flex md:flex-col">
       <button type="button" data-tab="dashboard" title="Dashboard" class="tab-btn tab-active flex flex-col md:flex-row items-center justify-center md:justify-start gap-0.5 md:gap-3 px-1 md:px-3 py-1.5 md:py-2.5 rounded-lg text-[11px] leading-tight md:text-sm font-semibold text-slate-600 hover:bg-slate-100 transition">
         <svg class="h-5 w-5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4h7v7H4zM13 4h7v4h-7zM13 11h7v9h-7zM4 14h7v6H4z"/></svg><span class="nav-label">Dashboard</span>
       </button>
       <button type="button" data-tab="input" data-hak="rm_awal" title="Input RM" class="tab-btn flex flex-col md:flex-row items-center justify-center md:justify-start gap-0.5 md:gap-3 px-1 md:px-3 py-1.5 md:py-2.5 rounded-lg text-[11px] leading-tight md:text-sm font-semibold text-slate-600 hover:bg-slate-100 transition">
         <svg class="h-5 w-5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span class="nav-label">Input RM</span>
+      </button>
+      <button type="button" data-tab="jadwal" title="Jadwal" class="tab-btn flex flex-col md:flex-row items-center justify-center md:justify-start gap-0.5 md:gap-3 px-1 md:px-3 py-1.5 md:py-2.5 rounded-lg text-[11px] leading-tight md:text-sm font-semibold text-slate-600 hover:bg-slate-100 transition">
+        <svg class="h-5 w-5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 5h14v15H5zM5 10h14M9 3v4M15 3v4M9 14h2M13 14h2"/></svg><span class="nav-label">Jadwal</span>
       </button>
       <button type="button" data-tab="riwayat" title="Riwayat" class="tab-btn flex flex-col md:flex-row items-center justify-center md:justify-start gap-0.5 md:gap-3 px-1 md:px-3 py-1.5 md:py-2.5 rounded-lg text-[11px] leading-tight md:text-sm font-semibold text-slate-600 hover:bg-slate-100 transition">
         <svg class="h-5 w-5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h9l4 4v14H6zM14 3v5h5M9 13h7M9 17h5"/></svg><span class="nav-label">Riwayat</span>
@@ -515,6 +518,23 @@
     </section>
 
     <!-- TAB: PASIEN -->
+    <section id="tab-jadwal" class="tab-panel hidden space-y-4">
+      <div class="bg-white rounded-xl border border-slate-200 p-4 flex flex-wrap items-center justify-between gap-3">
+        <h2 id="jadwal-title" class="font-bold text-slate-900"></h2>
+        <div class="flex flex-wrap items-center gap-2">
+          <button type="button" id="btn-jadwal-prev" aria-label="Hari sebelumnya" title="Hari sebelumnya" class="px-3 py-2 rounded-lg border border-slate-300 text-xs font-semibold hover:bg-slate-50 transition">&lt;</button>
+          <input type="date" id="jadwal-date" aria-label="Tanggal jadwal" class="rounded-lg border border-slate-300 px-2 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-nbc-green">
+          <button type="button" id="btn-jadwal-next" aria-label="Hari berikutnya" title="Hari berikutnya" class="px-3 py-2 rounded-lg border border-slate-300 text-xs font-semibold hover:bg-slate-50 transition">&gt;</button>
+          <button type="button" id="btn-jadwal-today" class="hidden px-3 py-2 rounded-lg border border-nbc-green text-nbc-green text-xs font-semibold hover:bg-green-50 transition">Hari ini</button>
+          <button type="button" id="btn-jadwal-settings" class="admin-only hidden px-3 py-2 rounded-lg border border-slate-300 text-xs font-semibold hover:bg-slate-50 transition">Pengaturan Jadwal</button>
+          <button type="button" id="btn-booking-new" data-hak="antrean" class="px-3.5 py-2 rounded-lg bg-nbc-green text-white text-xs font-bold hover:bg-nbc-dark transition">+ Booking</button>
+        </div>
+      </div>
+      <p id="jadwal-message" class="hidden rounded-xl border border-red-200 bg-red-50 px-4 py-2 text-xs text-nbc-red"></p>
+      <div id="jadwal-top" class="space-y-3"></div>
+      <div id="jadwal-slots" class="space-y-2"></div>
+    </section>
+
     <section id="tab-pasien" class="tab-panel hidden space-y-4">
       <div class="bg-white rounded-xl border border-slate-200 p-4 flex flex-col sm:flex-row gap-3">
         <input id="search-patients" type="search" placeholder="Cari nama, No. RM, atau nomor WhatsApp..." class="flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-nbc-green">
@@ -629,6 +649,67 @@
         <div class="flex justify-end gap-2 pt-2 border-t border-slate-100">
           <button type="button" data-close-modal="modal-visit-terapis" class="px-4 py-2 rounded-lg border border-slate-300 text-xs font-semibold hover:bg-slate-50">Batal</button>
           <button id="btn-visit-terapis-ok" type="button" class="px-5 py-2 rounded-lg bg-nbc-green hover:bg-nbc-dark disabled:opacity-60 text-white text-xs font-bold">Mulai Konsultasi</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: BOOKING -->
+  <div id="modal-booking" class="fixed inset-0 z-40 hidden bg-slate-900/50 p-4 items-center justify-center no-print">
+    <div class="bg-white rounded-2xl shadow-xl max-w-md w-full overflow-hidden">
+      <div class="px-5 py-3.5 bg-nbc-green text-white flex items-center justify-between">
+        <h3 id="booking-title" class="font-bold text-sm sm:text-base">Booking Baru</h3>
+        <button type="button" data-close-modal="modal-booking" class="text-white/80 hover:text-white text-xl leading-none">&times;</button>
+      </div>
+      <form id="form-booking" class="p-5 space-y-3 max-h-[80vh] overflow-y-auto">
+        <div>
+          <p class="block text-xs font-semibold text-slate-700 mb-1">Pasien *</p>
+          <p id="booking-patient" class="text-sm font-semibold text-slate-900"></p>
+          <p id="booking-old" class="text-xs text-slate-500"></p>
+        </div>
+        <div id="booking-search-box" class="space-y-1">
+          <input id="booking-search" type="search" autocomplete="off" aria-label="Cari pasien" placeholder="Cari nama, No RM, atau No WA..." class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-nbc-green disabled:bg-slate-100">
+          <div id="booking-results" class="max-h-44 overflow-y-auto divide-y divide-slate-100 rounded-lg text-sm"></div>
+          <button type="button" id="btn-booking-new-patient" data-hak="pasien" class="text-xs font-semibold text-nbc-green hover:underline">+ Pasien Baru</button>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div><label for="booking-tanggal" class="block text-xs font-semibold text-slate-700 mb-1">Tanggal *</label><input type="date" id="booking-tanggal" required class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-nbc-green disabled:bg-slate-100"></div>
+          <div><label for="booking-jam" class="block text-xs font-semibold text-slate-700 mb-1">Jam *</label><select id="booking-jam" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-nbc-green disabled:bg-slate-100"></select></div>
+        </div>
+        <div><label for="booking-terapis" class="block text-xs font-semibold text-slate-700 mb-1">Terapis</label><select id="booking-terapis" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-nbc-green disabled:bg-slate-100"></select></div>
+        <p id="booking-note" class="text-xs font-semibold text-nbc-red"></p>
+        <div><label for="booking-tindakan" class="block text-xs font-semibold text-slate-700 mb-1">Rencana Tindakan</label><select id="booking-tindakan" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-nbc-green disabled:bg-slate-100"></select></div>
+        <div><label for="booking-catatan" class="block text-xs font-semibold text-slate-700 mb-1">Catatan</label><input type="text" id="booking-catatan" maxlength="300" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-nbc-green disabled:bg-slate-100"></div>
+        <div class="flex flex-wrap justify-end gap-2 pt-2 border-t border-slate-100">
+          <button type="button" id="btn-booking-later" class="hidden px-3 py-2 rounded-lg border border-slate-300 text-xs font-semibold hover:bg-slate-50 transition">Waktu baru belum pasti</button>
+          <button type="submit" id="btn-booking-save" class="px-5 py-2 rounded-lg bg-nbc-green hover:bg-nbc-dark disabled:opacity-60 text-white text-xs font-bold">Simpan</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: PENGATURAN JADWAL (Administrator) -->
+  <div id="modal-jadwal" class="fixed inset-0 z-40 hidden bg-slate-900/50 p-4 items-center justify-center no-print">
+    <div class="bg-white rounded-2xl shadow-xl max-w-md w-full overflow-hidden">
+      <div class="px-5 py-3.5 bg-nbc-green text-white flex items-center justify-between">
+        <h3 class="font-bold text-sm sm:text-base">Pengaturan Jadwal</h3>
+        <button type="button" data-close-modal="modal-jadwal" class="text-white/80 hover:text-white text-xl leading-none">&times;</button>
+      </div>
+      <div class="p-5 space-y-4 max-h-[80vh] overflow-y-auto">
+        <form id="form-jadwal" class="space-y-3">
+          <p class="text-xs font-semibold text-slate-700">Jam buka</p>
+          <div id="jadwal-hours" class="space-y-2"></div>
+          <div><label for="jadwal-ruangan" class="block text-xs font-semibold text-slate-700 mb-1">Jumlah ruangan</label><input type="number" id="jadwal-ruangan" min="1" max="50" required class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-nbc-green disabled:bg-slate-100"></div>
+          <div class="flex justify-end"><button type="submit" id="btn-jadwal-save" class="px-5 py-2 rounded-lg bg-nbc-green hover:bg-nbc-dark disabled:opacity-60 text-white text-xs font-bold">Simpan Jam &amp; Ruangan</button></div>
+        </form>
+        <div class="space-y-2 pt-3 border-t border-slate-100">
+          <p class="text-xs font-semibold text-slate-700">Tanggal libur klinik</p>
+          <div id="libur-list" class="space-y-1"></div>
+          <div class="flex flex-wrap gap-2">
+            <input type="date" id="libur-tanggal" aria-label="Tanggal libur" class="rounded-lg border border-slate-300 px-2 py-1.5 text-sm">
+            <input type="text" id="libur-ket" aria-label="Keterangan libur" maxlength="100" placeholder="Keterangan (opsional)" class="flex-1 min-w-[8rem] rounded-lg border border-slate-300 px-2 py-1.5 text-sm">
+            <button type="button" id="btn-libur-add" class="px-3 py-1.5 rounded-lg border border-nbc-green text-nbc-green text-xs font-bold hover:bg-green-50 disabled:opacity-60">Tambah</button>
+          </div>
         </div>
       </div>
     </div>
@@ -809,6 +890,6 @@
   <!-- Toast -->
   <div id="toast" class="fixed top-16 right-4 z-50 hidden max-w-sm rounded-xl px-4 py-3 text-xs sm:text-sm font-semibold shadow-lg text-white no-print"></div>
 
-  <script src="./app.js?v=022be2ce"></script>
+  <script src="./app.js?v=2cc0d0bf"></script>
 </body>
 </html>

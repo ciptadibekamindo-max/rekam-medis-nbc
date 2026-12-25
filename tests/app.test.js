@@ -199,6 +199,17 @@ test('sterilisasi: hitungan, ringkasan, dan baris riwayat', () => {
   assert.equal(app.visitTimeline({ ...v, wajib_steril: '', steril: [] }).filter(l => l.tahap === 'Sterilisasi').length, 0);
 });
 
+test('slotInfo & jadwalSlots: sisa ruangan, terapis sibuk, jam lewat, jam di luar jam buka', () => {
+  const day = { tanggal: '2026-12-26', hariIni: '2026-12-26', jamSekarang: '10:30', ruangan: 2, slots: ['09:00', '10:00', '11:00'], bookings: [
+    { id: 'a', jam: '10:00', status: 'Terjadwal', terapis: 'Ani' }, { id: 'b', jam: '10:00', status: 'Datang', terapis: '' },
+    { id: 'c', jam: '10:00', status: 'Batal', terapis: 'Budi' }, { id: 'd', jam: '08:00', status: 'Terkonfirmasi', terapis: '' }] };
+  const s = (jam, ig) => { const x = app.slotInfo(day, jam, ig); return [x.sisa, x.sibuk.join(), x.lewat]; };
+  assert.deepEqual(s('10:00'), [0, 'Ani', false]);
+  assert.deepEqual(s('10:00', 'a'), [1, '', false]);
+  assert.deepEqual(s('09:00'), [2, '', true]);
+  assert.equal(app.jadwalSlots(day).join(), '08:00,09:00,10:00,11:00');
+});
+
 test('groupVisits mengelompokkan per status, status tak dikenal → registrasi', () => {
   const g = app.groupVisits([
     { id: 1, status: 'konsultasi' }, { id: 2, status: 'registrasi' },

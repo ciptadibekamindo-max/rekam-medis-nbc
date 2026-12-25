@@ -31,6 +31,15 @@ const state = {
   visitDate: '',            // tanggal riwayat antrean yang dibuka ('' = hari ini)
   visitHistory: [],
   visitHistorySeq: 0,
+  jadwalDate: '',           // tanggal di menu Jadwal ('' = hari ini)
+  jadwal: null,             // jawaban list_bookings untuk tanggal itu
+  jadwalSeq: 0,
+  jadwalBusy: false,
+  bookingForm: null,        // { mode: 'baru'|'pindah'|'ubah', booking, patient }
+  bookingDay: null,         // jadwal tanggal yang dipilih di formulir booking
+  bookingSeq: 0,
+  bookingPatients: [],
+  bookingAfterPatient: null, // isian booking yang menunggu pasien baru disimpan
   sterilBelum: [],          // kunjungan (semua tanggal) yang sterilisasinya belum lengkap
   sterilVisit: null,        // salinan kunjungan yang dibuka di formulir sterilisasi
   visitBusy: false,
@@ -168,7 +177,8 @@ function applyRecordAccess() {
 // Hapus semua data pasien/RM dari memori & layar saat keluar atau sesi berakhir,
 // agar tidak terlihat atau ikut tercetak oleh pengguna berikutnya di perangkat yang sama.
 function wipeUserData() {
-  ['modal-patient', 'modal-user', 'modal-import', 'print-area', 'modal-visit-arrive', 'modal-visit-terapis', 'modal-steril', 'modal-steril-list'].forEach(closeModal);
+  ['modal-patient', 'modal-user', 'modal-import', 'print-area', 'modal-visit-arrive', 'modal-visit-terapis', 'modal-steril', 'modal-steril-list',
+    'modal-booking', 'modal-jadwal'].forEach(closeModal);
   resetImportModal();
   $('print-content').innerHTML = '';
   state.patients = [];
@@ -183,6 +193,16 @@ function wipeUserData() {
   state.visitAfterPatient = false;
   state.pendingVisitMove = null;
   state.arrivePatients = [];
+  state.jadwalDate = '';
+  state.jadwal = null;
+  state.jadwalSeq += 1;
+  state.bookingForm = null;
+  state.bookingDay = null;
+  state.bookingSeq += 1;
+  state.bookingPatients = [];
+  state.bookingAfterPatient = null;
+  $('booking-results').innerHTML = '';
+  renderJadwal();
   state.sterilBelum = [];
   state.sterilVisit = null;
   $('steril-forms').innerHTML = '';
@@ -531,6 +551,36 @@ function formatDateId(value) {
   });
 }
 
+// ---------------- Booking (fungsi murni) ----------------
+var BOOKING_MENUNGGU = ['Terjadwal', 'Terkonfirmasi'];
+var BOOKING_MENGISI = ['Terjadwal', 'Terkonfirmasi', 'Datang'];
+
+function jamText(jam) {
+  return String(jam || '').replace(':', '.');
+}
+
+function jamMinutes(jam) {
+  const [h, m] = String(jam || '').split(':').map(Number);
+  return h * 60 + m;
+}
+
+// Keterisian satu jam. `day` = jawaban list_bookings; `ignoreId` = booking yang sedang dipindah/diubah
+function slotInfo(day, jam, ignoreId = '') {
+  const isi = day.bookings.filter(b => b.jam === jam && BOOKING_MENGISI.includes(b.status) && String(b.id) !== String(ignoreId));
+  return {
+    isi,
+    sisa: Math.max(0, day.ruangan - isi.length),
+    sibuk: isi.map(b => b.terapis).filter(Boolean),
+    lewat: day.tanggal < day.hariIni || (day.tanggal === day.hariIni && jamMinutes(jam) + 60 <= jamMinutes(day.jamSekarang))
+  };
+}
+
+// Jam yang ditampilkan: jam buka + jam booking yang kini di luar jam buka (mis. jam buka diubah)
+function jadwalSlots(day) {
+  const extra = day.bookings.filter(b => BOOKING_MENGISI.includes(b.status)).map(b => b.jam);
+  return [...new Set([...day.slots, ...extra])].sort();
+}
+
 // ---------------- Kategori Pasien & Jadwal Sesi ----------------
 const KATEGORI_LABEL = { perawatan: 'Perawatan', pengobatan: 'Pengobatan' };
 
@@ -674,7 +724,7 @@ async function apiPost(payload) {
 
 // ---------------- Navigasi & Modal ----------------
 const TAB_TITLES = {
-  dashboard: 'Dashboard', input: 'Input Rekam Medis', riwayat: 'Riwayat Rekam Medis', pasien: 'Data Pasien', pengguna: 'Pengguna', hak: 'Hak Akses'
+  dashboard: 'Dashboard', input: 'Input Rekam Medis', jadwal: 'Jadwal Terapi', riwayat: 'Riwayat Rekam Medis', pasien: 'Data Pasien', pengguna: 'Pengguna', hak: 'Hak Akses'
 };
 
 // Sidebar lebar / ringkas (laptop & tablet); pilihan diingat di perangkat ini
@@ -708,6 +758,7 @@ function switchTab(tabName) {
   $('page-title').textContent = TAB_TITLES[tabName] || '';
   if ((tabName === 'pengguna' || tabName === 'hak') && isAdministrator()) loadUsers();
   if (tabName === 'dashboard' && state.user) loadVisits({ silent: true });
+  if (tabName === 'jadwal' && state.user) loadJadwal({ silent: true });
 }
 
 function openModal(id) {
@@ -1412,6 +1463,7 @@ function openNewPatientModal(fromVisit) {
   $('form-patient').reset();
   state.editingPatientId = null;
   state.visitAfterPatient = fromVisit === true;
+  state.bookingAfterPatient = null;
   setPatientFormMode(false);
   openModal('modal-patient');
 }
@@ -1420,6 +1472,7 @@ function startEditPatient(patId) {
   const p = state.patients.find(x => String(x.id) === String(patId));
   if (!p) return;
   state.visitAfterPatient = false;
+  state.bookingAfterPatient = null;
   $('form-patient').reset();
   $('pat-rm').value = p.no_rm || '';
   $('pat-nama').value = p.nama || '';
@@ -2179,6 +2232,425 @@ function pollVisits() {
     busy: state.visitBusy
   });
   if (go) loadVisits({ silent: true });
+  if (state.user && isConfigured() && document.visibilityState === 'visible' && currentTab() === 'jadwal' && !state.jadwalBusy) {
+    loadJadwal({ silent: true });
+  }
+}
+
+// ---------------- Jadwal & Booking (tampilan) ----------------
+const BOOKING_BADGE = {
+  'Terjadwal': 'bg-yellow-50 text-yellow-900 border-yellow-300',
+  'Terkonfirmasi': 'bg-green-50 text-nbc-green border-green-300',
+  'Datang': 'bg-nbc-green text-white border-nbc-green',
+  'Ubah Jadwal': 'bg-slate-50 text-slate-600 border-slate-300',
+  'Batal': 'bg-red-50 text-nbc-red border-red-200',
+  'Tidak datang': 'bg-red-50 text-nbc-red border-red-200'
+};
+const HARI = ['Ahad', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
+const JADWAL_BTN = 'px-2 py-1 rounded-md text-[11px] font-semibold transition disabled:opacity-60';
+
+function setJadwalMessage(msg) {
+  $('jadwal-message').textContent = msg || '';
+  $('jadwal-message').classList.toggle('hidden', !msg);
+}
+
+async function loadJadwal({ silent = false } = {}) {
+  if (!state.user || !isConfigured()) return;
+  const seq = ++state.jadwalSeq;
+  try {
+    const res = await apiGet({ action: 'list_bookings', tanggal: state.jadwalDate });
+    if (seq !== state.jadwalSeq || !state.user) return;
+    if (!res.ok) throw new Error(res.error || 'Gagal memuat jadwal.');
+    state.jadwal = res.data;
+    setJadwalMessage('');
+    renderJadwal();
+  } catch (err) {
+    if (seq !== state.jadwalSeq) return;
+    setJadwalMessage(err.message);
+    if (!silent) showToast(err.message, 'error');
+  }
+}
+
+function setJadwalDate(iso) {
+  state.jadwalDate = iso === todayISO() ? '' : iso;
+  state.jadwal = null;
+  renderJadwal();
+  return loadJadwal();
+}
+
+function bookingButton(action, id, label, style = 'border border-slate-300 text-slate-600 hover:bg-slate-50', to = '') {
+  return `<button type="button" data-action="${action}" data-id="${escapeHtml(id)}" ${to ? `data-to="${escapeHtml(to)}"` : ''} class="${JADWAL_BTN} ${style}">${label}</button>`;
+}
+
+function renderBookingCard(b, day, withDate = false) {
+  const green = 'bg-nbc-green text-white hover:bg-nbc-dark';
+  const outline = 'border border-nbc-green text-nbc-green hover:bg-green-50';
+  const red = 'text-nbc-red hover:bg-red-50';
+  const buttons = [];
+  const status = (to, label, style) => buttons.push(bookingButton('booking-status', b.id, label, style, to));
+  if (can('antrean')) {
+    if (BOOKING_MENUNGGU.includes(b.status)) {
+      const started = b.tanggal < day.hariIni || (b.tanggal === day.hariIni && jamMinutes(b.jam) <= jamMinutes(day.jamSekarang));
+      if (b.tanggal <= day.hariIni) status('Datang', 'Datang', green);
+      if (b.status === 'Terjadwal' && b.tanggal >= day.hariIni) status('Terkonfirmasi', 'Konfirmasi', outline);
+      buttons.push(bookingButton('booking-move', b.id, 'Ubah Jadwal'));
+      if (b.tanggal >= day.hariIni) buttons.push(bookingButton('booking-edit', b.id, 'Edit'));
+      if (started) status('Tidak datang', 'Tidak datang', red);
+      status('Batal', 'Batal', red);
+    } else if (b.status === 'Ubah Jadwal' && !b.pindah_ke) {
+      buttons.push(bookingButton('booking-move', b.id, 'Pilih waktu', green));
+      if (b.tanggal >= day.hariIni) status('Terjadwal', 'Kembalikan');
+      status('Batal', 'Batal', red);
+    } else if (b.tanggal >= day.hariIni && (['Batal', 'Tidak datang'].includes(b.status) || (b.status === 'Datang' && b.antrean_ada === false))) {
+      status('Terjadwal', 'Kembalikan');
+    }
+  }
+  const off = b.terapis && BOOKING_MENUNGGU.includes(b.status) && b.tanggal === day.tanggal && day.terapisLibur.includes(b.terapis);
+  const detail = [withDate ? `${formatDateId(b.tanggal)} ${jamText(b.jam)}` : '', b.no_rm, b.tindakan].filter(Boolean).join(' • ');
+  const log = String(b.riwayat || '').split('\n').filter(Boolean);
+  return `
+    <div class="rounded-lg border border-slate-200 bg-white p-2.5 space-y-1.5">
+      <div class="flex items-start justify-between gap-2">
+        <p class="font-semibold text-sm text-slate-900 min-w-0 break-words">${escapeHtml(b.nama_pasien)}</p>
+        <span class="shrink-0 px-2 py-0.5 rounded-full border text-[11px] font-semibold ${BOOKING_BADGE[b.status] || ''}">${escapeHtml(b.status)}</span>
+      </div>
+      <p class="text-[11px] text-slate-500">${escapeHtml(detail)}</p>
+      <p class="text-[11px] text-slate-600">Terapis: ${escapeHtml(b.terapis || 'belum ditentukan')}${off ? ' <span class="font-semibold text-nbc-red">(libur)</span>' : ''}</p>
+      ${b.catatan ? `<p class="text-[11px] text-slate-600 break-words">Catatan: ${escapeHtml(b.catatan)}</p>` : ''}
+      ${buttons.length ? `<div class="flex flex-wrap gap-1">${buttons.join('')}</div>` : ''}
+      ${log.length ? `<details class="text-[11px] text-slate-500"><summary class="cursor-pointer">Riwayat</summary>${log.map(l => `<p>${escapeHtml(l)}</p>`).join('')}</details>` : ''}
+    </div>`;
+}
+
+function jadwalBox(title, body, style = 'border-slate-200 bg-white') {
+  return `<div class="rounded-xl border ${style} p-3 space-y-2"><h3 class="text-xs font-bold text-slate-800">${title}</h3>${body}</div>`;
+}
+
+function renderJadwal() {
+  const day = state.jadwal;
+  const iso = state.jadwalDate || todayISO();
+  $('jadwal-date').value = iso;
+  $('jadwal-title').textContent = formatSessionDate(iso);
+  $('btn-jadwal-today').classList.toggle('hidden', !state.jadwalDate);
+  if (!day) {
+    $('jadwal-top').innerHTML = '';
+    $('jadwal-slots').innerHTML = '<p class="text-xs text-slate-400 text-center py-6">Memuat jadwal...</p>';
+    return;
+  }
+  const atur = can('antrean');
+  const grid = list => `<div class="grid grid-cols-1 md:grid-cols-2 gap-2">${list}</div>`;
+  const top = [];
+  if (day.terlewat.length) top.push(jadwalBox(`${day.terlewat.length} booking hari sebelumnya belum diperbarui statusnya`, grid(day.terlewat.map(b => renderBookingCard(b, day, true)).join('')), 'border-red-200 bg-red-50'));
+  if (day.jadwalUlang.length) top.push(jadwalBox(`Perlu dijadwalkan ulang (${day.jadwalUlang.length})`, grid(day.jadwalUlang.map(b => renderBookingCard(b, day, true)).join('')), 'border-yellow-300 bg-yellow-50'));
+  if (day.belumJam.length) {
+    top.push(jadwalBox(`Belum ada jam (${day.belumJam.length})`, grid(day.belumJam.map(p => `
+      <div class="rounded-lg border border-slate-200 bg-white p-2.5 flex items-center justify-between gap-2">
+        <div class="min-w-0"><p class="font-semibold text-sm text-slate-900 break-words">${escapeHtml(p.nama_pasien)}</p>
+        <p class="text-[11px] text-slate-500">${escapeHtml(p.no_rm)} • ${escapeHtml(p.alasan)}</p></div>
+        ${atur ? `<span class="shrink-0">${bookingButton('booking-new-patient', p.patient_id, 'Tentukan jam', 'bg-nbc-green text-white hover:bg-nbc-dark')}</span>` : ''}
+      </div>`).join('')), 'border-yellow-300 bg-yellow-50'));
+  }
+  if (day.terapis.length && !day.tutup) {
+    top.push(jadwalBox('Terapis hari ini', `<div class="flex flex-wrap gap-2">${day.terapis.map(n => {
+      const libur = day.terapisLibur.includes(n);
+      const label = `${escapeHtml(n)}: ${libur ? 'libur' : 'masuk'}`;
+      const style = libur ? 'border-red-200 bg-red-50 text-nbc-red' : 'border-green-300 bg-green-50 text-nbc-green';
+      return atur && day.tanggal >= day.hariIni
+        ? `<button type="button" data-action="terapis-libur" data-id="${escapeHtml(n)}" title="Klik untuk mengubah" class="px-2.5 py-1 rounded-full border text-[11px] font-semibold ${style} disabled:opacity-60">${label}</button>`
+        : `<span class="px-2.5 py-1 rounded-full border text-[11px] font-semibold ${style}">${label}</span>`;
+    }).join('')}</div>${atur && day.tanggal >= day.hariIni ? '<p class="text-[11px] text-slate-500">Klik nama untuk menandai libur atau masuk pada tanggal ini.</p>' : ''}`));
+  }
+  $('jadwal-top').innerHTML = top.join('');
+
+  const slots = jadwalSlots(day);
+  const closed = day.tutup ? `Klinik libur${day.tutup.keterangan ? `: ${day.tutup.keterangan}` : ''}.` : (!day.slots.length ? 'Klinik tutup pada hari ini.' : '');
+  const rest = day.bookings.filter(b => !BOOKING_MENGISI.includes(b.status) && !(b.status === 'Ubah Jadwal' && !b.pindah_ke));
+  $('jadwal-slots').innerHTML = (closed ? `<p class="rounded-xl border border-red-200 bg-red-50 p-3 text-sm font-semibold text-nbc-red">${escapeHtml(closed)}</p>` : '') +
+    slots.map(jam => {
+      const s = slotInfo(day, jam);
+      const open = day.slots.includes(jam);
+      return `
+      <div class="rounded-xl border border-slate-200 bg-white p-3 flex flex-col sm:flex-row gap-2 sm:gap-4 ${s.lewat ? 'opacity-75' : ''}">
+        <div class="sm:w-28 shrink-0 flex sm:block items-center justify-between gap-2">
+          <p class="font-bold text-slate-900">${jamText(jam)}</p>
+          <p class="text-[11px] ${open && s.sisa ? 'text-slate-500' : 'font-semibold text-nbc-red'}">${!open ? 'di luar jam buka' : s.sisa ? `sisa ${s.sisa} ruangan` : 'penuh'}</p>
+          ${atur && open && s.sisa && !s.lewat ? `<button type="button" data-action="booking-new" data-to="${jam}" class="${JADWAL_BTN} sm:mt-1 border border-nbc-green text-nbc-green hover:bg-green-50">+ Booking</button>` : ''}
+        </div>
+        <div class="flex-1 min-w-0">${s.isi.length ? grid(s.isi.map(b => renderBookingCard(b, day)).join('')) : '<p class="text-[11px] text-slate-400 py-1">Kosong</p>'}</div>
+      </div>`;
+    }).join('') +
+    (rest.length ? `<details class="rounded-xl border border-slate-200 bg-white p-3"><summary class="cursor-pointer text-xs font-bold text-slate-700">Batal, pindah, dan tidak datang (${rest.length})</summary><div class="mt-2">${grid(rest.map(b => renderBookingCard(b, day, true)).join(''))}</div></details>` : '');
+}
+
+function findBooking(id) {
+  const day = state.jadwal;
+  return day && [...day.bookings, ...day.jadwalUlang, ...day.terlewat].find(b => String(b.id) === String(id));
+}
+
+async function runJadwalAction(btn, loadingText, fn) {
+  if (state.jadwalBusy) return;
+  state.jadwalBusy = true;
+  setLoadingButton(btn, true, loadingText);
+  try {
+    await fn();
+  } catch (err) {
+    showToast(err.message, 'error');
+  } finally {
+    setLoadingButton(btn, false);
+    state.jadwalBusy = false;
+  }
+  await loadJadwal({ silent: true });
+}
+
+function setBookingStatus(id, to, btn) {
+  const b = findBooking(id);
+  if (!b) return;
+  if (to === 'Batal' && !confirm(`Batalkan booking ${b.nama_pasien}, ${formatDateId(b.tanggal)} pukul ${jamText(b.jam)}?`)) return;
+  runJadwalAction(btn, 'Memproses...', async () => {
+    const res = await apiPost({ action: 'set_booking_status', id: b.id, from: b.status, to });
+    if (!res.ok) throw new Error(res.error || 'Gagal mengubah status booking.');
+    if (state.bookingForm) closeBookingForm();
+    showToast(to === 'Datang' && b.tanggal === state.jadwal?.hariIni ? `${b.nama_pasien} masuk antrean.` : `Booking ${b.nama_pasien}: ${to}.`);
+  });
+}
+
+function toggleTerapisLibur(nama, btn) {
+  const day = state.jadwal;
+  if (!day) return;
+  const libur = !day.terapisLibur.includes(nama);
+  runJadwalAction(btn, 'Menyimpan...', async () => {
+    const res = await apiPost({ action: 'set_libur', tanggal: day.tanggal, terapis: nama, libur });
+    if (!res.ok) throw new Error(res.error || 'Gagal menyimpan libur.');
+    if (res.terdampak) showToast(`${nama} libur, tetapi masih punya ${res.terdampak} booking. Ganti terapis atau ubah jadwalnya.`, 'warning');
+    else showToast(`${nama} ditandai ${libur ? 'libur' : 'masuk'}.`);
+  });
+}
+
+// ---- Formulir booking ----
+function closeBookingForm() {
+  state.bookingForm = null;
+  state.bookingSeq += 1;
+  closeModal('modal-booking');
+}
+
+function openBookingForm({ mode = 'baru', booking = null, patient = null, tanggal = '', jam = '', keep = null }) {
+  state.bookingForm = { mode, booking, patient };
+  const b = keep || booking || {};
+  const locked = mode === 'ubah';
+  $('booking-title').textContent = { baru: 'Booking Baru', pindah: 'Ubah Jadwal', ubah: 'Edit Booking' }[mode];
+  $('booking-search-box').classList.toggle('hidden', mode !== 'baru');
+  $('booking-search').value = '';
+  $('booking-results').innerHTML = '';
+  $('booking-old').textContent = mode === 'pindah' ? `Jadwal lama: ${formatDateId(booking.tanggal)} pukul ${jamText(booking.jam)}` : '';
+  $('booking-tanggal').min = todayISO();
+  $('booking-tanggal').value = tanggal || (mode === 'pindah' && booking.tanggal < todayISO() ? todayISO() : b.tanggal) || todayISO();
+  $('booking-tanggal').disabled = locked;
+  $('booking-jam').disabled = locked;
+  const jenis = b.tindakan && !LAYANAN.includes(b.tindakan) ? [b.tindakan, ...LAYANAN] : LAYANAN;
+  $('booking-tindakan').innerHTML = '<option value="">-- Belum ditentukan --</option>' +
+    jenis.map(o => `<option value="${escapeHtml(o)}">${escapeHtml(o)}</option>`).join('');
+  $('booking-tindakan').value = b.tindakan || '';
+  $('booking-catatan').value = b.catatan || '';
+  $('btn-booking-later').classList.toggle('hidden', !(mode === 'pindah' && BOOKING_MENUNGGU.includes(booking.status)));
+  renderBookingPatient();
+  openModal('modal-booking');
+  if (mode === 'baru' && !patient) $('booking-search').focus();
+  loadBookingDay(jam || (mode === 'pindah' ? '' : b.jam) || '', b.terapis || '');
+}
+
+function renderBookingPatient() {
+  const { booking, patient } = state.bookingForm;
+  const p = patient || (booking && { nama: booking.nama_pasien, no_rm: booking.no_rm });
+  $('booking-patient').textContent = p ? `${p.nama} (${p.no_rm})` : 'Belum ada pasien dipilih.';
+  $('booking-patient').classList.toggle('text-slate-400', !p);
+}
+
+// Ambil isi jadwal tanggal yang dipilih agar hanya jam & terapis yang tersedia bisa dipilih
+async function loadBookingDay(jam, terapis) {
+  const seq = ++state.bookingSeq;
+  const tanggal = $('booking-tanggal').value;
+  state.bookingDay = null;
+  $('booking-jam').innerHTML = '<option value="">Memuat...</option>';
+  $('booking-terapis').innerHTML = '<option value="">Memuat...</option>';
+  $('booking-note').textContent = '';
+  $('btn-booking-save').disabled = true;
+  if (!/^2\d{3}-\d{2}-\d{2}$/.test(tanggal)) {
+    $('booking-jam').innerHTML = '<option value="">-- Pilih tanggal dulu --</option>';
+    return;
+  }
+  try {
+    const res = await apiGet({ action: 'list_bookings', tanggal });
+    if (seq !== state.bookingSeq || !state.bookingForm) return;
+    if (!res.ok) throw new Error(res.error || 'Gagal memuat jam yang tersedia.');
+    state.bookingDay = res.data;
+    renderBookingJam(jam);
+    renderBookingTerapis(terapis);
+    $('btn-booking-save').disabled = false;
+  } catch (err) {
+    if (seq !== state.bookingSeq) return;
+    $('booking-jam').innerHTML = '<option value="">-- Gagal dimuat --</option>';
+    $('booking-note').textContent = `${err.message} Pilih ulang tanggalnya untuk mencoba lagi.`;
+  }
+}
+
+function bookingIgnoreId() {
+  return state.bookingForm && state.bookingForm.booking ? state.bookingForm.booking.id : '';
+}
+
+function renderBookingJam(want) {
+  const day = state.bookingDay;
+  const locked = state.bookingForm.mode === 'ubah';
+  const slots = locked && !day.slots.includes(want) ? [want, ...day.slots] : day.slots;
+  $('booking-jam').innerHTML = '<option value="">-- Pilih jam --</option>' + slots.map(jam => {
+    const s = slotInfo(day, jam, bookingIgnoreId());
+    const off = !locked && (s.lewat || !s.sisa);
+    return `<option value="${escapeHtml(jam)}" ${off ? 'disabled' : ''}>${jamText(jam)} (${s.lewat ? 'sudah lewat' : s.sisa ? `sisa ${s.sisa} ruangan` : 'penuh'})</option>`;
+  }).join('');
+  const opt = [...$('booking-jam').options].find(o => o.value === want);
+  $('booking-jam').value = opt && !opt.disabled ? want : '';
+  $('booking-note').textContent = day.tutup ? 'Klinik libur pada tanggal ini.' : (!day.slots.length ? 'Klinik tutup pada hari ini.' : '');
+}
+
+function renderBookingTerapis(want) {
+  const day = state.bookingDay;
+  const sibuk = $('booking-jam').value ? slotInfo(day, $('booking-jam').value, bookingIgnoreId()).sibuk : [];
+  const names = want && !day.terapis.includes(want) ? [want, ...day.terapis] : day.terapis;
+  // Terapis yang sudah terpasang di booking ini tetap bisa dipertahankan saat mengedit
+  const own = state.bookingForm.mode === 'ubah' ? state.bookingForm.booking.terapis : '';
+  const reason = n => (n === own ? '' : day.terapisLibur.includes(n) ? 'libur' : sibuk.includes(n) ? 'sudah ada pasien' : '');
+  $('booking-terapis').innerHTML = '<option value="">-- Belum ditentukan --</option>' + names.map(n =>
+    `<option value="${escapeHtml(n)}" ${reason(n) ? 'disabled' : ''}>${escapeHtml(n)}${reason(n) ? ` (${reason(n)})` : ''}</option>`).join('');
+  $('booking-terapis').value = want && !reason(want) ? want : '';
+  if (want && reason(want)) $('booking-note').textContent = `${want}: ${reason(want)} pada waktu ini. Pilih terapis lain.`;
+}
+
+async function searchBookingPatients() {
+  const q = $('booking-search').value.trim();
+  const box = $('booking-results');
+  if (!q) { box.innerHTML = ''; return; }
+  const form = state.bookingForm;
+  try {
+    const res = await apiGet({ action: 'list_patients', q });
+    if (form !== state.bookingForm || q !== $('booking-search').value.trim()) return;
+    if (!res.ok) throw new Error(res.error || 'Gagal mencari pasien.');
+    state.bookingPatients = (res.data || []).slice(0, 20);
+    box.innerHTML = state.bookingPatients.map(p => `
+      <button type="button" data-action="booking-pick" data-id="${escapeHtml(p.id)}" class="block w-full text-left px-3 py-2 hover:bg-green-50">
+        <span class="font-semibold text-slate-900">${escapeHtml(p.nama)}</span>
+        <span class="block text-[11px] text-slate-500">${escapeHtml(p.no_rm)} • ${escapeHtml(p.no_wa || '-')}</span>
+      </button>`).join('') || '<p class="px-3 py-2 text-xs text-slate-400">Pasien tidak ditemukan.</p>';
+  } catch (err) {
+    showToast(err.message, 'error');
+  }
+}
+
+function pickBookingPatient(id) {
+  const p = state.bookingPatients.find(x => String(x.id) === String(id));
+  if (!p || !state.bookingForm) return;
+  state.bookingForm.patient = p;
+  $('booking-search').value = '';
+  $('booking-results').innerHTML = '';
+  renderBookingPatient();
+}
+
+function bookingValues() {
+  return {
+    tanggal: $('booking-tanggal').value,
+    jam: $('booking-jam').value,
+    terapis: $('booking-terapis').value,
+    tindakan: $('booking-tindakan').value,
+    catatan: $('booking-catatan').value.trim()
+  };
+}
+
+function handleBookingSubmit(e) {
+  e.preventDefault();
+  const form = state.bookingForm;
+  if (!form) return;
+  const data = bookingValues();
+  if (form.mode === 'baru' && !form.patient) return showToast('Pilih pasien terlebih dahulu.', 'warning');
+  if (!data.jam) return showToast('Pilih jam booking.', 'warning');
+  if (state.jadwalBusy) return showToast('Masih memproses aksi sebelumnya. Coba lagi sebentar.', 'warning');
+  if (form.patient) data.patient_id = form.patient.id;
+  const ref = form.mode === 'ubah' ? { id: form.booking.id } : form.mode === 'pindah' ? { from_id: form.booking.id } : {};
+  runJadwalAction($('btn-booking-save'), 'Menyimpan...', async () => {
+    const res = await apiPost({ action: 'save_booking', data, ...ref });
+    if (res.code === 'CONFLICT') {
+      closeBookingForm();
+      throw new Error(res.error);
+    }
+    if (!res.ok) {
+      // Jam mungkin baru saja terisi petugas lain: segarkan pilihan jam & terapis
+      if (state.bookingForm === form) loadBookingDay(data.jam, data.terapis);
+      throw new Error(res.error || 'Gagal menyimpan booking.');
+    }
+    closeBookingForm();
+    state.jadwalDate = res.data.tanggal === todayISO() ? '' : res.data.tanggal;
+    showToast(`Booking ${res.data.nama_pasien}, ${formatDateId(res.data.tanggal)} pukul ${jamText(res.data.jam)} tersimpan.`);
+  });
+}
+
+function openBookingForPatient(patientId) {
+  const day = state.jadwal;
+  const p = day && day.belumJam.find(x => String(x.patient_id) === String(patientId));
+  if (p) openBookingForm({ patient: { id: p.patient_id, nama: p.nama_pasien, no_rm: p.no_rm }, tanggal: day.tanggal });
+}
+
+// ---- Pengaturan jadwal (Administrator) ----
+function openJadwalSettings() {
+  const cfg = state.jadwal && state.jadwal.pengaturan;
+  if (!cfg) return;
+  $('jadwal-ruangan').value = cfg.ruangan;
+  // Mulai Senin, Ahad di akhir
+  $('jadwal-hours').innerHTML = [1, 2, 3, 4, 5, 6, 0].map(h => {
+    const r = cfg.jam[h];
+    const input = 'rounded-lg border border-slate-300 px-2 py-1.5 text-sm disabled:bg-slate-100';
+    return `<div class="flex items-center gap-2">
+      <label class="w-24 flex items-center gap-2 text-sm"><input type="checkbox" id="jadwal-buka-${h}" data-hari="${h}" ${r ? 'checked' : ''} class="accent-nbc-green"> ${HARI[h]}</label>
+      <input type="time" id="jadwal-mulai-${h}" aria-label="Jam buka ${HARI[h]}" value="${escapeHtml(r ? r[0] : '09:00')}" ${r ? '' : 'disabled'} class="${input}">
+      <span class="text-xs text-slate-500">s/d</span>
+      <input type="time" id="jadwal-akhir-${h}" aria-label="Jam tutup ${HARI[h]}" value="${escapeHtml(r ? r[1] : '21:00')}" ${r ? '' : 'disabled'} class="${input}">
+    </div>`;
+  }).join('');
+  $('libur-tanggal').value = '';
+  $('libur-tanggal').min = todayISO();
+  $('libur-ket').value = '';
+  renderLiburList();
+  openModal('modal-jadwal');
+}
+
+function renderLiburList() {
+  const list = state.jadwal ? state.jadwal.pengaturan.libur : [];
+  $('libur-list').innerHTML = list.map(l => `
+    <div class="flex items-center justify-between gap-2 text-sm">
+      <span class="min-w-0 break-words">${escapeHtml(formatDateId(l.tanggal))}${l.keterangan ? ` • ${escapeHtml(l.keterangan)}` : ''}</span>
+      <button type="button" data-action="libur-hapus" data-id="${escapeHtml(l.tanggal)}" class="${JADWAL_BTN} text-nbc-red hover:bg-red-50">Hapus</button>
+    </div>`).join('') || '<p class="text-xs text-slate-400">Belum ada tanggal libur.</p>';
+}
+
+function handleJadwalSettingsSubmit(e) {
+  e.preventDefault();
+  const jam = {};
+  for (let h = 0; h < 7; h++) jam[h] = $(`jadwal-buka-${h}`).checked ? [$(`jadwal-mulai-${h}`).value, $(`jadwal-akhir-${h}`).value] : null;
+  runJadwalAction($('btn-jadwal-save'), 'Menyimpan...', async () => {
+    const res = await apiPost({ action: 'save_jadwal', data: { jam, ruangan: Number($('jadwal-ruangan').value) } });
+    if (!res.ok) throw new Error(res.error || 'Gagal menyimpan pengaturan jadwal.');
+    closeModal('modal-jadwal');
+    showToast('Pengaturan jadwal tersimpan.');
+  });
+}
+
+async function setKlinikLibur(tanggal, libur, btn) {
+  if (!tanggal) return showToast('Pilih tanggal libur.', 'warning');
+  await runJadwalAction(btn, 'Menyimpan...', async () => {
+    const res = await apiPost({ action: 'set_libur', tanggal, terapis: '', libur, keterangan: $('libur-ket').value.trim() });
+    if (!res.ok) throw new Error(res.error || 'Gagal menyimpan libur.');
+    $('libur-tanggal').value = '';
+    $('libur-ket').value = '';
+    if (res.terdampak) showToast(`Libur tersimpan, tetapi masih ada ${res.terdampak} booking pada tanggal itu. Ubah jadwalnya.`, 'warning');
+    else showToast(libur ? 'Tanggal libur tersimpan.' : 'Tanggal libur dihapus.');
+  });
+  renderLiburList();
 }
 
 // ---------------- Import Pasien (tampilan) ----------------
@@ -2440,6 +2912,11 @@ async function handlePatientSubmit(e) {
     e.target.reset();
     closeModal('modal-patient');
     showToast(`Pasien ${created.nama} (${created.no_rm}) tersimpan.`);
+    if (state.bookingAfterPatient) {
+      const keep = state.bookingAfterPatient;
+      state.bookingAfterPatient = null;
+      openBookingForm({ patient: created, tanggal: keep.tanggal, jam: keep.jam, keep });
+    }
     if (state.visitAfterPatient) {
       state.visitAfterPatient = false;
       await createVisit(created.id, null);
@@ -2691,6 +3168,43 @@ document.addEventListener('DOMContentLoaded', () => {
     setLoadingButton(btn, true, 'Memuat...');
     (state.visitDate ? loadVisitHistory() : loadVisits()).finally(() => setLoadingButton(btn, false));
   });
+  // Jadwal & booking
+  $('btn-booking-new').addEventListener('click', () => openBookingForm({ tanggal: state.jadwalDate >= todayISO() ? state.jadwalDate : '' }));
+  $('btn-jadwal-prev').addEventListener('click', () => setJadwalDate(addDays(state.jadwalDate || todayISO(), -1)));
+  $('btn-jadwal-next').addEventListener('click', () => setJadwalDate(addDays(state.jadwalDate || todayISO(), 1)));
+  $('btn-jadwal-today').addEventListener('click', () => setJadwalDate(todayISO()));
+  $('jadwal-date').addEventListener('change', (e) => {
+    if (/^2\d{3}-\d{2}-\d{2}$/.test(e.currentTarget.value)) setJadwalDate(e.currentTarget.value);
+  });
+  $('btn-jadwal-settings').addEventListener('click', openJadwalSettings);
+  $('form-jadwal').addEventListener('submit', handleJadwalSettingsSubmit);
+  $('jadwal-hours').addEventListener('change', (e) => {
+    const h = e.target.dataset.hari;
+    if (h === undefined) return;
+    $(`jadwal-mulai-${h}`).disabled = $(`jadwal-akhir-${h}`).disabled = !e.target.checked;
+  });
+  $('btn-libur-add').addEventListener('click', (e) => setKlinikLibur($('libur-tanggal').value, true, e.currentTarget));
+  $('form-booking').addEventListener('submit', handleBookingSubmit);
+  $('booking-tanggal').addEventListener('change', () => loadBookingDay($('booking-jam').value, $('booking-terapis').value));
+  $('booking-jam').addEventListener('change', () => {
+    $('booking-note').textContent = '';
+    if (state.bookingDay) renderBookingTerapis($('booking-terapis').value);
+  });
+  let bookingTimer = null;
+  $('booking-search').addEventListener('input', () => {
+    clearTimeout(bookingTimer);
+    bookingTimer = setTimeout(searchBookingPatients, 350);
+  });
+  $('booking-search').addEventListener('keydown', (e) => { if (e.key === 'Enter') e.preventDefault(); });
+  $('btn-booking-new-patient').addEventListener('click', () => {
+    const keep = bookingValues();
+    closeBookingForm();
+    openNewPatientModal();
+    state.bookingAfterPatient = keep;
+  });
+  $('btn-booking-later').addEventListener('click', (e) => {
+    if (state.bookingForm) setBookingStatus(state.bookingForm.booking.id, 'Ubah Jadwal', e.currentTarget);
+  });
   $('btn-steril-banner').addEventListener('click', openSterilList);
   $('visit-date').addEventListener('change', (e) => handleVisitDateChange(e.currentTarget.value));
   $('btn-visit-today').addEventListener('click', (e) => {
@@ -2834,6 +3348,14 @@ document.addEventListener('DOMContentLoaded', () => {
     if (action === 'visit-record') startRecordFromVisit(id, btn);
     if (action === 'visit-create') createVisit(id, btn);
     if (action === 'steril-open') openSterilForm(id);
+    if (action === 'booking-new') openBookingForm({ tanggal: state.jadwal.tanggal, jam: to });
+    if (action === 'booking-new-patient') openBookingForPatient(id);
+    if (action === 'booking-pick') pickBookingPatient(id);
+    if (action === 'booking-status') setBookingStatus(id, to, btn);
+    if (action === 'booking-move') openBookingForm({ mode: 'pindah', booking: findBooking(id) });
+    if (action === 'booking-edit') openBookingForm({ mode: 'ubah', booking: findBooking(id) });
+    if (action === 'terapis-libur') toggleTerapisLibur(id, btn);
+    if (action === 'libur-hapus') setKlinikLibur(id, false, btn);
     if (action === 'steril-edit') editSteril(Number(btn.dataset.idx));
     if (action === 'steril-save') saveSteril(Number(btn.dataset.idx), btn);
     if (action === 'pick-patient') pickRecordPatient(id);

@@ -82,7 +82,7 @@ function loadGas({ props = {}, sheets = {} } = {}) {
     },
     Utilities: {
       getUuid: () => `uuid-${++uuidCounter}-0000-0000-000000000000`,
-      formatDate: (d) => d.toISOString().slice(0, 10),
+      formatDate: (d, tz, fmt = 'yyyy-MM-dd') => fmt.replace('yyyy-MM-dd', d.toISOString().slice(0, 10)).replace('HH:mm', d.toISOString().slice(11, 16)),
       DigestAlgorithm: { SHA_256: 'sha256' },
       Charset: { UTF_8: 'utf8' },
       // Seperti GAS: array byte bertanda (-128..127)
