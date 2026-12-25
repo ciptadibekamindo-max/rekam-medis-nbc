@@ -1157,7 +1157,9 @@ function doPost(e) {
     }
 
     if (USER_ADMIN_ACTIONS.indexOf(action) >= 0 && user.role !== 'administrator') return forbiddenError_();
-    if (ACTION_HAK[action] && !hasHak_(user, ACTION_HAK[action])) return noHakError_(ACTION_HAK[action]);
+    // Tombol Selesai tidak butuh hak antrean; hak rm_tindakan diperiksa di handleMoveVisit_
+    const isFinish = action === 'move_visit' && body.to === 'selesai';
+    if (ACTION_HAK[action] && !isFinish && !hasHak_(user, ACTION_HAK[action])) return noHakError_(ACTION_HAK[action]);
     if (USER_ADMIN_ACTIONS.indexOf(action) >= 0 && user.id === 'legacy') return legacyForbiddenError_();
     if (action === 'create_user') return handleCreateUser_(body);
     if (action === 'update_user') return handleUpdateUser_(body);

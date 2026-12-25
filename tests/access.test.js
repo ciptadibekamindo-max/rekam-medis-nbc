@@ -186,3 +186,25 @@ test('app.js: kartu antrean menampilkan tombol Selesai hanya untuk Terapis/Admin
   assert.ok(card('terapis', 'terapi').includes('data-to="selesai"'));
   assert.ok(card('administrator', 'terapi').includes('data-to="selesai"'));
 });
+
+test('Terapis tanpa hak Atur antrean tetap bisa menekan Selesai, tapi tidak bisa memindah tahap lain', () => {
+  const s = setup();
+  const p = s.gas.post({ action: 'create_patient', token: s.adm, data: PATIENT }).data;
+  const v = s.gas.post({ action: 'create_visit', token: s.adm, patient_id: p.id }).data;
+  const move = (token, from, to) => s.gas.post({ action: 'move_visit', token, id: v.id, from, to });
+  setHak(s, 'u-ter', ['rm_awal', 'rm_tcm', 'rm_tindakan']);
+  assert.equal(move(s.ter, 'registrasi', 'konsultasi').code, 'FORBIDDEN');
+  assert.equal(move(s.adm, 'registrasi', 'konsultasi').ok, true);
+  assert.equal(move(s.ter, 'konsultasi', 'selesai').ok, false); // tidak bisa melompati Tindakan Terapi
+  assert.equal(move(s.adm, 'konsultasi', 'terapi').ok, true);
+  assert.equal(move(s.ter, 'terapi', 'selesai').ok, true);
+  assert.equal(move(s.ter, 'selesai', 'terapi').code, 'FORBIDDEN');
+
+  const app = { console, document: { addEventListener() {} }, localStorage: { getItem: () => null, setItem() {} } };
+  vm.createContext(app);
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8') + '\n;globalThis.__x = { state };', app);
+  app.__x.state.user = { role: 'terapis', hak: ['rm_tindakan'] };
+  const html = app.renderVisitCard({ id: 'v1', status: 'terapi', nama_pasien: 'Siti', jam_registrasi: '2026-12-25T01:00:00.000Z' });
+  assert.ok(html.includes('data-to="selesai"'));
+  assert.ok(!html.includes('data-to="konsultasi"'));
+});
