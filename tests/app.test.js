@@ -236,3 +236,18 @@ test('shouldPollVisits hanya saat masuk, terlihat, di Dashboard, dan tidak sibuk
   assert.equal(app.shouldPollVisits({ ...ok, tab: 'riwayat' }), false);
   assert.equal(app.shouldPollVisits({ ...ok, busy: true }), false);
 });
+
+test('gangguan koneksi dibedakan dari penolakan server (tautan Pengaturan di halaman Masuk)', async () => {
+  const kirim = (fetch) => { const a = loadApp(); a.fetch = fetch; return a.apiPost({ action: 'login' }); };
+  await assert.rejects(kirim(async () => { throw new TypeError('Failed to fetch'); }), e => e.koneksi === true && /internet/.test(e.message));
+  await assert.rejects(kirim(async () => ({ text: async () => '<html>' })), e => e.koneksi === true);
+  const salah = await kirim(async () => ({ text: async () => '{"ok":false,"error":"Nama pengguna atau PIN salah."}' }));
+  assert.equal(salah.error, 'Nama pengguna atau PIN salah.');
+});
+
+test('menu Pengaturan hanya untuk Administrator dan tersembunyi sejak awal', () => {
+  const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
+  ['btn-open-settings', 'btn-open-settings-hp', 'btn-setup-alert-open'].forEach(id =>
+    assert.match(html, new RegExp(`id="${id}"[^>]*class="admin-only hidden `), id));
+  assert.match(html, /id="btn-login-settings"[^>]*class="hidden /);
+});

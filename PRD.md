@@ -116,5 +116,6 @@
 - Akun admin pertama dibuat otomatis dari `ADMIN_USERNAME` / `ADMIN_PIN` saat masuk pertama kali bila sheet `Pengguna` masih kosong. Setelah berhasil masuk, hapus `ADMIN_PIN` dari Script Properties.
 - Saat keluar atau sesi berakhir, semua data pasien/RM dihapus dari layar perangkat.
 - Token sesi disimpan di `localStorage` perangkat; Pengaturan hanya berisi URL Web App.
+- Menu Pengaturan hanya tampil untuk Administrator. Di halaman Masuk, tautan "Pengaturan koneksi" baru muncul bila server tidak bisa dihubungi. Ini pembatasan tampilan, bukan pengaman: alamatnya bukan rahasia dan tersimpan di perangkat.
 - Masa peralihan: `APP_API_TOKEN` lama masih diterima backend sebagai admin agar aplikasi versi lama tidak rusak. Hapus property ini setelah semua perangkat memakai akun.
 - RLS diaktifkan di Supabase tanpa policy publik `anon`, sehingga seluruh akses hanya melalui proxy server GAS.

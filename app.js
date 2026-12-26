@@ -206,6 +206,7 @@ function showLogin(message = '') {
   const err = $('login-error');
   err.textContent = message;
   err.classList.toggle('hidden', !message);
+  $('btn-login-settings').classList.add('hidden');
   $('login-screen').classList.remove('hidden');
   $('login-screen').classList.add('flex');
   setTimeout(() => $('login-username').focus(), 50);
@@ -222,6 +223,8 @@ function applyRole() {
   const badgeText = u ? `${u.nama} • ${levelName(u)}` : '';
   document.querySelectorAll('.user-badge').forEach(el => { el.textContent = badgeText; });
   document.querySelectorAll('.admin-only').forEach(el => el.classList.toggle('hidden', !isAdministrator()));
+  document.querySelectorAll('.non-admin-only').forEach(el => el.classList.toggle('hidden', isAdministrator()));
+  if (u && !isAdministrator()) closeModal('modal-settings');
   document.querySelectorAll('[data-hak]').forEach(el => el.classList.toggle('hidden', !el.dataset.hak.split('|').some(can)));
   applyRecordAccess();
   if (state.jadwalView === 'booking' ? !can('lihat_booking') : !can('lihat_kerja')) {
@@ -250,7 +253,7 @@ function applyRecordAccess() {
 // Hapus semua data pasien/RM dari memori & layar saat keluar atau sesi berakhir,
 // agar tidak terlihat atau ikut tercetak oleh pengguna berikutnya di perangkat yang sama.
 function wipeUserData() {
-  ['modal-patient', 'modal-user', 'modal-import', 'print-area', 'modal-visit-arrive', 'modal-visit-terapis', 'modal-steril', 'modal-steril-list', 'modal-visit-late',
+  ['modal-settings', 'modal-patient', 'modal-user', 'modal-import', 'print-area', 'modal-visit-arrive', 'modal-visit-terapis', 'modal-steril', 'modal-steril-list', 'modal-visit-late',
     'modal-booking', 'modal-jadwal', 'modal-kerja-hari', 'modal-kerja-pola', 'modal-level'].forEach(closeModal);
   resetImportModal();
   $('print-content').innerHTML = '';
@@ -776,17 +779,30 @@ function setLoadingButton(btn, isLoading, loadingText = 'Memproses...') {
 }
 
 // ---------------- Helper Fetch Bebas CORS ----------------
+// Server tidak menjawab semestinya (internet putus atau alamat salah), bukan penolakan dari server
+function connectionError(message) {
+  return Object.assign(new Error(message), { koneksi: true });
+}
+
+async function fetchServer(url, options) {
+  try {
+    return await fetch(url, options);
+  } catch {
+    throw connectionError('Server tidak bisa dihubungi. Periksa koneksi internet, lalu coba lagi.');
+  }
+}
+
 async function apiGet(params = {}) {
   const { apiUrl, token } = getConfig();
   if (!apiUrl || apiUrl.includes('GANTI_DEPLOYMENT_ID')) {
-    throw new Error('URL Web App GAS belum diatur di menu Pengaturan.');
+    throw connectionError('URL Web App GAS belum diatur.');
   }
   const merged = { ...params };
   if (params.action !== 'ping' && token) {
     merged.token = token;
   }
   const query = new URLSearchParams(merged).toString();
-  const res = await fetch(`${apiUrl}?${query}`, {
+  const res = await fetchServer(`${apiUrl}?${query}`, {
     method: 'GET',
     redirect: 'follow'
   });
@@ -795,7 +811,7 @@ async function apiGet(params = {}) {
   try {
     data = JSON.parse(text);
   } catch {
-    throw new Error('Respons server bukan JSON. Pastikan akses Web App GAS diset "Anyone" dan tidak ada error runtime.');
+    throw connectionError('Respons server bukan JSON. Pastikan akses Web App GAS diset "Anyone" dan tidak ada error runtime.');
   }
   return checkAuth(data);
 }
@@ -812,9 +828,9 @@ function checkAuth(data) {
 async function apiPost(payload) {
   const { apiUrl, token } = getConfig();
   if (!apiUrl || apiUrl.includes('GANTI_DEPLOYMENT_ID')) {
-    throw new Error('URL Web App GAS belum diatur di menu Pengaturan.');
+    throw connectionError('URL Web App GAS belum diatur.');
   }
-  const res = await fetch(apiUrl, {
+  const res = await fetchServer(apiUrl, {
     method: 'POST',
     redirect: 'follow',
     headers: { 'Content-Type': 'text/plain;charset=utf-8' },
@@ -825,7 +841,7 @@ async function apiPost(payload) {
   try {
     data = JSON.parse(text);
   } catch {
-    throw new Error('Respons POST bukan JSON. Periksa Code.gs atau deployment versi terbaru.');
+    throw connectionError('Respons POST bukan JSON. Periksa Code.gs atau deployment versi terbaru.');
   }
   return checkAuth(data);
 }
@@ -879,6 +895,17 @@ function openModal(id) {
   if (!el) return;
   el.classList.remove('hidden');
   el.classList.add('flex');
+}
+
+// Alamat server hanya untuk Administrator; dari halaman Masuk hanya bila server tidak bisa dihubungi
+function openSettings() {
+  if (state.user && !isAdministrator()) {
+    showToast('Aplikasi belum terhubung ke server. Hubungi Administrator.', 'warning');
+    return;
+  }
+  $('set-api-url').value = getConfig().apiUrl;
+  $('ping-result').classList.add('hidden');
+  openModal('modal-settings');
 }
 
 function closeModal(id) {
@@ -3536,6 +3563,7 @@ async function handleLoginSubmit(e) {
   const btn = $('btn-login');
   const err = $('login-error');
   err.classList.add('hidden');
+  $('btn-login-settings').classList.add('hidden');
   setLoadingButton(btn, true, 'Memeriksa...');
   try {
     const res = await apiPost({
@@ -3543,6 +3571,7 @@ async function handleLoginSubmit(e) {
       username: $('login-username').value.trim(),
       pin: $('login-pin').value.trim()
     });
+    if (!res || typeof res.ok !== 'boolean') throw connectionError('Jawaban server tidak dikenali. Alamat server mungkin salah.');
     if (!res.ok) throw new Error(res.error || 'Gagal masuk.');
     saveSession(res.data.token, res.data.user);
     $('form-login').reset();
@@ -3553,6 +3582,7 @@ async function handleLoginSubmit(e) {
   } catch (ex) {
     err.textContent = ex.message;
     err.classList.remove('hidden');
+    $('btn-login-settings').classList.toggle('hidden', !ex.koneksi);
   } finally {
     setLoadingButton(btn, false);
   }
@@ -3575,8 +3605,7 @@ async function handleLogout() {
 async function handlePatientSubmit(e) {
   e.preventDefault();
   if (!isConfigured()) {
-    showToast('Atur URL API & token terlebih dahulu di Pengaturan.', 'warning');
-    openModal('modal-settings');
+    openSettings();
     return;
   }
   const btn = $('btn-submit-patient');
@@ -3645,8 +3674,7 @@ async function handlePatientSubmit(e) {
 async function handleRecordSubmit(e) {
   e.preventDefault();
   if (!isConfigured()) {
-    showToast('Atur URL API & token terlebih dahulu di Pengaturan.', 'warning');
-    openModal('modal-settings');
+    openSettings();
     return;
   }
   const patId = $('rec-patient-select').value;
@@ -3834,10 +3862,6 @@ document.addEventListener('DOMContentLoaded', () => {
   $('rec-tanggal').value = todayISO();
   renderTindakanForm([]);
 
-  // Muat pengaturan ke modal
-  const cfg = getConfig();
-  $('set-api-url').value = cfg.apiUrl;
-
   // Navigasi tab
   document.querySelectorAll('.tab-btn').forEach(btn => {
     btn.addEventListener('click', () => switchTab(btn.dataset.tab));
@@ -3847,8 +3871,8 @@ document.addEventListener('DOMContentLoaded', () => {
   });
 
   // Tombol cepat & modal
-  $('btn-open-settings').addEventListener('click', () => openModal('modal-settings'));
-  $('btn-open-settings-hp').addEventListener('click', () => openModal('modal-settings'));
+  $('btn-open-settings').addEventListener('click', openSettings);
+  $('btn-open-settings-hp').addEventListener('click', openSettings);
   setSidebarMini(document.documentElement.classList.contains('nav-mini'));
   $('btn-toggle-sidebar').addEventListener('click', () => {
     const mini = !document.documentElement.classList.contains('nav-mini');
@@ -3860,7 +3884,12 @@ document.addEventListener('DOMContentLoaded', () => {
     const onButton = e.target.closest('#btn-more-menu');
     toggleMoreMenu(!!onButton && $('more-menu').classList.contains('hidden'));
   });
-  $('btn-setup-alert-open').addEventListener('click', () => openModal('modal-settings'));
+  $('btn-setup-alert-open').addEventListener('click', openSettings);
+  $('btn-setup-alert-retry').addEventListener('click', (e) => {
+    const btn = e.currentTarget;
+    setLoadingButton(btn, true, 'Mencoba...');
+    refreshAll().finally(() => setLoadingButton(btn, false));
+  });
   $('btn-open-patient-modal').addEventListener('click', openNewPatientModal);
   $('btn-quick-new-patient').addEventListener('click', openNewPatientModal);
   $('btn-modal-patient-inline').addEventListener('click', openNewPatientModal);
@@ -3987,7 +4016,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // Masuk & keluar
   $('form-login').addEventListener('submit', handleLoginSubmit);
-  $('btn-login-settings').addEventListener('click', () => openModal('modal-settings'));
+  $('btn-login-settings').addEventListener('click', openSettings);
   $('btn-logout').addEventListener('click', handleLogout);
   $('btn-logout-hp').addEventListener('click', handleLogout);
 
