@@ -196,6 +196,7 @@ test('sterilisasi: hitungan, ringkasan, dan baris riwayat', () => {
   const lines = JSON.parse(JSON.stringify(app.visitTimeline(v))).filter(l => l.tahap === 'Sterilisasi').map(l => l.oleh);
   assert.match(lines[0], /^Bekam: alat sekali pakai, dibuang, tanpa kain, tempat dibersihkan \(Budi, 25 Des 2026\)$/);
   assert.equal(lines[1], 'Ruqyah: belum diisi');
+  assert.match(app.sterilSummary({ alat: 'Alat disterilkan, jarum sekali pakai & dibuang', pakaian: 'Diganti bersih' }), /^alat disterilkan, jarum sekali pakai & dibuang, kain diganti bersih/);
   assert.equal(app.visitTimeline({ ...v, wajib_steril: '', steril: [] }).filter(l => l.tahap === 'Sterilisasi').length, 0);
 });
 

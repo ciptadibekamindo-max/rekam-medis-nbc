@@ -599,7 +599,7 @@ function visitTimeline(v) {
 
 // ---------------- Sterilisasi (fungsi murni) ----------------
 // Pilihan harus sama dengan Code.gs
-var STERIL_ALAT = ['Disterilkan', 'Sekali pakai, dibuang', 'Tidak memakai alat'];
+var STERIL_ALAT = ['Alat disterilkan, jarum sekali pakai & dibuang', 'Jarum sekali pakai & dibuang', 'Tidak memakai alat'];
 var STERIL_PAKAIAN = ['Diganti bersih', 'Tidak dipakai'];
 var STERIL_TEMPAT = 'Sudah dibersihkan';
 
@@ -614,8 +614,9 @@ function sterilInfo(v) {
 }
 
 function sterilSummary(n) {
+  const alat = String(n.alat || '').toLowerCase();
   return [
-    n.alat === 'Tidak memakai alat' ? 'tanpa alat' : `alat ${String(n.alat || '').toLowerCase()}`,
+    n.alat === 'Tidak memakai alat' ? 'tanpa alat' : (STERIL_ALAT.includes(n.alat) ? alat : `alat ${alat}`), // nama lama tanpa kata "alat"
     n.pakaian === 'Tidak dipakai' ? 'tanpa kain' : `kain ${String(n.pakaian || '').toLowerCase()}`,
     'tempat dibersihkan',
     n.catatan ? `catatan: ${n.catatan}` : ''
@@ -2174,7 +2175,14 @@ function openSterilList() {
 }
 
 function sterilOptions(name, options, selected) {
-  return options.map(o => `<label class="flex items-center gap-2 text-sm"><input type="radio" name="${name}" value="${escapeHtml(o)}" ${o === selected ? 'checked' : ''} class="accent-nbc-green"> ${escapeHtml(o)}</label>`).join('');
+  return options.map(o => `<label class="flex items-center gap-2 text-sm"><input type="checkbox" name="${name}" value="${escapeHtml(o)}" ${o === selected ? 'checked' : ''} class="accent-nbc-green"> ${escapeHtml(o)}</label>`).join('');
+}
+
+// Kotak centang sekelompok (nama sama) hanya boleh satu: centang yang lain dilepas
+function handleSterilCheck(e) {
+  const box = e.target;
+  if (box.type !== 'checkbox' || !box.name || !box.checked) return;
+  document.querySelectorAll(`#steril-forms input[name="${box.name}"]`).forEach(x => { if (x !== box) x.checked = false; });
 }
 
 // Satu blok per tindakan: ringkasan bila sudah diisi, formulir bila belum / sedang diperbaiki
@@ -4010,6 +4018,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (state.bookingForm) setBookingStatus(state.bookingForm.booking.id, 'Ubah Jadwal', e.currentTarget);
   });
   $('btn-steril-banner').addEventListener('click', openSterilList);
+  $('steril-forms').addEventListener('change', handleSterilCheck);
   $('btn-late-banner').addEventListener('click', () => openModal('modal-visit-late'));
   $('visit-date').addEventListener('change', (e) => handleVisitDateChange(e.currentTarget.value));
   $('btn-visit-today').addEventListener('click', (e) => {

@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { userRow, withUsers, login, rowObj } = require('./user-helpers');
 
-const ISI = { alat: 'Disterilkan', pakaian: 'Diganti bersih', tempat: 'Sudah dibersihkan' };
+const ISI = { alat: 'Alat disterilkan, jarum sekali pakai & dibuang', pakaian: 'Diganti bersih', tempat: 'Sudah dibersihkan' };
 const rows = (gas, name) => (gas.sheet(name) || []).slice(1).map(r => rowObj(gas.sheet(name)[0], r));
 
 // Kunjungan dengan 2 tindakan, masih di tahap Tindakan Terapi
@@ -66,12 +66,19 @@ test('isian wajib lengkap & tindakan harus ada di RM', () => {
   assert.equal(gas.sheet('Sterilisasi') || undefined, undefined);
 });
 
+test('alat: satu pilihan per tindakan; nama lama dari halaman lama masih diterima', () => {
+  const { t, save } = setup();
+  const alat = a => save(t.ani, 'Bekam Basah', { ...ISI, alat: a });
+  assert.match(alat('Jarum sekali pakai & dibuang, Tidak memakai alat').error, /alat/);
+  for (const a of ['Disterilkan', 'Tidak memakai alat', 'Jarum sekali pakai & dibuang']) assert.equal(alat(a).data.alat, a);
+});
+
 test('perbaikan hanya oleh pengisi atau Administrator; pengisi & jam pertama tetap', () => {
   const { gas, t, save } = setup();
   const first = save(t.budi, 'Bekam Basah').data;
   const other = save(t.ani, 'Bekam Basah', { ...ISI, catatan: 'x' });
   assert.deepEqual([other.ok, other.code, other.data.petugas], [false, 'CONFLICT', 'Budi']);
-  assert.equal(save(t.budi, 'Bekam Basah', { ...ISI, alat: 'Sekali pakai, dibuang' }).ok, true);
+  assert.equal(save(t.budi, 'Bekam Basah', { ...ISI, alat: 'Jarum sekali pakai & dibuang' }).ok, true);
   assert.equal(save(t.own, 'Bekam Basah', { ...ISI, catatan: 'dicek' }).ok, true);
   const all = rows(gas, 'Sterilisasi');
   assert.equal(all.length, 1);

@@ -129,7 +129,9 @@ const STERIL_HEADERS = [
   'alat', 'pakaian', 'tempat', 'catatan', 'petugas_id', 'petugas', 'jam', 'diubah_oleh', 'jam_diubah'
 ];
 // Pilihan harus sama dengan app.js (dijaga tests/steril.test.js)
-const STERIL_ALAT = ['Disterilkan', 'Sekali pakai, dibuang', 'Tidak memakai alat'];
+const STERIL_ALAT = ['Alat disterilkan, jarum sekali pakai & dibuang', 'Jarum sekali pakai & dibuang', 'Tidak memakai alat'];
+// Nama lama: masih diterima dari halaman yang belum dimuat ulang; catatan lama tidak diubah
+const STERIL_ALAT_LAMA = ['Disterilkan', 'Sekali pakai, dibuang'];
 const STERIL_PAKAIAN = ['Diganti bersih', 'Tidak dipakai'];
 const STERIL_TEMPAT = 'Sudah dibersihkan';
 // Booking terapi: satu baris per booking; pindah waktu = baris baru, baris lama menjadi "Ubah Jadwal"
@@ -844,7 +846,7 @@ function handleSaveSteril_(body, user) {
   const jenis = String(body.tindakan || '').trim();
   const visit = listVisitsRaw_().find(v => String(v.id) === String(body.visit_id));
   if (!body.visit_id || !visit) return jsonResponse_({ ok: false, error: 'Kunjungan tidak ditemukan.' });
-  if (STERIL_ALAT.indexOf(d.alat) < 0) return jsonResponse_({ ok: false, error: 'Pilih keterangan alat.' });
+  if (STERIL_ALAT.concat(STERIL_ALAT_LAMA).indexOf(d.alat) < 0) return jsonResponse_({ ok: false, error: 'Pilih keterangan alat.' });
   if (STERIL_PAKAIAN.indexOf(d.pakaian) < 0) return jsonResponse_({ ok: false, error: 'Pilih keterangan pakaian/kain.' });
   if (d.tempat !== STERIL_TEMPAT) return jsonResponse_({ ok: false, error: 'Tempat terapi harus sudah dibersihkan.' });
   const now = new Date().toISOString();

@@ -49,7 +49,8 @@
 - Kunjungan hari sebelumnya yang belum `selesai` ditampilkan sebagai pengingat di Dashboard; bisa dilanjutkan, diselesaikan, atau dihapus sesuai hak. `tanggal` tidak berubah.
 
 ### Sterilisasi (Sheet: `Sterilisasi`, hanya mode Google Sheets)
-`id`, `created_at`, `tanggal` (tanggal kunjungan), `visit_id`, `record_id`, `no_rm`, `nama_pasien`, `tindakan`, `terapis`, `alat` (`Disterilkan` / `Sekali pakai, dibuang` / `Tidak memakai alat`), `pakaian` (`Diganti bersih` / `Tidak dipakai`), `tempat` (`Sudah dibersihkan`), `catatan` (opsional), `petugas_id`, `petugas`, `jam`, `diubah_oleh`, `jam_diubah`.
+`id`, `created_at`, `tanggal` (tanggal kunjungan), `visit_id`, `record_id`, `no_rm`, `nama_pasien`, `tindakan`, `terapis`, `alat` (`Alat disterilkan, jarum sekali pakai & dibuang` / `Jarum sekali pakai & dibuang` / `Tidak memakai alat`), `pakaian` (`Diganti bersih` / `Tidak dipakai`), `tempat` (`Sudah dibersihkan`), `catatan` (opsional), `petugas_id`, `petugas`, `jam`, `diubah_oleh`, `jam_diubah`.
+- Pilihan berupa kotak centang, tetapi hanya satu per kelompok (`alat`, `pakaian`). Catatan dengan nama alat lama (`Disterilkan` / `Sekali pakai, dibuang`) dibiarkan apa adanya.
 - Satu baris per tindakan per kunjungan. Tidak pernah masuk RM, cetak resume, atau WA; tidak ikut terhapus bersama antrean/RM.
 - Diisi akun dengan hak `steril` mulai tahap `terapi`; tidak menahan tombol Selesai. Setelah Selesai, tindakan yang belum diisi ditandai merah di kartu dan dihitung di peringatan Dashboard (termasuk hari sebelumnya).
 
