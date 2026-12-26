@@ -7,7 +7,9 @@
 
 const PATIENT_HEADERS = [
   'id', 'no_rm', 'created_at', 'nama', 'no_wa',
-  'jenis_kelamin', 'tgl_lahir', 'alamat', 'riwayat_alergi'
+  'jenis_kelamin', 'tgl_lahir', 'alamat', 'riwayat_alergi',
+  // Diisi saat registrasi (opsional)
+  'keluhan_utama', 'tindakan_diinginkan'
 ];
 
 const RECORD_HEADERS = [
@@ -676,6 +678,14 @@ function manualRmError_(rm, mode) {
 // Kunci pasien ganda tanpa No RM: nama (tanpa beda huruf/spasi) + WA
 function patientDupKey_(nama, wa) {
   return `${String(nama || '').toLowerCase().replace(/\s+/g, ' ').trim()}|${normalizePhone_(wa)}`;
+}
+
+// Keluhan & tindakan yang diinginkan saat registrasi. Tidak dikirim (halaman versi lama) = tidak diubah.
+function patientIntakeFields_(d) {
+  const fields = {};
+  if (d.keluhan_utama !== undefined) fields.keluhan_utama = String(d.keluhan_utama || '').trim().slice(0, 500);
+  if (d.tindakan_diinginkan !== undefined) fields.tindakan_diinginkan = String(d.tindakan_diinginkan || '').trim().slice(0, 100);
+  return fields;
 }
 
 function cleanJk_(v) {
@@ -2533,7 +2543,7 @@ function doPost(e) {
       const manualRm = normRm_(d.no_rm);
       const rmError = manualRm ? manualRmError_(manualRm, mode) : '';
       if (rmError) return jsonResponse_({ ok: false, error: rmError });
-      const row = {
+      const row = Object.assign({
         id: Utilities.getUuid(),
         no_rm: manualRm || nextNoRm_(mode === 'supabase' ? listPatients_('') : sheetToObjects_('Pasien', PATIENT_HEADERS)),
         created_at: new Date().toISOString(),
@@ -2543,12 +2553,12 @@ function doPost(e) {
         tgl_lahir: d.tgl_lahir || null,
         alamat: String(d.alamat || '').trim(),
         riwayat_alergi: String(d.riwayat_alergi || '').trim()
-      };
+      }, patientIntakeFields_(d));
       if (mode === 'supabase') {
         const inserted = supabaseRequest_('patients', 'POST', row);
         return jsonResponse_({ ok: true, data: inserted[0] });
       }
-      appendObjectsToSheet_('Pasien', PATIENT_HEADERS, [row], ['no_rm']);
+      appendObjectsToSheet_('Pasien', PATIENT_HEADERS, [row], ['no_rm', 'keluhan_utama']);
       return jsonResponse_({ ok: true, data: row });
     }
 
@@ -2621,14 +2631,14 @@ function doPost(e) {
         return jsonResponse_({ ok: false, error: 'Nama dan nomor WhatsApp wajib diisi.' });
       }
       // no_rm, id, created_at sengaja tidak ikut diubah
-      const fields = {
+      const fields = Object.assign({
         nama: nama,
         no_wa: noWa,
         jenis_kelamin: d.jenis_kelamin || 'L',
         tgl_lahir: d.tgl_lahir || null,
         alamat: String(d.alamat || '').trim(),
         riwayat_alergi: String(d.riwayat_alergi || '').trim()
-      };
+      }, patientIntakeFields_(d));
       // Rekam medis menyimpan salinan nama & WA: ikut diperbarui
       const recordFields = { nama_pasien: nama, no_wa: noWa };
 

@@ -18,7 +18,7 @@
 
 ## 3. Skema Data
 ### Tabel `patients` (Sheet: `Pasien`)
-`id` (UUID PK), `no_rm` (unik, teks 6 digit angka mis. `004522`; pasien baru = RM angka terbesar + 1; nomor lama `NBC-YYYYMMDD-XXXX` tetap berlaku), `created_at`, `nama`, `no_wa`, `jenis_kelamin`, `tgl_lahir`, `alamat`, `riwayat_alergi`.
+`id` (UUID PK), `no_rm` (unik, teks 6 digit angka mis. `004522`; pasien baru = RM angka terbesar + 1; nomor lama `NBC-YYYYMMDD-XXXX` tetap berlaku), `created_at`, `nama`, `no_wa`, `jenis_kelamin`, `tgl_lahir`, `alamat`, `riwayat_alergi`, `keluhan_utama`, `tindakan_diinginkan` (keduanya opsional, diisi saat registrasi dan tampil di kartu pasien; tidak otomatis masuk RM. Pilihan tindakan: `Sesuai Hasil Konsultasi / Arahan Terapis` atau salah satu jenis layanan).
 
 ### Tabel `medical_records` (Sheet: `RekamMedis`)
 `id` (UUID PK), `created_at`, `patient_id` (FK ke `patients.id`), `no_rm`, `nama_pasien`, `no_wa`, `tanggal_kunjungan`, `terapis`, `keluhan_utama`, `tcm_wang_lidah`, `tcm_wen_suara`, `tcm_wen_tanya`, `tcm_qie_nadi`, `tcm_diferensiasi_sindrom`, `thibun_mizaj`, `vital_tensi`, `vital_nadi_bpm`, `layanan`, `titik_terapi`, `resep_herbal`, `anjuran_edukasi`, `jadwal_kontrol`, `wa_terkirim`, `lab_gula_darah`, `lab_gula_jenis` (`sewaktu`/`puasa`/`2jpp`), `lab_asam_urat`, `lab_kolesterol`, `lab_hemoglobin`, `kategori_pasien`, `jumlah_sesi`, `jadwal_sesi`, `diagnosa_dokter`, `prognosis`, `terapis_tindakan_1`, `terapis_tindakan_2`.

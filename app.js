@@ -1275,6 +1275,14 @@ async function loadActiveProgram(patientId) {
 // Layanan yang sudah dihapus dari pilihan tetap ditampilkan saat RM lama diedit
 // ---------------- Tindakan terapi (maksimal 2 per sesi) ----------------
 const LAYANAN = ['Akupunktur', 'Bekam Basah', 'Bekam Kering', 'Totok Punggung', 'Gurah', 'Akupresure', 'Ruqyah', 'Herbal & Thibun Nabawi'];
+const TINDAKAN_KONSULTASI = 'Sesuai Hasil Konsultasi / Arahan Terapis';
+
+// Isi <select> jenis tindakan; nilai lama yang sudah tidak ada di daftar tetap ditampilkan
+function tindakanOptions(jenis, nilai = '') {
+  const list = nilai && !jenis.includes(nilai) ? [nilai, ...jenis] : jenis;
+  return '<option value="">-- Belum ditentukan --</option>' +
+    list.map(o => `<option value="${escapeHtml(o)}">${escapeHtml(o)}</option>`).join('');
+}
 
 // Jenis tindakan disimpan berurutan di `layanan`; terapisnya di terapis_tindakan_1/2
 function tindakanList(rec) {
@@ -1359,6 +1367,8 @@ function renderPatients() {
         </div>
         <p class="text-xs text-slate-500 mt-1">WA: ${escapeHtml(p.no_wa)} • ${p.jenis_kelamin === 'P' ? 'Perempuan' : 'Laki-laki'}</p>
         ${p.alamat ? `<p class="text-xs text-slate-500 mt-0.5">${escapeHtml(p.alamat)}</p>` : ''}
+        ${p.keluhan_utama ? `<p class="text-xs text-slate-600 mt-1 break-words">Keluhan: ${escapeHtml(p.keluhan_utama)}</p>` : ''}
+        ${p.tindakan_diinginkan ? `<p class="text-xs text-slate-600 mt-0.5 break-words">Tindakan diinginkan: ${escapeHtml(p.tindakan_diinginkan)}</p>` : ''}
         ${p.riwayat_alergi ? `<p class="text-xs font-semibold text-nbc-red bg-red-50 border border-red-200 rounded px-2 py-1 mt-2">Alergi: ${escapeHtml(p.riwayat_alergi)}</p>` : ''}
       </div>
       <div class="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
@@ -1614,10 +1624,16 @@ function setPatientFormMode(isEdit) {
     : 'Kosongkan bila ingin nomor otomatis (nomor terbesar + 1).';
 }
 
+function fillPatientTindakan(nilai = '') {
+  $('pat-tindakan').innerHTML = tindakanOptions([TINDAKAN_KONSULTASI, ...LAYANAN], nilai);
+  $('pat-tindakan').value = nilai;
+}
+
 // Buka modal pasien dalam mode tambah (form bersih)
 // fromVisit === true hanya dari modal "Pasien Datang" (listener lain mengirim objek event)
 function openNewPatientModal(fromVisit) {
   $('form-patient').reset();
+  fillPatientTindakan();
   state.editingPatientId = null;
   state.visitAfterPatient = fromVisit === true;
   state.bookingAfterPatient = null;
@@ -1637,6 +1653,8 @@ function startEditPatient(patId) {
   $('pat-jk').value = p.jenis_kelamin === 'P' ? 'P' : 'L';
   $('pat-lahir').value = toInputDate(p.tgl_lahir);
   $('pat-alamat').value = p.alamat || '';
+  $('pat-keluhan').value = p.keluhan_utama || '';
+  fillPatientTindakan(p.tindakan_diinginkan || '');
   $('pat-alergi').value = p.riwayat_alergi || '';
   state.editingPatientId = p.id;
   setPatientFormMode(true);
@@ -2799,9 +2817,7 @@ function openBookingForm({ mode = 'baru', booking = null, patient = null, tangga
   $('booking-tanggal').value = tanggal || (mode === 'pindah' && booking.tanggal < todayISO() ? todayISO() : b.tanggal) || todayISO();
   $('booking-tanggal').disabled = locked;
   $('booking-jam').disabled = locked;
-  const jenis = b.tindakan && !LAYANAN.includes(b.tindakan) ? [b.tindakan, ...LAYANAN] : LAYANAN;
-  $('booking-tindakan').innerHTML = '<option value="">-- Belum ditentukan --</option>' +
-    jenis.map(o => `<option value="${escapeHtml(o)}">${escapeHtml(o)}</option>`).join('');
+  $('booking-tindakan').innerHTML = tindakanOptions(LAYANAN, b.tindakan);
   $('booking-tindakan').value = b.tindakan || '';
   $('booking-keluhan').value = b.keluhan_utama || '';
   $('booking-catatan').value = b.catatan || '';
@@ -3662,6 +3678,8 @@ async function handlePatientSubmit(e) {
       jenis_kelamin: $('pat-jk').value,
       tgl_lahir: $('pat-lahir').value || null,
       alamat: $('pat-alamat').value.trim(),
+      keluhan_utama: $('pat-keluhan').value.trim(),
+      tindakan_diinginkan: $('pat-tindakan').value,
       riwayat_alergi: $('pat-alergi').value.trim()
     };
     if (!data.no_wa) throw new Error('Nomor WhatsApp tidak valid.');

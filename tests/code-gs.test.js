@@ -271,3 +271,19 @@ test('nilai cek darah bukan angka tetap disimpan sebagai teks', () => {
   assert.strictEqual(row.lab_hemoglobin, 'hemolisis');
   assert.strictEqual(row.lab_kolesterol, '');
 });
+
+test('keluhan & tindakan yang diinginkan: tersimpan saat registrasi, bisa diedit, tidak hilang oleh halaman versi lama', () => {
+  // Sheet lama belum punya kedua kolom: ditambahkan di ujung kanan
+  const gas = loadGas({ sheets: { Pasien: [PATIENT_HEADERS.slice(0, 9), patientRow().slice(0, 9)] } });
+  const isi = { keluhan_utama: ' Pusing ', tindakan_diinginkan: 'Sesuai Hasil Konsultasi / Arahan Terapis' };
+  const res = gas.post({ action: 'create_patient', token: 't', data: patData(isi) });
+  assert.equal(res.ok, true, res.error);
+  assert.deepEqual(gas.sheet('Pasien')[0].slice(-2), ['keluhan_utama', 'tindakan_diinginkan']);
+  const get = () => { const p = gas.sheet('Pasien'); const r = rowObj(p[0], p[2]); return [r.keluhan_utama, r.tindakan_diinginkan, r.riwayat_alergi]; };
+  assert.deepEqual(get(), ['Pusing', isi.tindakan_diinginkan, 'madu']);
+  const edit = d => assert.equal(gas.post({ action: 'update_patient', token: 't', id: res.data.id, data: patData(d) }).ok, true);
+  edit({});
+  assert.deepEqual(get(), ['Pusing', isi.tindakan_diinginkan, 'madu']);
+  edit({ keluhan_utama: '', tindakan_diinginkan: 'Gurah' });
+  assert.deepEqual(get(), ['', 'Gurah', 'madu']);
+});

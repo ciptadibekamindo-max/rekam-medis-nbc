@@ -252,3 +252,8 @@ test('menu Pengaturan hanya untuk Administrator dan tersembunyi sejak awal', () 
     assert.match(html, new RegExp(`id="${id}"[^>]*class="admin-only hidden `), id));
   assert.match(html, /id="btn-login-settings"[^>]*class="hidden /);
 });
+
+test('pilihan tindakan: nilai lama di luar daftar tetap ada dan di-escape', () => {
+  assert.equal((app.tindakanOptions(['Gurah'], 'Gurah').match(/<option/g) || []).length, 2);
+  assert.match(app.tindakanOptions(['Gurah'], '<b>'), /value="&lt;b&gt;"/);
+});
