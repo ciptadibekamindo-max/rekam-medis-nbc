@@ -48,6 +48,15 @@
 - `Datang` memasukkan pasien ke antrean (terapis ikut terisi). "+ Pasien Datang" di Dashboard ikut menandai booking hari itu.
 - "Belum ada jam" dibaca dari `jadwal_sesi`/`jadwal_kontrol` RM terbaru tiap pasien; RM tidak diubah.
 
+### Jadwal kerja staf (Sheet: `PolaKerja`, `UbahKerja`; hanya mode Google Sheets)
+`PolaKerja`: `id`, `created_at`, `user_id`, `nama`, `berlaku_mulai`, `senin` … `ahad` (kode), `diubah_oleh`.
+`UbahKerja`: `id`, `created_at`, `tanggal`, `user_id`, `nama`, `kode`, `catatan`, `diubah_oleh`, `jam_diubah`.
+- Kode: `s1` (09.00–17.00), `s2` (11.00–19.00), `s3` (13.00–21.00), `masuk` (sepanjang jam buka), `libur`, `izin`, `sakit` (dua terakhir hanya di `UbahKerja`).
+- Shift yang bisa dipilih = yang muat penuh di jam buka hari itu; tidak ada yang muat (Jumat) → `masuk`. Bawaan terapis = shift pertama dan terakhir yang muat (Senin–Kamis & Sabtu: 1 dan 3; Ahad: 1 dan 2).
+- Yang dijadwalkan: akun aktif level Admin dan Terapis. Yang mengatur: level Admin dan Administrator; Terapis hanya melihat dan mencetak (A4 mendatar).
+- Pola berlaku sejak `berlaku_mulai` (paling awal hari ini) dan seterusnya; jadwal yang sudah lewat tidak berubah. Urutan yang berlaku: libur klinik → `Libur` terapis → `UbahKerja` → pola → belum diisi.
+- Booking dengan terapis hanya boleh bila sesi 60 menitnya masuk jam kerja. Terapis tanpa jadwal tetap bisa dibooking sepanjang jam buka. Antrean tidak dibatasi. Booking lama yang jadi bentrok tidak dibatalkan, hanya ditampilkan.
+
 ## 4. Kontrak Endpoint REST API (`Code.gs`)
 - Semua aksi selain `ping` dan `login` wajib mengirim `token` sesi. Token tidak valid/kedaluwarsa → `{ ok: false, code: "AUTH" }`; aksi tanpa hak akses → `{ ok: false, code: "FORBIDDEN" }`. Kolom RM di bagian yang tidak berhak diabaikan saat simpan (nilai lama tidak berubah).
 - `POST { action: "login", username, pin }` → `{ ok, data: { token, expiresAt, user } }` (sesi 7 hari; tiap 5x PIN salah berturut-turut → dikunci bertahap 15 menit, 1 jam, lalu 24 jam; reset PIN oleh admin membuka kunci).
@@ -67,11 +76,13 @@
 - `POST { action: "save_steril", token, visit_id, tindakan, data: { alat, pakaian, tempat, catatan? } }` (semua akun, mode Sheets) → simpan catatan sterilisasi satu tindakan. Sudah ada → diperbaiki bila oleh pengisinya/Administrator (`petugas` & `jam` tetap); akun lain → `{ ok: false, code: "CONFLICT", data }`.
 - `POST { action: "create_visit", token, patient_id }` → pasien masuk antrean (status `registrasi`). Ditolak bila pasien itu masih punya kunjungan hari ini yang belum `selesai`.
 - `POST { action: "move_visit", token, id, from, to, terapis? }` → pindah satu tahap maju/mundur. `from` = status yang dilihat petugas; bila status di server sudah berbeda → `{ ok: false, code: "CONFLICT" }`. Maju mengisi `jam_<to>`; mundur mengosongkan `jam_<from>`. Level Admin tidak bisa mundur (`FORBIDDEN`). Pindah ke `selesai` cukup dengan hak `rm_tindakan`, tanpa `antrean` (Terapis/Administrator); Admin → `FORBIDDEN`.
-- `GET ?action=list_bookings&tanggal=...&token=...` (mode Sheets) → `{ tanggal, hariIni, jamSekarang, slots, ruangan, tutup, terapis, terapisLibur, bookings, belumJam, jadwalUlang, terlewat, pengaturan }`.
+- `GET ?action=list_bookings&tanggal=...&token=...` (mode Sheets) → `{ tanggal, hariIni, jamSekarang, slots, ruangan, tutup, terapis, terapisLibur, terapisKerja, bookings, belumJam, jadwalUlang, terlewat, pengaturan }`.
 - `POST { action: "save_booking", token, data: { patient_id, tanggal, jam, terapis, tindakan, catatan } }` (hak `antrean`) → booking baru. Dengan `from_id` = pindah waktu; dengan `id` = ubah terapis/tindakan/catatan saja.
 - `POST { action: "set_booking_status", token, id, from, to }` (hak `antrean`) → ubah status; `from` usang → `CONFLICT`.
 - `POST { action: "set_libur", token, tanggal, terapis, libur, keterangan? }` → libur terapis (hak `antrean`) atau klinik (`terapis` kosong, Administrator). `terdampak` = jumlah booking menunggu pada tanggal itu; booking tidak dibatalkan otomatis.
 - `POST { action: "save_jadwal", token, data: { jam: { 0..6: [buka, tutup] | null }, ruangan } }` (Administrator).
+- `GET ?action=list_jadwal_kerja&tanggal=...&token=...` (semua akun, mode Sheets) → jadwal kerja Senin–Ahad yang memuat tanggal itu: `{ mulai, hariIni, hari, mingguan, staf, bentrok }`.
+- `POST { action: "save_pola_kerja", token, user_id, mulai, hari: { 0..6: kode } }` dan `POST { action: "save_hari_kerja", token, user_id, tanggal, kode, catatan? }` (level Admin/Administrator; `kode` kosong = kembali ke pola). `terdampak` = jumlah booking staf itu yang kini di luar jam kerja.
 - `POST { action: "delete_visit", token, id }` (hak `hapus_antrean`) → hapus kunjungan dari antrean (mis. pasien batal).
 - Frontend menyegarkan antrean otomatis tiap 30 detik selama tab Dashboard terbuka dan halaman terlihat.
 - `POST { action: "notify_wa", token, target, message, recordId }` → kirim notifikasi/pengingat kontrol via API WhatsApp. Gagal → `{ ok: false, status, error }` berisi kode HTTP & isi jawaban gateway (maks 200 karakter, token disamarkan). Gateway tak terjangkau tidak menggagalkan penyimpanan RM.

@@ -118,6 +118,14 @@ const JADWAL_BAWAAN = {
     4: ['09:00', '21:00'], 5: ['14:00', '17:00'], 6: ['09:00', '21:00']
   }
 };
+// Jadwal kerja staf. Pola mingguan berlaku sejak berlaku_mulai; UbahKerja menimpanya untuk satu tanggal.
+const HARI_KERJA = ['ahad', 'senin', 'selasa', 'rabu', 'kamis', 'jumat', 'sabtu'];
+const POLA_HEADERS = ['id', 'created_at', 'user_id', 'nama', 'berlaku_mulai',
+  'senin', 'selasa', 'rabu', 'kamis', 'jumat', 'sabtu', 'ahad', 'diubah_oleh'];
+const UBAH_KERJA_HEADERS = ['id', 'created_at', 'tanggal', 'user_id', 'nama', 'kode', 'catatan', 'diubah_oleh', 'jam_diubah'];
+// Harus sama dengan app.js (dijaga tests/kerja.test.js)
+const SHIFT_KERJA = { s1: ['09:00', '17:00'], s2: ['11:00', '19:00'], s3: ['13:00', '21:00'] };
+const TIDAK_MASUK = ['libur', 'izin', 'sakit'];
 const VISIT_STEPS = ['registrasi', 'konsultasi', 'terapi', 'selesai'];
 const LOGIN_MAX_FAIL = 5;
 // Kunci bertahap per 5 kali gagal berturut-turut: 15 menit, 1 jam, lalu 24 jam
@@ -886,6 +894,230 @@ function terapisNames_() {
   return listUsersRaw_().filter(u => u.aktif && u.tampil_terapis).map(u => String(u.nama || ''));
 }
 
+// ---- Jadwal kerja staf ----
+function weekdayOf_(tanggal) {
+  return new Date(`${tanggal}T00:00:00Z`).getUTCDay();
+}
+
+function addDays_(tanggal, n) {
+  return new Date(Date.parse(`${tanggal}T00:00:00Z`) + n * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+}
+
+// Semua data jadwal kerja, dibaca sekali per permintaan
+function kerjaData_() {
+  return {
+    cfg: jadwalKlinik_(),
+    users: listUsersRaw_().filter(u => u.aktif).map(u => Object.assign(u, { nama: String(u.nama || '') })),
+    libur: listLibur_(),
+    pola: readSheetIfExists_('PolaKerja', POLA_HEADERS)
+      .map(p => Object.assign(p, { berlaku_mulai: visitDate_(p.berlaku_mulai) }))
+      .sort((a, b) => a.berlaku_mulai.localeCompare(b.berlaku_mulai)),
+    ubah: readSheetIfExists_('UbahKerja', UBAH_KERJA_HEADERS).map(x => Object.assign(x, { tanggal: visitDate_(x.tanggal) }))
+  };
+}
+
+// Jam buka tanggal itu [buka, tutup], atau null bila klinik tutup/libur
+function bukaKlinik_(k, tanggal) {
+  return k.libur.some(l => l.tanggal === tanggal && !l.terapis) ? null : (k.cfg.jam[weekdayOf_(tanggal)] || null);
+}
+
+// Shift yang muat penuh di jam buka; bila tidak ada (mis. Jumat) cukup "masuk"
+function pilihanShift_(range) {
+  if (!range) return [];
+  const list = Object.keys(SHIFT_KERJA).filter(s =>
+    toMinutes_(SHIFT_KERJA[s][0]) >= toMinutes_(range[0]) && toMinutes_(SHIFT_KERJA[s][1]) <= toMinutes_(range[1]));
+  return list.length ? list : ['masuk'];
+}
+
+// Terapis bawaannya dibagi 2 shift: yang pertama dan yang terakhir
+function shiftBawaan_(range) {
+  const list = pilihanShift_(range);
+  return list.length > 1 ? [list[0], list[list.length - 1]] : list;
+}
+
+function jamKerja_(kode, range) {
+  if (!range || !kode || TIDAK_MASUK.indexOf(kode) >= 0) return null;
+  if (!SHIFT_KERJA[kode]) return range;
+  const mulai = toMinutes_(SHIFT_KERJA[kode][0]) > toMinutes_(range[0]) ? SHIFT_KERJA[kode][0] : range[0];
+  const akhir = toMinutes_(SHIFT_KERJA[kode][1]) < toMinutes_(range[1]) ? SHIFT_KERJA[kode][1] : range[1];
+  return toMinutes_(akhir) > toMinutes_(mulai) ? [mulai, akhir] : null;
+}
+
+function kodePola_(k, user, tanggal) {
+  const p = k.pola.filter(x => String(x.user_id) === String(user.id) && x.berlaku_mulai <= tanggal).pop();
+  return p ? String(p[HARI_KERJA[weekdayOf_(tanggal)]] || '') : '';
+}
+
+// Jadwal satu staf pada satu tanggal. kode '' = belum diisi, 'tutup' = klinik tutup.
+function kerjaStaf_(k, user, tanggal) {
+  const range = bukaKlinik_(k, tanggal);
+  if (!range) return { kode: 'tutup', jam: null, ubah: false, catatan: '', oleh: '' };
+  // Tanda libur dari tombol di Booking berlaku di atas perubahan & pola
+  const l = user.tampil_terapis && k.libur.find(x => x.tanggal === tanggal && x.terapis === user.nama);
+  if (l) return { kode: 'libur', jam: null, ubah: true, catatan: l.keterangan, oleh: String(l.dibuat_oleh || '') };
+  const u = k.ubah.find(x => x.tanggal === tanggal && String(x.user_id) === String(user.id));
+  const kode = u ? String(u.kode) : kodePola_(k, user, tanggal);
+  return { kode: kode, jam: jamKerja_(kode, range), ubah: !!u, catatan: u ? String(u.catatan || '') : '', oleh: u ? String(u.diubah_oleh || '') : '' };
+}
+
+// Alasan terapis (menurut nama di booking) tidak bisa menerima pasien pada jam itu, atau ''.
+// Yang belum diisi jadwalnya dianggap bisa sepanjang jam buka.
+function kerjaError_(k, nama, tanggal, jam) {
+  const list = k.users.filter(u => u.tampil_terapis && u.nama === nama).map(u => kerjaStaf_(k, u, tanggal));
+  const muat = x => !x.kode || x.kode === 'tutup' || (x.jam && toMinutes_(jam) >= toMinutes_(x.jam[0]) &&
+    toMinutes_(jam) + SLOT_MENIT <= toMinutes_(x.jam[1]));
+  if (!list.length || list.some(muat)) return '';
+  const kerja = list.find(x => x.jam);
+  return kerja ? `${nama} bekerja pukul ${jamText_(kerja.jam[0])}–${jamText_(kerja.jam[1])} pada tanggal ini.`
+    : `${nama} ${TIDAK_MASUK.indexOf(list[0].kode) >= 0 ? list[0].kode : 'libur'} pada tanggal ini.`;
+}
+
+// Booking menunggu (hari ini dan seterusnya) yang terapisnya tidak bekerja pada jam itu
+function bookingBentrok_(k) {
+  const today = todayWib_();
+  return listBookingsRaw_().filter(b => b.tanggal >= today && b.terapis && BOOKING_MENUNGGU.indexOf(b.status) >= 0)
+    .map(b => ({ id: b.id, tanggal: b.tanggal, jam: b.jam, nama_pasien: String(b.nama_pasien || ''), terapis: b.terapis,
+      alasan: kerjaError_(k, b.terapis, b.tanggal, b.jam) }))
+    .filter(b => b.alasan)
+    .sort((a, b) => `${a.tanggal} ${a.jam}`.localeCompare(`${b.tanggal} ${b.jam}`));
+}
+
+// Ringkasan per nama terapis untuk menu Booking. kunci = libur menurut pola (diatur di Jadwal Kerja).
+function terapisKerja_(k, tanggal) {
+  const out = {};
+  k.users.filter(u => u.tampil_terapis).forEach(u => {
+    const x = kerjaStaf_(k, u, tanggal);
+    if (!x.kode || x.kode === 'tutup') { out[u.nama] = { kode: '', jam: null, kunci: false }; return; }
+    const lama = out[u.nama];
+    if (lama && (!lama.kode || lama.jam)) return; // nama kembar: pakai yang bisa bekerja
+    out[u.nama] = { kode: x.kode, jam: x.jam, kunci: !x.jam && !x.ubah };
+  });
+  return out;
+}
+
+// Bagian jam buka yang tidak tertutup oleh jam kerja mana pun
+function jamKosong_(range, kerja) {
+  const out = [];
+  let mulai = range[0];
+  kerja.slice().sort((a, b) => a[0].localeCompare(b[0])).forEach(j => {
+    if (toMinutes_(j[0]) > toMinutes_(mulai)) out.push([mulai, j[0]]);
+    if (toMinutes_(j[1]) > toMinutes_(mulai)) mulai = j[1];
+  });
+  if (toMinutes_(mulai) < toMinutes_(range[1])) out.push([mulai, range[1]]);
+  return out;
+}
+
+function stafKerja_(k) {
+  return k.users.filter(u => u.role === 'admin' || u.role === 'terapis')
+    .sort((a, b) => a.role.localeCompare(b.role) || a.nama.localeCompare(b.nama));
+}
+
+// Jadwal kerja satu minggu (Senin–Ahad) yang memuat `tanggal`
+function jadwalKerja_(tanggal) {
+  const today = todayWib_();
+  const day = isIsoDate_(String(tanggal || '')) ? tanggal : today;
+  const mulai = addDays_(day, -((weekdayOf_(day) + 6) % 7));
+  const tanggals = [0, 1, 2, 3, 4, 5, 6].map(i => addDays_(mulai, i));
+  const k = kerjaData_();
+  const staf = stafKerja_(k).map(u => {
+    const pola = k.pola.filter(p => String(p.user_id) === String(u.id));
+    const kini = pola.filter(p => p.berlaku_mulai <= today).pop();
+    return {
+      id: u.id, nama: u.nama, role: u.role,
+      hari: tanggals.map(t => kerjaStaf_(k, u, t)),
+      // Pola yang berlaku hari ini, lalu yang direncanakan
+      pola: pola.filter(p => p === kini || p.berlaku_mulai > today).map(p => ({
+        mulai: p.berlaku_mulai, oleh: String(p.diubah_oleh || ''),
+        hari: HARI_KERJA.reduce((o, h, i) => Object.assign(o, { [i]: String(p[h] || '') }), {})
+      }))
+    };
+  });
+  return {
+    mulai: mulai,
+    hariIni: today,
+    hari: tanggals.map((t, i) => {
+      const buka = bukaKlinik_(k, t);
+      const tutup = k.libur.find(l => l.tanggal === t && !l.terapis);
+      const kerja = role => staf.filter(s => s.role === role && s.hari[i].kode).map(s => s.hari[i]);
+      const terapis = kerja('terapis');
+      const admin = kerja('admin');
+      const cek = buka && t >= today;
+      return {
+        tanggal: t, buka: buka, keterangan: tutup ? tutup.keterangan : '',
+        pilihan: pilihanShift_(buka), bawaan: shiftBawaan_(buka),
+        // Hanya diperiksa bila level itu sudah ada yang diisi jadwalnya
+        tanpaTerapis: cek && terapis.length
+          ? shiftBawaan_(buka).filter(s => !terapis.some(x => x.jam && (x.kode === s || x.kode === 'masuk' || s === 'masuk'))) : [],
+        tanpaAdmin: cek && admin.length ? jamKosong_(buka, admin.filter(x => x.jam).map(x => x.jam)) : []
+      };
+    }),
+    // Pilihan per hari (0 = Ahad) untuk formulir pola mingguan
+    mingguan: [0, 1, 2, 3, 4, 5, 6].map(h => {
+      const buka = k.cfg.jam[h] || null;
+      return { buka: buka, pilihan: pilihanShift_(buka), bawaan: shiftBawaan_(buka) };
+    }),
+    staf: staf,
+    bentrok: bookingBentrok_(k)
+  };
+}
+
+function handleSavePolaKerja_(body, user) {
+  const staf = stafKerja_(kerjaData_()).find(u => String(u.id) === String(body.user_id));
+  if (!staf) return jsonResponse_({ ok: false, error: 'Staf tidak ditemukan.' });
+  const mulai = String(body.mulai || '');
+  if (!isIsoDate_(mulai) || mulai < todayWib_()) return jsonResponse_({ ok: false, error: 'Tanggal mulai berlaku paling awal hari ini.' });
+  if (!body.hari || typeof body.hari !== 'object') return jsonResponse_({ ok: false, error: 'Pola masih kosong.' });
+  const cfg = jadwalKlinik_();
+  const urut = [1, 2, 3, 4, 5, 6, 0];
+  const kode = h => String(body.hari[h] || '');
+  // Semua dikosongkan = staf tanpa pola tetap; selain itu setiap hari buka wajib diisi
+  if (urut.some(kode)) {
+    const salah = urut.find(h => cfg.jam[h] && pilihanShift_(cfg.jam[h]).concat('libur').indexOf(kode(h)) < 0);
+    if (salah !== undefined) return jsonResponse_({ ok: false, error: `Pilih shift atau Libur untuk hari ${HARI_KERJA[salah].replace(/^./, c => c.toUpperCase())}.` });
+  }
+  const now = new Date().toISOString();
+  const row = { id: Utilities.getUuid(), created_at: now, user_id: staf.id, nama: staf.nama, berlaku_mulai: mulai, diubah_oleh: user.nama };
+  urut.forEach(h => { row[HARI_KERJA[h]] = cfg.jam[h] ? kode(h) : ''; });
+  const lama = kerjaData_().pola.filter(p => String(p.user_id) === String(staf.id) && p.berlaku_mulai >= mulai);
+  appendObjectsToSheet_('PolaKerja', POLA_HEADERS, [row], ['berlaku_mulai']);
+  // Pola baru berlaku seterusnya, jadi pola sejak tanggal itu tidak dipakai lagi
+  lama.forEach(p => deleteSheetRowById_('PolaKerja', POLA_HEADERS, p.id));
+  return jsonResponse_({ ok: true, terdampak: bookingBentrok_(kerjaData_()).filter(b => staf.tampil_terapis && b.terapis === staf.nama).length });
+}
+
+// Ubah jadwal satu staf pada satu tanggal; kode '' = kembali mengikuti pola
+function handleSaveHariKerja_(body, user) {
+  const k = kerjaData_();
+  const staf = stafKerja_(k).find(u => String(u.id) === String(body.user_id));
+  if (!staf) return jsonResponse_({ ok: false, error: 'Staf tidak ditemukan.' });
+  const tanggal = String(body.tanggal || '');
+  const kode = String(body.kode || '');
+  if (!isIsoDate_(tanggal)) return jsonResponse_({ ok: false, error: 'Tanggal tidak valid.' });
+  if (tanggal < todayWib_()) return jsonResponse_({ ok: false, error: 'Jadwal yang sudah lewat tidak bisa diubah.' });
+  const buka = bukaKlinik_(k, tanggal);
+  if (!buka) return jsonResponse_({ ok: false, error: 'Klinik libur pada tanggal ini.' });
+  if (kode && pilihanShift_(buka).concat(TIDAK_MASUK).indexOf(kode) < 0) {
+    return jsonResponse_({ ok: false, error: 'Shift ini tidak tersedia pada tanggal tersebut.' });
+  }
+  const lama = k.ubah.filter(x => x.tanggal === tanggal && String(x.user_id) === String(staf.id));
+  if (kode) {
+    const now = new Date().toISOString();
+    const fields = { nama: staf.nama, kode: kode, catatan: String(body.catatan || '').trim().slice(0, 200), diubah_oleh: user.nama, jam_diubah: now };
+    if (lama.length) updateSheetRowById_('UbahKerja', UBAH_KERJA_HEADERS, lama[0].id, fields);
+    else {
+      appendObjectsToSheet_('UbahKerja', UBAH_KERJA_HEADERS,
+        [Object.assign({ id: Utilities.getUuid(), created_at: now, tanggal: tanggal, user_id: staf.id }, fields)], ['tanggal', 'catatan']);
+    }
+  } else {
+    lama.forEach(x => deleteSheetRowById_('UbahKerja', UBAH_KERJA_HEADERS, x.id));
+  }
+  if (staf.tampil_terapis) {
+    k.libur.filter(l => l.tanggal === tanggal && l.terapis === staf.nama).forEach(l => deleteSheetRowById_('Libur', LIBUR_HEADERS, l.id));
+  }
+  return jsonResponse_({ ok: true, terdampak: bookingBentrok_(kerjaData_())
+    .filter(b => staf.tampil_terapis && b.terapis === staf.nama && b.tanggal === tanggal).length });
+}
+
 // Pesan error bila booking tidak muat di slot, atau ''. `ignoreId` = booking yang sedang dipindah/diubah.
 function slotError_(b, bookings, ignoreId) {
   const cfg = jadwalKlinik_();
@@ -893,7 +1125,8 @@ function slotError_(b, bookings, ignoreId) {
   const tutup = libur.find(l => !l.terapis);
   if (tutup) return `Klinik libur pada tanggal ini${tutup.keterangan ? ` (${tutup.keterangan})` : ''}.`;
   if (slotsOf_(cfg, b.tanggal).indexOf(b.jam) < 0) return 'Jam ini di luar jam buka klinik.';
-  if (b.terapis && libur.some(l => l.terapis === b.terapis)) return `${b.terapis} libur pada tanggal ini.`;
+  const kerja = b.terapis ? kerjaError_(kerjaData_(), b.terapis, b.tanggal, b.jam) : '';
+  if (kerja) return kerja;
   const others = bookings.filter(x => x.tanggal === b.tanggal && String(x.id) !== String(ignoreId || ''));
   const dup = others.find(x => String(x.patient_id) === String(b.patient_id) && BOOKING_MENUNGGU.indexOf(x.status) >= 0);
   if (dup) return `${b.nama_pasien} sudah punya booking pukul ${jamText_(dup.jam)} pada tanggal ini.`;
@@ -955,6 +1188,7 @@ function jadwalHarian_(tanggal) {
   const bookings = listBookingsRaw_();
   const libur = listLibur_();
   const tutup = libur.find(l => l.tanggal === day && !l.terapis);
+  const kerja = terapisKerja_(kerjaData_(), day);
   const visitIds = new Set(listVisitsRaw_().map(v => String(v.id)));
   const byTime = (a, b) => `${a.tanggal} ${a.jam} ${a.created_at}`.localeCompare(`${b.tanggal} ${b.jam} ${b.created_at}`);
   return {
@@ -965,7 +1199,8 @@ function jadwalHarian_(tanggal) {
     ruangan: cfg.ruangan,
     tutup: tutup ? { keterangan: tutup.keterangan } : null,
     terapis: terapisNames_(),
-    terapisLibur: libur.filter(l => l.tanggal === day && l.terapis).map(l => l.terapis),
+    terapisLibur: Object.keys(kerja).filter(n => kerja[n].kode && !kerja[n].jam),
+    terapisKerja: kerja,
     // antrean_ada = false: kunjungannya sudah dihapus, booking boleh dikembalikan
     bookings: bookings.filter(b => b.tanggal === day).sort(byTime)
       .map(b => Object.assign(b, { antrean_ada: visitIds.has(String(b.visit_id)) })),
@@ -1089,6 +1324,19 @@ function handleSetLibur_(body, user) {
   if (!isIsoDate_(tanggal)) return jsonResponse_({ ok: false, error: 'Tanggal libur tidak valid.' });
   if (!terapis && user.role !== 'administrator') return forbiddenError_();
   const same = listLibur_().filter(l => l.tanggal === tanggal && l.terapis === terapis);
+  if (!body.libur && terapis) {
+    // Izin/sakit/libur yang diisi di Jadwal Kerja ikut dibuka
+    const k = kerjaData_();
+    const ids = k.users.filter(u => u.tampil_terapis && u.nama === terapis).map(u => String(u.id));
+    const tutupHari = k.ubah.filter(x => x.tanggal === tanggal && ids.indexOf(String(x.user_id)) >= 0 && TIDAK_MASUK.indexOf(String(x.kode)) >= 0);
+    k.libur = k.libur.filter(l => !(l.tanggal === tanggal && l.terapis === terapis));
+    k.ubah = k.ubah.filter(x => tutupHari.indexOf(x) < 0);
+    const sisa = terapisKerja_(k, tanggal)[terapis];
+    if (sisa && sisa.kode && !sisa.jam) {
+      return jsonResponse_({ ok: false, error: `${terapis} libur menurut pola mingguan. Pilih shiftnya di Jadwal Kerja.` });
+    }
+    tutupHari.forEach(x => deleteSheetRowById_('UbahKerja', UBAH_KERJA_HEADERS, x.id));
+  }
   if (!body.libur) {
     same.forEach(l => deleteSheetRowById_('Libur', LIBUR_HEADERS, l.id));
   } else if (!same.length) {
@@ -1611,6 +1859,10 @@ function doGet(e) {
       if (getDbMode_() !== 'sheets') return visitsOnlySheetsError_();
       return jsonResponse_({ ok: true, data: jadwalHarian_(p.tanggal || '') });
     }
+    if (action === 'list_jadwal_kerja') {
+      if (getDbMode_() !== 'sheets') return visitsOnlySheetsError_();
+      return jsonResponse_({ ok: true, data: jadwalKerja_(p.tanggal || '') });
+    }
 
     return jsonResponse_({ ok: false, error: `Action GET tidak dikenali: ${action}` });
   } catch (err) {
@@ -1662,6 +1914,14 @@ function doPost(e) {
       if (action === 'set_booking_status') return handleSetBookingStatus_(body, user);
       if (action === 'set_libur') return handleSetLibur_(body, user);
       return user.role === 'administrator' ? handleSaveJadwal_(body) : forbiddenError_();
+    }
+
+    if (action === 'save_pola_kerja' || action === 'save_hari_kerja') {
+      if (mode !== 'sheets') return visitsOnlySheetsError_();
+      if (user.role !== 'admin' && user.role !== 'administrator') {
+        return jsonResponse_({ ok: false, code: 'FORBIDDEN', error: 'Hanya Admin yang boleh mengatur jadwal kerja.' });
+      }
+      return action === 'save_pola_kerja' ? handleSavePolaKerja_(body, user) : handleSaveHariKerja_(body, user);
     }
 
     if (action === 'save_steril') {

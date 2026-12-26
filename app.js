@@ -35,6 +35,11 @@ const state = {
   jadwal: null,             // jawaban list_bookings untuk tanggal itu
   jadwalSeq: 0,
   jadwalBusy: false,
+  jadwalView: 'booking',    // bagian menu Jadwal yang terbuka: 'booking' | 'kerja'
+  kerjaDate: '',            // tanggal dalam minggu jadwal kerja yang dibuka ('' = minggu ini)
+  kerja: null,              // jawaban list_jadwal_kerja
+  kerjaSeq: 0,
+  kerjaForm: null,          // { id, tanggal } staf yang dibuka di formulir jadwal kerja
   bookingForm: null,        // { mode: 'baru'|'pindah'|'ubah', booking, patient }
   bookingDay: null,         // jadwal tanggal yang dipilih di formulir booking
   bookingSeq: 0,
@@ -178,7 +183,7 @@ function applyRecordAccess() {
 // agar tidak terlihat atau ikut tercetak oleh pengguna berikutnya di perangkat yang sama.
 function wipeUserData() {
   ['modal-patient', 'modal-user', 'modal-import', 'print-area', 'modal-visit-arrive', 'modal-visit-terapis', 'modal-steril', 'modal-steril-list',
-    'modal-booking', 'modal-jadwal'].forEach(closeModal);
+    'modal-booking', 'modal-jadwal', 'modal-kerja-hari', 'modal-kerja-pola'].forEach(closeModal);
   resetImportModal();
   $('print-content').innerHTML = '';
   state.patients = [];
@@ -202,7 +207,13 @@ function wipeUserData() {
   state.bookingPatients = [];
   state.bookingAfterPatient = null;
   $('booking-results').innerHTML = '';
+  state.jadwalView = 'booking';
+  state.kerjaDate = '';
+  state.kerja = null;
+  state.kerjaSeq += 1;
+  state.kerjaForm = null;
   renderJadwal();
+  renderKerja();
   state.sterilBelum = [];
   state.sterilVisit = null;
   $('steril-forms').innerHTML = '';
@@ -575,6 +586,29 @@ function slotInfo(day, jam, ignoreId = '') {
   };
 }
 
+// ---- Jadwal kerja staf (fungsi murni). SHIFT_KERJA harus sama dengan Code.gs. ----
+var SHIFT_KERJA = { s1: ['09:00', '17:00'], s2: ['11:00', '19:00'], s3: ['13:00', '21:00'] };
+var KERJA_LABEL = { s1: 'Shift 1', s2: 'Shift 2', s3: 'Shift 3', masuk: 'Masuk', libur: 'Libur', izin: 'Izin', sakit: 'Sakit', tutup: 'Tutup', '': 'Belum diisi' };
+
+function jamRange(r) {
+  return r ? `${jamText(r[0])}–${jamText(r[1])}` : '';
+}
+
+// Alasan terapis tidak bisa menerima pasien pada jam itu, atau ''. Tanpa `jam`: hanya libur/izin/sakit.
+function terapisOffReason(day, nama, jam = '') {
+  const k = (day.terapisKerja || {})[nama];
+  if (day.terapisLibur.includes(nama)) return ((k && KERJA_LABEL[k.kode]) || 'Libur').toLowerCase();
+  if (!k || !k.jam || !jam) return '';
+  return jamMinutes(jam) >= jamMinutes(k.jam[0]) && jamMinutes(jam) + 60 <= jamMinutes(k.jam[1]) ? '' : `bekerja ${jamRange(k.jam)}`;
+}
+
+// Pilihan shift dengan bawaan terapis di urutan pertama
+function shiftOptions(hari, role) {
+  const utama = role === 'terapis' ? hari.bawaan : [];
+  return [...utama, ...hari.pilihan.filter(s => !utama.includes(s))]
+    .map(s => ({ kode: s, label: `${KERJA_LABEL[s]} (${jamRange(SHIFT_KERJA[s] || hari.buka)})` }));
+}
+
 // Jam yang ditampilkan: jam buka + jam booking yang kini di luar jam buka (mis. jam buka diubah)
 function jadwalSlots(day) {
   const extra = day.bookings.filter(b => BOOKING_MENGISI.includes(b.status)).map(b => b.jam);
@@ -724,7 +758,7 @@ async function apiPost(payload) {
 
 // ---------------- Navigasi & Modal ----------------
 const TAB_TITLES = {
-  dashboard: 'Dashboard', input: 'Input Rekam Medis', jadwal: 'Jadwal Terapi', riwayat: 'Riwayat Rekam Medis', pasien: 'Data Pasien', pengguna: 'Pengguna', hak: 'Hak Akses'
+  dashboard: 'Dashboard', input: 'Input Rekam Medis', jadwal: 'Jadwal', riwayat: 'Riwayat Rekam Medis', pasien: 'Data Pasien', pengguna: 'Pengguna', hak: 'Hak Akses'
 };
 
 // Sidebar lebar / ringkas (laptop & tablet); pilihan diingat di perangkat ini
@@ -758,7 +792,7 @@ function switchTab(tabName) {
   $('page-title').textContent = TAB_TITLES[tabName] || '';
   if ((tabName === 'pengguna' || tabName === 'hak') && isAdministrator()) loadUsers();
   if (tabName === 'dashboard' && state.user) loadVisits({ silent: true });
-  if (tabName === 'jadwal' && state.user) loadJadwal({ silent: true });
+  if (tabName === 'jadwal' && state.user) loadJadwalView({ silent: true });
 }
 
 function openModal(id) {
@@ -1349,6 +1383,7 @@ function openRecordPrint(recId) {
       <div style="text-align:center; width:160px;">Terapis / Sinshe,<br><br><br>( ${escapeHtml(rec.terapis || 'Rumah Sehat NBC')} )</div>
     </div>
   `;
+  $('print-title').textContent = 'Detail & Cetak Resume Medis';
   $('print-content').innerHTML = html;
   openModal('print-area');
 }
@@ -2233,7 +2268,7 @@ function pollVisits() {
   });
   if (go) loadVisits({ silent: true });
   if (state.user && isConfigured() && document.visibilityState === 'visible' && currentTab() === 'jadwal' && !state.jadwalBusy) {
-    loadJadwal({ silent: true });
+    loadJadwalView({ silent: true });
   }
 }
 
@@ -2271,6 +2306,17 @@ async function loadJadwal({ silent = false } = {}) {
   }
 }
 
+function loadJadwalView(opts) {
+  return state.jadwalView === 'kerja' ? loadKerja(opts) : loadJadwal(opts);
+}
+
+function setJadwalView(view) {
+  state.jadwalView = view;
+  if (view === 'booking') renderJadwal();
+  renderKerja();
+  return loadJadwalView();
+}
+
 function setJadwalDate(iso) {
   state.jadwalDate = iso === todayISO() ? '' : iso;
   state.jadwal = null;
@@ -2305,7 +2351,7 @@ function renderBookingCard(b, day, withDate = false) {
       status('Terjadwal', 'Kembalikan');
     }
   }
-  const off = b.terapis && BOOKING_MENUNGGU.includes(b.status) && b.tanggal === day.tanggal && day.terapisLibur.includes(b.terapis);
+  const off = b.terapis && BOOKING_MENUNGGU.includes(b.status) && b.tanggal === day.tanggal ? terapisOffReason(day, b.terapis, b.jam) : '';
   const detail = [withDate ? `${formatDateId(b.tanggal)} ${jamText(b.jam)}` : '', b.no_rm, b.tindakan].filter(Boolean).join(' • ');
   const log = String(b.riwayat || '').split('\n').filter(Boolean);
   return `
@@ -2315,7 +2361,7 @@ function renderBookingCard(b, day, withDate = false) {
         <span class="shrink-0 px-2 py-0.5 rounded-full border text-[11px] font-semibold ${BOOKING_BADGE[b.status] || ''}">${escapeHtml(b.status)}</span>
       </div>
       <p class="text-[11px] text-slate-500">${escapeHtml(detail)}</p>
-      <p class="text-[11px] text-slate-600">Terapis: ${escapeHtml(b.terapis || 'belum ditentukan')}${off ? ' <span class="font-semibold text-nbc-red">(libur)</span>' : ''}</p>
+      <p class="text-[11px] text-slate-600">Terapis: ${escapeHtml(b.terapis || 'belum ditentukan')}${off ? ` <span class="font-semibold text-nbc-red">(${escapeHtml(off)})</span>` : ''}</p>
       ${b.catatan ? `<p class="text-[11px] text-slate-600 break-words">Catatan: ${escapeHtml(b.catatan)}</p>` : ''}
       ${buttons.length ? `<div class="flex flex-wrap gap-1">${buttons.join('')}</div>` : ''}
       ${log.length ? `<details class="text-[11px] text-slate-500"><summary class="cursor-pointer">Riwayat</summary>${log.map(l => `<p>${escapeHtml(l)}</p>`).join('')}</details>` : ''}
@@ -2353,12 +2399,14 @@ function renderJadwal() {
   if (day.terapis.length && !day.tutup) {
     top.push(jadwalBox('Terapis hari ini', `<div class="flex flex-wrap gap-2">${day.terapis.map(n => {
       const libur = day.terapisLibur.includes(n);
-      const label = `${escapeHtml(n)}: ${libur ? 'libur' : 'masuk'}`;
+      const kerja = (day.terapisKerja || {})[n] || {};
+      const isi = libur ? terapisOffReason(day, n) : kerja.jam ? `${KERJA_LABEL[kerja.kode]} (${jamRange(kerja.jam)})` : 'masuk';
+      const label = `${escapeHtml(n)}: ${escapeHtml(isi)}`;
       const style = libur ? 'border-red-200 bg-red-50 text-nbc-red' : 'border-green-300 bg-green-50 text-nbc-green';
-      return atur && day.tanggal >= day.hariIni
+      return atur && day.tanggal >= day.hariIni && !kerja.kunci
         ? `<button type="button" data-action="terapis-libur" data-id="${escapeHtml(n)}" title="Klik untuk mengubah" class="px-2.5 py-1 rounded-full border text-[11px] font-semibold ${style} disabled:opacity-60">${label}</button>`
         : `<span class="px-2.5 py-1 rounded-full border text-[11px] font-semibold ${style}">${label}</span>`;
-    }).join('')}</div>${atur && day.tanggal >= day.hariIni ? '<p class="text-[11px] text-slate-500">Klik nama untuk menandai libur atau masuk pada tanggal ini.</p>' : ''}`));
+    }).join('')}</div>${atur && day.tanggal >= day.hariIni ? '<p class="text-[11px] text-slate-500">Klik nama untuk menandai libur atau masuk pada tanggal ini. Shift diatur di Jadwal Kerja.</p>' : ''}`));
   }
   $('jadwal-top').innerHTML = top.join('');
 
@@ -2399,7 +2447,7 @@ async function runJadwalAction(btn, loadingText, fn) {
     setLoadingButton(btn, false);
     state.jadwalBusy = false;
   }
-  await loadJadwal({ silent: true });
+  await loadJadwalView({ silent: true });
 }
 
 function setBookingStatus(id, to, btn) {
@@ -2517,7 +2565,7 @@ function renderBookingTerapis(want) {
   const names = want && !day.terapis.includes(want) ? [want, ...day.terapis] : day.terapis;
   // Terapis yang sudah terpasang di booking ini tetap bisa dipertahankan saat mengedit
   const own = state.bookingForm.mode === 'ubah' ? state.bookingForm.booking.terapis : '';
-  const reason = n => (n === own ? '' : day.terapisLibur.includes(n) ? 'libur' : sibuk.includes(n) ? 'sudah ada pasien' : '');
+  const reason = n => (n === own ? '' : terapisOffReason(day, n, $('booking-jam').value) || (sibuk.includes(n) ? 'sudah ada pasien' : ''));
   $('booking-terapis').innerHTML = '<option value="">-- Belum ditentukan --</option>' + names.map(n =>
     `<option value="${escapeHtml(n)}" ${reason(n) ? 'disabled' : ''}>${escapeHtml(n)}${reason(n) ? ` (${reason(n)})` : ''}</option>`).join('');
   $('booking-terapis').value = want && !reason(want) ? want : '';
@@ -2651,6 +2699,232 @@ async function setKlinikLibur(tanggal, libur, btn) {
     else showToast(libur ? 'Tanggal libur tersimpan.' : 'Tanggal libur dihapus.');
   });
   renderLiburList();
+}
+
+// ---------------- Jadwal Kerja Staf (tampilan) ----------------
+const KERJA_STYLE = {
+  libur: 'bg-slate-100 text-slate-500 border-slate-200', tutup: 'bg-slate-100 text-slate-500 border-slate-200',
+  izin: 'bg-yellow-50 text-yellow-900 border-yellow-300', sakit: 'bg-yellow-50 text-yellow-900 border-yellow-300',
+  '': 'bg-white text-slate-400 border-dashed border-slate-300'
+};
+const SELECT_CLS = 'w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-nbc-green';
+
+function canAturKerja() {
+  return !!state.user && (state.user.role === 'admin' || state.user.role === 'administrator');
+}
+
+async function loadKerja({ silent = false } = {}) {
+  if (!state.user || !isConfigured()) return;
+  const seq = ++state.kerjaSeq;
+  try {
+    const res = await apiGet({ action: 'list_jadwal_kerja', tanggal: state.kerjaDate });
+    if (seq !== state.kerjaSeq || !state.user) return;
+    if (!res.ok) throw new Error(res.error || 'Gagal memuat jadwal kerja.');
+    state.kerja = res.data;
+    setJadwalMessage('');
+    renderKerja();
+  } catch (err) {
+    if (seq !== state.kerjaSeq) return;
+    setJadwalMessage(err.message);
+    if (!silent) showToast(err.message, 'error');
+  }
+}
+
+function moveKerjaWeek(n) {
+  const now = state.kerja ? state.kerja.mulai : (state.kerjaDate || todayISO());
+  state.kerjaDate = n ? addDays(now, n * 7) : '';
+  state.kerja = null;
+  renderKerja();
+  return loadKerja();
+}
+
+function kerjaWarnings(w) {
+  const out = [];
+  w.hari.forEach(h => {
+    const kurang = [];
+    if (h.tanpaTerapis.length) kurang.push(`terapis ${h.tanpaTerapis.map(s => (s === 'masuk' ? 'yang masuk' : KERJA_LABEL[s])).join(' dan ')}`);
+    if (h.tanpaAdmin.length) kurang.push(`admin pukul ${h.tanpaAdmin.map(jamRange).join(' dan ')}`);
+    if (kurang.length) out.push(`${HARI[weekday(h.tanggal)]}, ${formatDateId(h.tanggal)}: belum ada ${kurang.join('; ')}`);
+  });
+  return out;
+}
+
+function kerjaTitle(w) {
+  return `${formatDateId(w.mulai)} – ${formatDateId(addDays(w.mulai, 6))}`;
+}
+
+function renderKerja() {
+  const w = state.kerja;
+  const open = state.jadwalView === 'kerja';
+  $('jadwal-booking-view').classList.toggle('hidden', open);
+  $('jadwal-kerja-view').classList.toggle('hidden', !open);
+  document.querySelectorAll('[data-jadwal-view]').forEach(b => {
+    const on = b.dataset.jadwalView === state.jadwalView;
+    b.setAttribute('aria-pressed', String(on));
+    b.className = `px-4 py-2 rounded-lg text-xs font-bold transition ${on ? 'bg-nbc-green text-white' : 'text-slate-600 hover:bg-slate-50'}`;
+  });
+  $('kerja-title').textContent = w ? kerjaTitle(w) : 'Jadwal Kerja';
+  $('btn-kerja-today').classList.toggle('hidden', !state.kerjaDate);
+  $('btn-kerja-print').disabled = !w;
+  if (!w) {
+    $('kerja-top').innerHTML = '';
+    $('kerja-table').innerHTML = '<p class="text-xs text-slate-400 text-center py-6">Memuat jadwal kerja...</p>';
+    return;
+  }
+  const atur = canAturKerja();
+  const top = [];
+  if (w.bentrok.length) {
+    top.push(jadwalBox(`${w.bentrok.length} booking di luar jam kerja terapisnya`, w.bentrok.map(b => `
+      <div class="rounded-lg border border-slate-200 bg-white p-2.5 flex items-center justify-between gap-2">
+        <div class="min-w-0"><p class="font-semibold text-sm text-slate-900 break-words">${escapeHtml(b.nama_pasien)}</p>
+        <p class="text-[11px] text-slate-500">${escapeHtml(formatDateId(b.tanggal))} pukul ${escapeHtml(jamText(b.jam))} • ${escapeHtml(b.alasan)}</p></div>
+        <button type="button" data-action="kerja-open-booking" data-id="${escapeHtml(b.tanggal)}" class="${JADWAL_BTN} shrink-0 bg-nbc-green text-white hover:bg-nbc-dark">Buka booking</button>
+      </div>`).join(''), 'border-red-200 bg-red-50'));
+  }
+  const warn = kerjaWarnings(w);
+  if (warn.length) top.push(jadwalBox('Shift yang belum terisi', `<ul class="text-xs text-yellow-900 list-disc pl-4 space-y-0.5">${warn.map(x => `<li>${escapeHtml(x)}</li>`).join('')}</ul>`, 'border-yellow-300 bg-yellow-50'));
+  const kosong = w.staf.filter(s => !s.pola.some(p => Object.values(p.hari).some(Boolean)));
+  if (kosong.length && atur) top.push(`<p class="text-xs text-slate-600">Belum punya pola mingguan: <strong>${escapeHtml(kosong.map(s => s.nama).join(', '))}</strong>. Klik namanya untuk mengisi. Terapis yang belum diisi tetap bisa dibooking sepanjang jam buka.</p>`);
+  $('kerja-top').innerHTML = top.join('');
+
+  const cell = (s, i) => {
+    const x = s.hari[i];
+    const h = w.hari[i];
+    const body = `<span class="block font-semibold">${escapeHtml(KERJA_LABEL[x.kode] ?? x.kode)}${x.ubah ? ' *' : ''}</span>
+      ${x.jam ? `<span class="block text-[10px]">${jamRange(x.jam)}</span>` : ''}
+      ${x.catatan ? `<span class="block text-[10px] break-words">${escapeHtml(x.catatan)}</span>` : ''}`;
+    const cls = `block w-full rounded-lg border px-1.5 py-1.5 text-[11px] text-center ${KERJA_STYLE[x.kode] ?? 'bg-green-50 text-nbc-green border-green-300'}`;
+    const tip = x.ubah && x.oleh ? ` title="Diubah oleh ${escapeHtml(x.oleh)}"` : '';
+    return atur && h.buka && h.tanggal >= w.hariIni
+      ? `<button type="button" data-action="kerja-hari" data-id="${escapeHtml(s.id)}" data-to="${h.tanggal}"${tip} class="${cls} hover:ring-2 hover:ring-nbc-green">${body}</button>`
+      : `<span${tip} class="${cls}">${body}</span>`;
+  };
+  const group = (role, label) => {
+    const list = w.staf.filter(s => s.role === role);
+    return `<tr><th colspan="8" scope="colgroup" class="text-left text-[11px] font-bold text-slate-500 px-3 pt-3 pb-1"><span class="sticky left-3">${label}</span></th></tr>` +
+      (list.map(s => `<tr>
+        <th scope="row" class="sticky left-0 z-10 bg-white text-left px-3 py-1 text-xs font-semibold text-slate-900 min-w-[6.5rem] max-w-[10rem] break-words">
+          ${atur ? `<button type="button" data-action="kerja-pola" data-id="${escapeHtml(s.id)}" title="Atur pola mingguan" class="text-left text-nbc-green underline underline-offset-2 hover:text-nbc-dark">${escapeHtml(s.nama)}</button>` : escapeHtml(s.nama)}</th>
+        ${w.hari.map((h, i) => `<td class="p-1 align-top min-w-[5.5rem]">${cell(s, i)}</td>`).join('')}
+      </tr>`).join('') || '<tr><td colspan="8" class="px-3 py-1 text-xs text-slate-400">Belum ada akun aktif.</td></tr>');
+  };
+  $('kerja-table').innerHTML = `<table class="w-full border-collapse">
+    <thead><tr><th scope="col" class="sticky left-0 z-10 bg-white text-left px-3 py-2 text-xs font-bold text-slate-700">Staf</th>
+      ${w.hari.map(h => `<th scope="col" class="px-1 py-2 text-center text-[11px] ${h.tanggal === w.hariIni ? 'text-nbc-green' : 'text-slate-700'}">
+        <span class="block font-bold">${HARI[weekday(h.tanggal)]}</span><span class="block font-normal">${Number(h.tanggal.slice(8))}/${Number(h.tanggal.slice(5, 7))}</span>
+        <span class="block font-normal text-slate-500">${h.buka ? jamRange(h.buka) : 'tutup'}</span></th>`).join('')}</tr></thead>
+    <tbody>${group('admin', 'ADMIN')}${group('terapis', 'TERAPIS')}</tbody></table>`;
+}
+
+function kerjaSavedToast(nama, terdampak) {
+  if (terdampak) showToast(`Jadwal ${nama} tersimpan, tetapi ${terdampak} booking kini di luar jam kerjanya. Lihat daftar merah di atas.`, 'warning');
+  else showToast(`Jadwal ${nama} tersimpan.`);
+}
+
+// ---- Ubah satu tanggal ----
+function openKerjaHari(id, tanggal) {
+  const w = state.kerja;
+  const s = w && w.staf.find(x => String(x.id) === String(id));
+  const i = w ? w.hari.findIndex(h => h.tanggal === tanggal) : -1;
+  if (!s || i < 0) return;
+  const x = s.hari[i];
+  state.kerjaForm = { id: s.id, tanggal, nama: s.nama };
+  $('kerja-hari-title').textContent = s.nama;
+  $('kerja-hari-tanggal').textContent = formatSessionDate(tanggal);
+  $('kerja-hari-kode').innerHTML = '<option value="">Ikuti pola mingguan</option>' +
+    [...shiftOptions(w.hari[i], s.role), ...['libur', 'izin', 'sakit'].map(k => ({ kode: k, label: KERJA_LABEL[k] }))]
+      .map(o => `<option value="${o.kode}">${escapeHtml(o.label)}</option>`).join('');
+  $('kerja-hari-kode').value = x.ubah ? x.kode : '';
+  $('kerja-hari-catatan').value = x.ubah ? x.catatan : '';
+  $('kerja-hari-info').textContent = x.ubah && x.oleh ? `Terakhir diubah oleh ${x.oleh}.` : '';
+  openModal('modal-kerja-hari');
+}
+
+function handleKerjaHariSubmit(e) {
+  e.preventDefault();
+  const form = state.kerjaForm;
+  if (!form) return;
+  if (state.jadwalBusy) return showToast('Masih memproses aksi sebelumnya. Coba lagi sebentar.', 'warning');
+  runJadwalAction($('btn-kerja-hari-save'), 'Menyimpan...', async () => {
+    const res = await apiPost({ action: 'save_hari_kerja', user_id: form.id, tanggal: form.tanggal,
+      kode: $('kerja-hari-kode').value, catatan: $('kerja-hari-catatan').value.trim() });
+    if (!res.ok) throw new Error(res.error || 'Gagal menyimpan jadwal kerja.');
+    closeModal('modal-kerja-hari');
+    kerjaSavedToast(form.nama, res.terdampak);
+  });
+}
+
+// ---- Pola mingguan ----
+function openKerjaPola(id) {
+  const w = state.kerja;
+  const s = w && w.staf.find(x => String(x.id) === String(id));
+  if (!s) return;
+  const last = s.pola[s.pola.length - 1];
+  state.kerjaForm = { id: s.id, nama: s.nama };
+  $('kerja-pola-title').textContent = `Pola Mingguan: ${s.nama}`;
+  $('kerja-pola-mulai').min = w.hariIni;
+  $('kerja-pola-mulai').value = last && last.mulai > w.hariIni ? last.mulai : w.hariIni;
+  $('kerja-pola-info').textContent = last
+    ? `Pola tersimpan berlaku sejak ${formatDateId(last.mulai)}${last.oleh ? `, diisi oleh ${last.oleh}` : ''}.` : '';
+  $('kerja-pola-hari').innerHTML = [1, 2, 3, 4, 5, 6, 0].map(h => {
+    const m = w.mingguan[h];
+    if (!m.buka) return `<div class="flex items-center gap-3 text-sm"><span class="w-16">${HARI[h]}</span><span class="text-slate-400">Klinik tutup</span></div>`;
+    const opts = [...shiftOptions(m, s.role), { kode: 'libur', label: 'Libur' }];
+    return `<div class="flex items-center gap-3 text-sm"><label for="kerja-pola-${h}" class="w-16 shrink-0">${HARI[h]}</label>
+      <select id="kerja-pola-${h}" class="${SELECT_CLS}"><option value="">-- Belum diisi --</option>${opts.map(o => `<option value="${o.kode}">${escapeHtml(o.label)}</option>`).join('')}</select></div>`;
+  }).join('');
+  [0, 1, 2, 3, 4, 5, 6].forEach(h => {
+    const el = $(`kerja-pola-${h}`);
+    if (!el) return;
+    el.value = last ? last.hari[h] : '';
+    if (el.selectedIndex < 0) el.value = ''; // shift lama yang kini di luar jam buka
+  });
+  openModal('modal-kerja-pola');
+}
+
+function handleKerjaPolaSubmit(e) {
+  e.preventDefault();
+  const form = state.kerjaForm;
+  if (!form) return;
+  if (state.jadwalBusy) return showToast('Masih memproses aksi sebelumnya. Coba lagi sebentar.', 'warning');
+  const hari = {};
+  for (let h = 0; h < 7; h++) hari[h] = $(`kerja-pola-${h}`) ? $(`kerja-pola-${h}`).value : '';
+  if (!Object.values(hari).some(Boolean) && !confirm(`Semua hari dikosongkan. ${form.nama} akan dianggap tidak punya pola tetap. Lanjutkan?`)) return;
+  runJadwalAction($('btn-kerja-pola-save'), 'Menyimpan...', async () => {
+    const res = await apiPost({ action: 'save_pola_kerja', user_id: form.id, mulai: $('kerja-pola-mulai').value, hari });
+    if (!res.ok) throw new Error(res.error || 'Gagal menyimpan pola mingguan.');
+    closeModal('modal-kerja-pola');
+    kerjaSavedToast(form.nama, res.terdampak);
+  });
+}
+
+// ---- Cetak A4 mendatar, hitam-putih ----
+function kerjaPrintHtml(w) {
+  const td = 'border:1px solid #000; padding:4px; text-align:center; vertical-align:top; font-size:11px;';
+  const row = s => `<tr><td style="${td} text-align:left; font-weight:700;">${escapeHtml(s.nama)}</td>${s.hari.map(x => `<td style="${td}">${
+    x.kode ? escapeHtml(KERJA_LABEL[x.kode] ?? x.kode) : '-'}${x.ubah ? ' *' : ''}${x.jam ? `<br><span style="font-size:10px;">${jamRange(x.jam)}</span>` : ''}</td>`).join('')}</tr>`;
+  const group = (role, label) => {
+    const list = w.staf.filter(s => s.role === role);
+    return list.length ? `<tr><td colspan="8" style="${td} text-align:left; font-weight:700;">${label}</td></tr>${list.map(row).join('')}` : '';
+  };
+  return `<style>@media print { @page { size: A4 landscape; margin: 12mm; }
+      #print-area > div { max-width: none !important; margin: 0 !important; padding: 0 !important; border: none !important; box-shadow: none !important; } }</style>
+    <div style="border-bottom:2px solid #000; padding-bottom:8px; margin-bottom:12px;">
+      <h2 style="font-size:18px; font-weight:700; margin:0;">RUMAH SEHAT NBC</h2>
+      <p style="font-size:12px; margin:2px 0 0;"><strong>Jadwal Kerja Staf</strong>, ${escapeHtml(kerjaTitle(w))}</p>
+    </div>
+    <table style="width:100%; border-collapse:collapse; table-layout:fixed;">
+      <thead><tr><th style="${td}">Staf</th>${w.hari.map(h => `<th style="${td}">${HARI[weekday(h.tanggal)]}<br><span style="font-weight:400;">${escapeHtml(formatDateId(h.tanggal))}</span></th>`).join('')}</tr></thead>
+      <tbody>${group('admin', 'Admin')}${group('terapis', 'Terapis')}</tbody>
+    </table>
+    <p style="font-size:10px; margin:8px 0 0;">* berbeda dari pola mingguan. Tanda "-" berarti belum diisi.</p>`;
+}
+
+function printKerja() {
+  if (!state.kerja) return;
+  $('print-title').textContent = 'Cetak Jadwal Kerja';
+  $('print-content').innerHTML = kerjaPrintHtml(state.kerja);
+  openModal('print-area');
 }
 
 // ---------------- Import Pasien (tampilan) ----------------
@@ -3168,6 +3442,15 @@ document.addEventListener('DOMContentLoaded', () => {
     setLoadingButton(btn, true, 'Memuat...');
     (state.visitDate ? loadVisitHistory() : loadVisits()).finally(() => setLoadingButton(btn, false));
   });
+  // Jadwal kerja staf
+  document.querySelectorAll('[data-jadwal-view]').forEach(b => b.addEventListener('click', () => setJadwalView(b.dataset.jadwalView)));
+  $('btn-kerja-prev').addEventListener('click', () => moveKerjaWeek(-1));
+  $('btn-kerja-next').addEventListener('click', () => moveKerjaWeek(1));
+  $('btn-kerja-today').addEventListener('click', () => moveKerjaWeek(0));
+  $('btn-kerja-print').addEventListener('click', printKerja);
+  $('form-kerja-hari').addEventListener('submit', handleKerjaHariSubmit);
+  $('form-kerja-pola').addEventListener('submit', handleKerjaPolaSubmit);
+
   // Jadwal & booking
   $('btn-booking-new').addEventListener('click', () => openBookingForm({ tanggal: state.jadwalDate >= todayISO() ? state.jadwalDate : '' }));
   $('btn-jadwal-prev').addEventListener('click', () => setJadwalDate(addDays(state.jadwalDate || todayISO(), -1)));
@@ -3355,6 +3638,13 @@ document.addEventListener('DOMContentLoaded', () => {
     if (action === 'booking-move') openBookingForm({ mode: 'pindah', booking: findBooking(id) });
     if (action === 'booking-edit') openBookingForm({ mode: 'ubah', booking: findBooking(id) });
     if (action === 'terapis-libur') toggleTerapisLibur(id, btn);
+    if (action === 'kerja-hari') openKerjaHari(id, to);
+    if (action === 'kerja-pola') openKerjaPola(id);
+    if (action === 'kerja-open-booking') {
+      state.jadwalDate = id === todayISO() ? '' : id;
+      state.jadwal = null;
+      setJadwalView('booking');
+    }
     if (action === 'libur-hapus') setKlinikLibur(id, false, btn);
     if (action === 'steril-edit') editSteril(Number(btn.dataset.idx));
     if (action === 'steril-save') saveSteril(Number(btn.dataset.idx), btn);
