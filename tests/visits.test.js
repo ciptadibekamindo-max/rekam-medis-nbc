@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { userRow, withUsers, login, rowObj } = require('./user-helpers');
+const { userRow, withUsers, login, rowObj, tandaiRm } = require('./user-helpers');
 
 const PATIENT_HEADERS = ['id', 'no_rm', 'created_at', 'nama', 'no_wa', 'jenis_kelamin', 'tgl_lahir', 'alamat', 'riwayat_alergi'];
 const VISIT_HEADERS = ['id', 'created_at', 'tanggal', 'patient_id', 'no_rm', 'nama_pasien', 'status', 'terapis',
@@ -23,7 +23,11 @@ function setup() {
 }
 
 const create = (gas, patient_id, token = 't') => gas.post({ action: 'create_visit', token, patient_id });
-const move = (gas, id, from, to, extra = {}, token = 't') => gas.post({ action: 'move_visit', token, id, from, to, ...extra });
+const moveRaw = (gas, id, from, to, extra = {}, token = 't') => gas.post({ action: 'move_visit', token, id, from, to, ...extra });
+const move = (gas, id, from, ...rest) => {
+  if (from === 'registrasi') tandaiRm(gas, id); // data awal RM dianggap sudah diisi
+  return moveRaw(gas, id, from, ...rest);
+};
 const list = (gas, extra = {}) => gas.get({ action: 'list_visits', token: 't', ...extra });
 const visitRows = (gas) => (gas.sheet('Kunjungan') || []).slice(1).map(r => rowObj(gas.sheet('Kunjungan')[0], r));
 
@@ -163,7 +167,7 @@ test('delete_visit khusus admin', () => {
 });
 
 const saveRm = (gas, id) => gas.post({ action: 'create_record', token: 't', visit_id: id,
-    data: { patient_id: 'p1', no_rm: '000001', nama_pasien: 'Siti', keluhan_utama: 'Pegal' } });
+    data: { patient_id: 'p1', no_rm: '000001', nama_pasien: 'Siti', keluhan_utama: 'Pegal', terapis: 'Ani' } });
 
 test('create_record dengan visit_id saat Konsultasi → pindah ke Tindakan Terapi & menautkan RM', () => {
   const { gas } = setup();
@@ -203,7 +207,7 @@ test('create_record dengan visit_id saat sudah Tindakan Terapi/Selesai → statu
 });
 
 const rm = (gas, data = {}, token = 't') => gas.post({ action: 'create_record', token,
-  data: { patient_id: 'p1', no_rm: '000001', nama_pasien: 'Siti', keluhan_utama: 'Pegal', tanggal_kunjungan: today(), ...data } });
+  data: { patient_id: 'p1', no_rm: '000001', nama_pasien: 'Siti', keluhan_utama: 'Pegal', terapis: 'Ani', tanggal_kunjungan: today(), ...data } });
 
 test('RM hari ini tanpa visit_id memakai kartu yang sudah ada, tidak dobel', () => {
   const { gas } = setup();
@@ -295,4 +299,67 @@ test('antrean hanya untuk mode Google Sheets', () => {
   gas.props.DB_MODE = 'supabase';
   assert.match(list(gas).error, /Google Sheets/);
   assert.match(create(gas, 'p1').error, /Google Sheets/);
+});
+
+test('Registrasi → Konsultasi ditolak sebelum data awal RM diisi, untuk semua akun', () => {
+  const { gas, terapis } = setup();
+  const v = create(gas, 'p1').data;
+  for (const token of ['t', terapis]) {
+    const r = moveRaw(gas, v.id, 'registrasi', 'konsultasi', { terapis: 'Ani' }, token);
+    assert.equal(r.ok, false);
+    assert.match(r.error, /data awal RM Siti/);
+  }
+  assert.equal(visitRows(gas)[0].status, 'registrasi');
+  // Dikembalikan ke Registrasi setelah punya RM → boleh maju lagi
+  saveRm(gas, v.id);
+  moveRaw(gas, v.id, 'terapi', 'konsultasi');
+  moveRaw(gas, v.id, 'konsultasi', 'registrasi');
+  assert.equal(moveRaw(gas, v.id, 'registrasi', 'konsultasi').ok, true);
+});
+
+test('RM baru wajib terapis konsultasi', () => {
+  const { gas } = setup();
+  const r = rm(gas, { terapis: ' ' });
+  assert.equal(r.ok, false);
+  assert.match(r.error, /terapis konsultasi/);
+  assert.equal((gas.sheet('RekamMedis') || [[]]).length, 1);
+});
+
+test('kunjungan yang sudah punya RM tidak bisa ditimpa RM kedua', () => {
+  const { gas } = setup();
+  const v = create(gas, 'p1').data;
+  const pertama = saveRm(gas, v.id).data.id;
+  const kedua = saveRm(gas, v.id);
+  assert.equal(kedua.ok, false);
+  assert.match(kedua.error, /sudah diisi petugas lain/);
+  assert.equal(gas.sheet('RekamMedis').length, 2);
+  assert.equal(visitRows(gas)[0].record_id, pertama);
+  // RM pertama dihapus → boleh diisi lagi
+  gas.post({ action: 'delete_record', token: 't', id: pertama });
+  assert.equal(saveRm(gas, v.id).ok, true);
+});
+
+test('kartu dihapus lalu pasien dimasukkan lagi: RM hari ini dipakai kembali', () => {
+  const { gas } = setup();
+  const v = create(gas, 'p1').data;
+  const id = saveRm(gas, v.id).data.id;
+  gas.post({ action: 'delete_visit', token: 't', id: v.id });
+  const baru = create(gas, 'p1').data;
+  assert.deepEqual([baru.status, baru.record_id, baru.terapis], ['registrasi', id, 'Ani']);
+  // RM yang sudah tertaut tidak dipakai kunjungan berikutnya
+  moveRaw(gas, baru.id, 'registrasi', 'konsultasi');
+  moveRaw(gas, baru.id, 'konsultasi', 'terapi');
+  moveRaw(gas, baru.id, 'terapi', 'selesai');
+  assert.equal(create(gas, 'p1').data.record_id, '');
+});
+
+test('kunjungan hari sebelumnya: RM bertanggal asli menautkan dan memindahkannya', () => {
+  const { gas } = setup();
+  const v = create(gas, 'p1').data;
+  const s = gas.sheet('Kunjungan');
+  s[1][s[0].indexOf('tanggal')] = '2026-01-05';
+  const r = gas.post({ action: 'create_record', token: 't', visit_id: v.id,
+    data: { patient_id: 'p1', no_rm: '000001', nama_pasien: 'Siti', keluhan_utama: 'Pegal', terapis: 'Ani', tanggal_kunjungan: '2026-01-05' } });
+  assert.equal(r.antrean, 'tertaut');
+  assert.deepEqual([visitRows(gas).length, visitRows(gas)[0].record_id, visitRows(gas)[0].tanggal], [1, r.data.id, '2026-01-05']);
 });

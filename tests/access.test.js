@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
-const { userRow, withUsers, login, rowObj } = require('./user-helpers');
+const { userRow, withUsers, login, rowObj, tandaiRm } = require('./user-helpers');
 
 const PATIENT = { nama: 'Siti', no_wa: '0811111111' };
 const REC = {
@@ -245,6 +245,7 @@ test('tombol Selesai: hanya yang berhak Tekan Selesai (bawaan Terapis/Administra
   const s = setup();
   const p = s.gas.post({ action: 'create_patient', token: s.adm, data: PATIENT }).data;
   const v = s.gas.post({ action: 'create_visit', token: s.adm, patient_id: p.id }).data;
+  tandaiRm(s.gas, v.id);
   const move = (token, from, to) => s.gas.post({ action: 'move_visit', token, id: v.id, from, to });
   assert.equal(move(s.adm, 'registrasi', 'konsultasi').ok, true);
   assert.equal(move(s.adm, 'konsultasi', 'terapi').ok, true);
@@ -280,6 +281,7 @@ test('Terapis tanpa hak Atur antrean tetap bisa menekan Selesai, tapi tidak bisa
   const s = setup();
   const p = s.gas.post({ action: 'create_patient', token: s.adm, data: PATIENT }).data;
   const v = s.gas.post({ action: 'create_visit', token: s.adm, patient_id: p.id }).data;
+  tandaiRm(s.gas, v.id);
   const move = (token, from, to) => s.gas.post({ action: 'move_visit', token, id: v.id, from, to });
   setHak(s, 'terapis', ['rm_awal', 'rm_tcm', 'rm_tindakan', 'selesai']);
   assert.equal(move(s.ter, 'registrasi', 'konsultasi').code, 'FORBIDDEN');
@@ -302,6 +304,7 @@ test('Admin bisa memajukan antrean tapi tidak bisa mengembalikan ke tahap sebelu
   const s = setup();
   const p = s.gas.post({ action: 'create_patient', token: s.adm, data: PATIENT }).data;
   const v = s.gas.post({ action: 'create_visit', token: s.adm, patient_id: p.id }).data;
+  tandaiRm(s.gas, v.id);
   const move = (token, from, to) => s.gas.post({ action: 'move_visit', token, id: v.id, from, to });
   const status = () => rows(s.gas, 'Kunjungan')[0].status;
   const ditolak = (from, to) => {
@@ -331,4 +334,23 @@ test('app.js: menu pertama yang boleh dibuka; tanpa hak melihat RM tidak ada tom
   const v = { id: 'v1', status: 'selesai', nama_pasien: 'Siti', record_id: 'r1', jam_registrasi: '2026-12-25T01:00:00.000Z' };
   as(['lihat_antrean']); assert.ok(!app.renderVisitCard(v).includes('Lihat RM'));
   as(['lihat_antrean', 'lihat_rm']); assert.ok(app.renderVisitCard(v).includes('Lihat RM'));
+});
+
+test('app.js: kartu Registrasi tanpa RM menawarkan isi RM, bukan pindah ke Konsultasi', () => {
+  const app = { console, document: { addEventListener() {} }, localStorage: { getItem: () => null, setItem() {} } };
+  vm.createContext(app);
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8') + '\n;globalThis.__x = { state };', app);
+  const card = (hak, v) => {
+    app.__x.state.user = { role: 'admin', hak };
+    return app.renderVisitCard({ id: 'v1', status: 'registrasi', nama_pasien: 'Siti', jam_registrasi: '2026-12-25T01:00:00.000Z', ...v });
+  };
+  const admin = card(['antrean', 'rm_awal'], {});
+  assert.ok(admin.includes('Isi data awal RM') && !admin.includes('data-to="konsultasi"'));
+  assert.ok(card(['antrean', 'rm_awal'], { record_id: 'r1' }).includes('data-to="konsultasi"'));
+  const lain = card(['antrean'], {});
+  assert.ok(lain.includes('Menunggu data awal RM') && !lain.includes('visit-record') && !lain.includes('data-to="konsultasi"'));
+  assert.ok(card(['rm_awal', 'rm_tcm'], {}).includes('>Isi RM<'));
+  // Sudah di Konsultasi tanpa RM (sebelum aturan ini): tetap bisa lanjut dan diisi
+  const lama = card(['antrean', 'rm_awal'], { status: 'konsultasi' });
+  assert.ok(lama.includes('data-to="terapi"') && lama.includes('visit-record'));
 });

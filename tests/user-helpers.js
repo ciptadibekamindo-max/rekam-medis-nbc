@@ -31,4 +31,12 @@ function withUsers(rowsFn, props = {}) {
 
 const login = (gas, username, pin) => gas.post({ action: 'login', username, pin });
 
-module.exports = { USER_HEADERS, ADMIN_PROPS, userRow, withUsers, login, rowObj };
+// Anggap data awal RM kunjungan sudah diisi (untuk tes yang hanya menguji perpindahan tahap)
+function tandaiRm(gas, visitId) {
+  const s = gas.sheet('Kunjungan') || [[]];
+  const row = s.find(r => r[s[0].indexOf('id')] === visitId);
+  const i = s[0].indexOf('record_id');
+  if (row && !row[i]) row[i] = 'rm-uji';
+}
+
+module.exports = { tandaiRm, USER_HEADERS, ADMIN_PROPS, userRow, withUsers, login, rowObj };

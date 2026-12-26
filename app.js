@@ -552,6 +552,11 @@ function visitNeighbors(status) {
   return { prev: VISIT_STEPS[i - 1] || null, next: VISIT_STEPS[i + 1] || null };
 }
 
+// Pasien di Registrasi baru boleh ke Konsultasi setelah data awal RM diisi (server ikut menolak)
+function needsDataAwal(v) {
+  return v.status === 'registrasi' && !v.record_id;
+}
+
 function groupVisits(visits) {
   const groups = {};
   VISIT_STEPS.forEach(s => { groups[s] = []; });
@@ -1544,6 +1549,7 @@ function startEditRecord(recId) {
   const form = $('form-record');
   form.reset();
   renderTerapisOptions(String(rec.terapis ?? ''));
+  $('rec-terapis').required = !!rec.terapis; // RM lama tanpa terapis tetap bisa diperbaiki
   Object.entries(RECORD_FIELD_INPUTS).forEach(([field, inputId]) => {
     const val = rec[field];
     $(inputId).value = DATE_FIELDS.includes(field) ? toInputDate(val) : String(val ?? '');
@@ -1575,6 +1581,7 @@ function startEditRecord(recId) {
 
 function resetRecordForm() {
   $('form-record').reset();
+  $('rec-terapis').required = true;
   $('rec-patient-select').value = ''; // input tersembunyi tidak ikut form.reset()
   closePatientResults();
   clearProgramForm();
@@ -2015,6 +2022,14 @@ function setVisitMessage(msg) {
   box.classList.toggle('hidden', !msg);
 }
 
+// Untuk kunjungan yang belum punya RM
+function isiRmButton(v) {
+  const dulu = needsDataAwal(v);
+  if (!can('rm_awal')) return dulu ? '<span class="px-2 py-1 rounded-md text-[11px] font-semibold text-yellow-900 bg-yellow-50">Menunggu data awal RM</span>' : '';
+  const style = dulu ? 'bg-nbc-green text-white hover:bg-nbc-dark' : 'border border-nbc-green text-nbc-green hover:bg-green-50';
+  return `<button type="button" data-action="visit-record" data-id="${escapeHtml(v.id)}" class="px-2 py-1 rounded-md text-[11px] font-semibold transition ${style}">${canClinical() ? 'Isi RM' : 'Isi data awal RM'}</button>`;
+}
+
 function renderVisitCard(v) {
   const { prev, next } = visitNeighbors(v.status);
   const id = escapeHtml(v.id);
@@ -2032,15 +2047,15 @@ function renderVisitCard(v) {
     petugas.push(`Steril: ${[...new Set(steril.items.map(x => x.note.petugas))].join(' & ')}, ${formatTimeId(last)}`);
   }
   if (prev && can('mundur_antrean')) buttons.push(`<button type="button" data-action="visit-move" data-id="${id}" data-to="${prev}" class="${btnBase} border border-slate-300 text-slate-600 hover:bg-slate-50">← Kembali</button>`);
-  if (next && can(next === 'selesai' ? 'selesai' : 'antrean')) buttons.push(`<button type="button" data-action="visit-move" data-id="${id}" data-to="${next}" class="${btnBase} bg-nbc-green text-white hover:bg-nbc-dark">${escapeHtml(VISIT_LABEL[next])} →</button>`);
+  if (next && !needsDataAwal(v) && can(next === 'selesai' ? 'selesai' : 'antrean')) buttons.push(`<button type="button" data-action="visit-move" data-id="${id}" data-to="${next}" class="${btnBase} bg-nbc-green text-white hover:bg-nbc-dark">${escapeHtml(VISIT_LABEL[next])} →</button>`);
   if (v.record_id) {
     if (canClinical() && v.status !== 'selesai') {
       const style = v.status === 'terapi' ? 'border border-nbc-green text-nbc-green hover:bg-green-50' : 'bg-nbc-yellow text-slate-900 hover:bg-yellow-300';
       buttons.push(`<button type="button" data-action="visit-complete" data-id="${id}" class="${btnBase} ${style}">${v.status === 'terapi' ? 'Edit RM' : 'Lengkapi RM'}</button>`);
     }
     if (can('lihat_rm')) buttons.push(`<button type="button" data-action="visit-view-record" data-id="${id}" class="${btnBase} border border-nbc-green text-nbc-green hover:bg-green-50">Lihat RM</button>`);
-  } else if (can('rm_awal') && (v.status === 'konsultasi' || v.status === 'terapi')) {
-    buttons.push(`<button type="button" data-action="visit-record" data-id="${id}" class="${btnBase} border border-nbc-green text-nbc-green hover:bg-green-50">Isi RM</button>`);
+  } else if (v.status !== 'selesai') {
+    buttons.push(isiRmButton(v));
   }
   buttons.push(sterilButton(v));
   if (can('hapus_antrean')) buttons.push(`<button type="button" data-action="visit-delete" data-id="${id}" class="${btnBase} text-nbc-red hover:bg-red-50">Hapus</button>`);
@@ -2112,8 +2127,9 @@ function renderBelumSelesai() {
     const id = escapeHtml(v.id);
     const { next } = visitNeighbors(v.status);
     const buttons = [];
-    if (next && can(next === 'selesai' ? 'selesai' : 'antrean')) buttons.push(`<button type="button" data-action="visit-move" data-id="${id}" data-to="${next}" class="${btnBase} bg-nbc-green text-white hover:bg-nbc-dark">${escapeHtml(VISIT_LABEL[next])} →</button>`);
-    if (v.record_id && can('lihat_rm')) buttons.push(`<button type="button" data-action="visit-view-record" data-id="${id}" class="${btnBase} border border-nbc-green text-nbc-green hover:bg-green-50">Lihat RM</button>`);
+    if (next && !needsDataAwal(v) && can(next === 'selesai' ? 'selesai' : 'antrean')) buttons.push(`<button type="button" data-action="visit-move" data-id="${id}" data-to="${next}" class="${btnBase} bg-nbc-green text-white hover:bg-nbc-dark">${escapeHtml(VISIT_LABEL[next])} →</button>`);
+    if (!v.record_id) buttons.push(isiRmButton(v));
+    else if (can('lihat_rm')) buttons.push(`<button type="button" data-action="visit-view-record" data-id="${id}" class="${btnBase} border border-nbc-green text-nbc-green hover:bg-green-50">Lihat RM</button>`);
     if (can('hapus_antrean')) buttons.push(`<button type="button" data-action="visit-delete" data-id="${id}" class="${btnBase} text-nbc-red hover:bg-red-50">Hapus</button>`);
     const info = [formatDateId(v.tanggal), v.no_rm, `terakhir: ${VISIT_LABEL[v.status] || v.status}`, v.record_id ? '' : 'belum ada RM'];
     return `
@@ -2373,7 +2389,7 @@ function moveVisit(id, from, to, btn, terapis = '') {
   });
 }
 
-// Registrasi → Konsultasi: pilih terapis dulu
+// Registrasi → Konsultasi: pilih terapis bila RM lama belum mencatatnya
 function openVisitTerapisModal(id) {
   const v = findVisit(id);
   if (!v) return;
@@ -2391,7 +2407,7 @@ function openVisitTerapisModal(id) {
 function handleVisitMove(id, to, btn) {
   const v = findVisit(id);
   if (!v) return;
-  if (v.status === 'registrasi' && to === 'konsultasi') {
+  if (v.status === 'registrasi' && to === 'konsultasi' && !v.terapis) {
     openVisitTerapisModal(id);
     return;
   }
@@ -2453,6 +2469,7 @@ async function startRecordFromVisit(id, btn) {
       pat = res.ok ? (res.data || []).find(p => String(p.id) === String(v.patient_id)) : null;
     }
     resetRecordForm();
+    $('rec-tanggal').value = v.tanggal || todayISO(); // kunjungan hari sebelumnya memakai tanggal aslinya
     state.editingRecordPatient = pat || {
       id: v.patient_id, nama: v.nama_pasien, no_rm: v.no_rm, no_wa: '', riwayat_alergi: ''
     };
@@ -2464,6 +2481,7 @@ async function startRecordFromVisit(id, btn) {
     $('btn-cancel-edit-record').classList.remove('hidden');
     updateAllergyNotice();
     loadActiveProgram(v.patient_id);
+    closeModal('modal-visit-late');
     switchTab('input');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   } catch (err) {

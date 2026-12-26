@@ -890,6 +890,10 @@ function addVisit_(patientId, user, terapis) {
   const active = listVisitsRaw_().some(v =>
     v.tanggal === day && String(v.patient_id) === String(patient.id) && v.status !== 'selesai');
   if (active) return { error: `${patient.nama} sudah ada di antrean hari ini.` };
+  // RM hari ini yang belum punya kunjungan (mis. kartunya sempat dihapus) dipakai lagi, supaya tidak diisi dua kali
+  const dipakai = new Set(listVisitsRaw_().map(v => String(v.record_id)));
+  const rec = sheetToObjects_('RekamMedis', RECORD_HEADERS).filter(r => String(r.patient_id) === String(patient.id) &&
+    visitDate_(r.tanggal_kunjungan) === day && !dipakai.has(String(r.id))).pop();
   const now = new Date().toISOString();
   const visit = {
     id: Utilities.getUuid(),
@@ -899,8 +903,8 @@ function addVisit_(patientId, user, terapis) {
     no_rm: normRm_(patient.no_rm),
     nama_pasien: String(patient.nama || ''),
     status: 'registrasi',
-    terapis: terapis || '',
-    record_id: '',
+    terapis: terapis || String((rec && rec.terapis) || ''),
+    record_id: rec ? rec.id : '',
     jam_registrasi: now,
     jam_konsultasi: '',
     jam_terapi: '',
@@ -956,6 +960,9 @@ function handleMoveVisit_(body, user) {
   if (!body.id || !visit) return jsonResponse_({ ok: false, error: 'Kunjungan tidak ditemukan.' });
   if (visit.status !== body.from) {
     return jsonResponse_({ ok: false, code: 'CONFLICT', error: `Status ${visit.nama_pasien} sudah diubah petugas lain. Daftar dimuat ulang.` });
+  }
+  if (body.from === 'registrasi' && !visit.record_id) {
+    return jsonResponse_({ ok: false, error: `Isi data awal RM ${visit.nama_pasien} dulu sebelum pindah ke Konsultasi. Bila tombolnya belum ada, muat ulang halaman.` });
   }
   const fields = { status: body.to, diubah_oleh: user.nama };
   if (to > from) fields[`jam_${body.to}`] = new Date().toISOString();
@@ -2534,8 +2541,16 @@ function doPost(e) {
       if (!d.nama_pasien || !d.keluhan_utama) {
         return jsonResponse_({ ok: false, error: 'Nama pasien dan keluhan utama wajib diisi.' });
       }
+      if (!String(d.terapis || '').trim()) return jsonResponse_({ ok: false, error: 'Pilih terapis konsultasi.' });
       const programError = programError_(d);
       if (programError) return jsonResponse_({ ok: false, error: programError });
+      if (body.visit_id && mode === 'sheets') {
+        // Dua petugas mengisi pasien yang sama: RM kedua tidak boleh menggantikan yang pertama
+        const visit = listVisitsRaw_().find(v => String(v.id) === String(body.visit_id));
+        if (visit && visit.record_id && findRecord_(visit.record_id, mode)) {
+          return jsonResponse_({ ok: false, error: `RM ${visit.nama_pasien} sudah diisi petugas lain. Buka lewat kartunya di Dashboard.` });
+        }
+      }
       const tindakan = hasHak_(user, 'rm_tindakan') ? checkTindakan_(d) : { fields: {} };
       if (tindakan.error) return jsonResponse_({ ok: false, error: tindakan.error });
       const row = Object.assign({

@@ -138,7 +138,7 @@ test('RM hari ini tanpa kartu antrean ikut menandai booking hari itu Datang', ()
   const { gas, depan, p, book, force } = setup();
   force(book(0, SENIN, '09:00', 'Budi').data.id, { tanggal: today() });
   const rec = gas.post({ action: 'create_record', token: depan,
-    data: { patient_id: p[0].id, no_rm: p[0].no_rm, nama_pasien: 'Siti', keluhan_utama: 'Pegal', tanggal_kunjungan: today() } });
+    data: { patient_id: p[0].id, no_rm: p[0].no_rm, nama_pasien: 'Siti', keluhan_utama: 'Pegal', terapis: 'Budi', tanggal_kunjungan: today() } });
   assert.equal(rec.antrean, 'masuk');
   const v = rows(gas, 'Kunjungan')[0];
   assert.deepEqual([v.record_id, v.terapis], [rec.data.id, 'Budi']);
@@ -201,7 +201,7 @@ test('belum ada jam: dari RM terbaru (sesi & kontrol), hilang setelah dibooking'
   const { gas, own, p, book, day } = setup();
   const dates = Array.from({ length: 7 }, (_, i) => iso(new Date(Date.parse(SENIN) + (i - 2) * 864e5)));
   const rm = (i, data) => gas.post({ action: 'create_record', token: own, data: { patient_id: p[i].id, no_rm: p[i].no_rm,
-    nama_pasien: p[i].nama, keluhan_utama: 'x', tanggal_kunjungan: '2026-12-01', ...data } });
+    nama_pasien: p[i].nama, keluhan_utama: 'x', terapis: 'Ani', tanggal_kunjungan: '2026-12-01', ...data } });
   rm(0, { kategori_pasien: 'pengobatan', jumlah_sesi: 7, jadwal_sesi: dates.join(',') });
   rm(1, { jadwal_kontrol: SENIN });
   rm(2, { jadwal_kontrol: SENIN });

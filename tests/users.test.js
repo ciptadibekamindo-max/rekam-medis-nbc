@@ -31,7 +31,7 @@ test('terapis tetap boleh input RM dan daftar pasien', () => {
   const { gas, terapis } = setup();
   const p = gas.post({ action: 'create_patient', token: terapis, data: { nama: 'Siti', no_wa: '0811' } });
   assert.equal(p.ok, true, p.error);
-  const r = gas.post({ action: 'create_record', token: terapis, data: { nama_pasien: 'Siti', keluhan_utama: 'Pusing' } });
+  const r = gas.post({ action: 'create_record', token: terapis, data: { nama_pasien: 'Siti', keluhan_utama: 'Pusing', terapis: 'Ani' } });
   assert.equal(r.ok, true, r.error);
 });
 

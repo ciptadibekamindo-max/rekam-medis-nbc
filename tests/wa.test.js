@@ -2,7 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { loadGas } = require('./gas-harness');
 
-const RECORD = { patient_id: 'p1', no_rm: '000001', nama_pasien: 'Siti', no_wa: '0812345678', keluhan_utama: 'Pegal' };
+const RECORD = { patient_id: 'p1', no_rm: '000001', nama_pasien: 'Siti', no_wa: '0812345678', keluhan_utama: 'Pegal', terapis: 'Ani' };
 
 function gasWithWa(provider, props = {}) {
   return loadGas({ props: { WA_API_URL: 'https://wa.example/api/send_message', WA_API_TOKEN: 'kunci-rahasia', WA_PROVIDER: provider, ...props } });

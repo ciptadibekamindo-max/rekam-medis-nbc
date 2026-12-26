@@ -7,7 +7,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 const { loadGas } = require('./gas-harness');
 
-const RECORD = { patient_id: 'p1', no_rm: '000001', nama_pasien: 'Siti', no_wa: '0812345678', keluhan_utama: 'Pegal' };
+const RECORD = { patient_id: 'p1', no_rm: '000001', nama_pasien: 'Siti', no_wa: '0812345678', keluhan_utama: 'Pegal', terapis: 'Ani' };
 const DATES = ['2026-12-28', '2026-12-31', '2027-01-04', '2027-01-07', '2027-01-11', '2027-01-14', '2027-01-18'];
 const PROGRAM = { kategori_pasien: 'pengobatan', jumlah_sesi: '7', jadwal_sesi: DATES.join(',') };
 const create = (gas, extra) => gas.post({ action: 'create_record', token: 't', data: { ...RECORD, ...extra } });
