@@ -3,7 +3,7 @@
 ## 1. Tujuan & Pengguna
 - **Masalah utama:** Pencatatan rekam medis terapi tradisional (TCM & Thibun Nabawi) masih sering tercecer di kertas atau terhambat tampilan Web App GAS berbasis iframe yang lambat di HP dan sulit diintegrasikan ke PWA/cetak struk medis.
 - **Lokasi layanan:** Rumah Sehat NBC, Jl. Raya Serang Cibarusah, Serang Baru, Bekasi.
-- **Peran pengguna:** Admin klinik, terapis tetap, dan terapis freelance. Setiap orang masuk dengan akun sendiri (nama pengguna + PIN 6 digit). Level akun: **Administrator** = semua fitur + kelola pengguna & hak akses; **Admin** = pasien, import, antrean, data awal RM, kirim WA, hapus RM; **Terapis** = pasien, antrean, RM lengkap, kirim WA. Hak Admin & Terapis bisa diatur per akun di menu **Hak Akses**, tetapi Pemeriksaan TCM dan Tindakan Terapi selalu terkunci (hanya bisa dilihat) untuk Admin.
+- **Peran pengguna:** Admin klinik, terapis tetap, dan terapis freelance. Setiap orang masuk dengan akun sendiri (nama pengguna + PIN 6 digit). Setiap akun punya satu **level**, dan hak akses diatur per level di menu **Hak Akses** (khusus Administrator). Level bawaan: **Administrator** (selalu semua hak, satu-satunya yang mengelola pengguna & level, tidak bisa diubah), **Admin**, dan **Terapis**. Administrator bisa menambah level lain tanpa batas.
 - **Layanan tercakup:** Akupunktur, Bekam Basah/Kering (Hijama), Totok Punggung, Gurah, Akupresure, Ruqyah, dan Herbal/Thibun Nabawi.
 
 ## 2. Stack & Arsitektur (Decoupled / Metode 2)
@@ -28,7 +28,14 @@
 - Kolom cek darah (`lab_*`) opsional, diisi bila ada indikasi. Di Google Sheets ditambahkan otomatis di ujung kanan oleh `ensureHeaders_()`.
 
 ### Tabel pengguna (Sheet: `Pengguna`)
-`id`, `created_at`, `nama`, `username` (unik, huruf kecil), `pin_salt`, `pin_hash` (`sha256:<hex>`, PIN asli tidak disimpan), `role` (`administrator`/`admin`/`terapis`), `jenis` (`tetap`/`freelance`), `no_wa`, `tampil_terapis` (muncul di dropdown terapis), `aktif`, `hak_akses` (`v1:` + daftar hak dipisah koma: `pasien`, `import_pasien`, `antrean`, `hapus_antrean`, `rm_awal`, `rm_tcm`, `rm_tindakan`, `kirim_wa`, `hapus_rm`; kosong = bawaan level). Baris lama `role=admin` dengan `hak_akses` kosong dibaca sebagai Administrator.
+`id`, `created_at`, `nama`, `username` (unik, huruf kecil), `pin_salt`, `pin_hash` (`sha256:<hex>`, PIN asli tidak disimpan), `role` (id level: `administrator`/`admin`/`terapis`/`lv_…`), `jenis` (`tetap`/`freelance`), `no_wa`, `tampil_terapis` (muncul di dropdown terapis), `aktif`, `hak_akses` (salinan hak level saat akun disimpan, **tidak dipakai** untuk menentukan hak; hanya penanda akun Admin baru). Baris lama `role=admin` dengan `hak_akses` kosong dibaca sebagai Administrator.
+
+### Level akun (Sheet: `Level`)
+`id` (`admin`/`terapis`/`lv_<uuid>`), `created_at`, `nama`, `hak` (`v1:` + daftar hak dipisah koma), `kelompok` (`admin`/`terapis`/kosong = bagian di jadwal kerja), `diubah_oleh`, `jam_diubah`.
+- Baris `admin`/`terapis` baru ada setelah haknya diubah; sebelum itu memakai isi awal `HAK_BAWAAN`. Nama & kelompok level bawaan tetap. Level tambahan hanya bisa dihapus bila tanpa anggota. Akun yang levelnya hilang dari sheet tidak punya hak.
+- Daftar hak (sama di `Code.gs` dan `app.js`, dijaga `tests/access.test.js`): `lihat_antrean`, `antrean`, `selesai`, `mundur_antrean`, `hapus_antrean`, `steril`, `steril_lain`, `lihat_pasien`, `pasien`, `import_pasien`, `lihat_rm`, `rm_awal`, `rm_tcm`, `rm_tindakan`, `kirim_wa`, `hapus_rm`, `lihat_booking`, `booking`, `lihat_kerja`, `atur_kerja`, `atur_klinik`. Hak mengubah otomatis menyertakan hak melihatnya (`HAK_SYARAT`).
+- Isi awal: Admin tanpa `selesai`, `mundur_antrean`, `rm_tcm`, `rm_tindakan`; Terapis tanpa `hapus_antrean`, `import_pasien`, `hapus_rm`, `atur_kerja`; keduanya tanpa `steril_lain` dan `atur_klinik`.
+- Server menolak membuka data tanpa hak melihatnya; menu yang tidak boleh dilihat disembunyikan.
 
 ### Antrean kunjungan (Sheet: `Kunjungan`, hanya mode Google Sheets)
 `id`, `created_at`, `tanggal` (teks `yyyy-MM-dd` WIB), `patient_id`, `no_rm` (teks), `nama_pasien`, `status` (`registrasi` → `konsultasi` → `terapi` → `selesai`), `terapis`, `record_id`, `jam_registrasi`, `jam_konsultasi`, `jam_terapi`, `jam_selesai`, `diubah_oleh` (nama petugas terakhir), `oleh_registrasi` (akun yang mendaftarkan, tidak pernah berubah), `oleh_selesai` (akun yang menekan Selesai; dikosongkan bila mundur dari `selesai`), `wajib_steril` (`ya` sejak Selesai ditekan; kosong pada kunjungan lama).
@@ -37,12 +44,12 @@
 ### Sterilisasi (Sheet: `Sterilisasi`, hanya mode Google Sheets)
 `id`, `created_at`, `tanggal` (tanggal kunjungan), `visit_id`, `record_id`, `no_rm`, `nama_pasien`, `tindakan`, `terapis`, `alat` (`Disterilkan` / `Sekali pakai, dibuang` / `Tidak memakai alat`), `pakaian` (`Diganti bersih` / `Tidak dipakai`), `tempat` (`Sudah dibersihkan`), `catatan` (opsional), `petugas_id`, `petugas`, `jam`, `diubah_oleh`, `jam_diubah`.
 - Satu baris per tindakan per kunjungan. Tidak pernah masuk RM, cetak resume, atau WA; tidak ikut terhapus bersama antrean/RM.
-- Bisa diisi semua akun mulai tahap `terapi`; tidak menahan tombol Selesai. Setelah Selesai, tindakan yang belum diisi ditandai merah di kartu dan dihitung di peringatan Dashboard (termasuk hari sebelumnya).
+- Diisi akun dengan hak `steril` mulai tahap `terapi`; tidak menahan tombol Selesai. Setelah Selesai, tindakan yang belum diisi ditandai merah di kartu dan dihitung di peringatan Dashboard (termasuk hari sebelumnya).
 
 ### Booking & jadwal terapi (Sheet: `Booking`, `Libur`; hanya mode Google Sheets)
 `Booking`: `id`, `created_at`, `tanggal`, `jam` (teks `HH:mm`), `patient_id`, `no_rm`, `nama_pasien`, `no_wa`, `terapis` (boleh kosong), `tindakan` (rencana), `catatan`, `status`, `visit_id`, `pindah_dari`, `pindah_ke`, `dibuat_oleh`, `diubah_oleh`, `jam_diubah`, `riwayat` (satu baris per perubahan: waktu, petugas, status).
 `Libur`: `id`, `created_at`, `tanggal`, `terapis` (kosong = klinik tutup), `keterangan`, `dibuat_oleh`.
-- Slot 60 menit sesuai jam buka. Bawaan: Senin–Kamis & Sabtu 09.00–21.00, Jumat 14.00–17.00, Ahad 09.00–19.00, 4 ruangan. Administrator mengubahnya di menu Jadwal (Script Property `JADWAL_KLINIK`, bukan rahasia).
+- Slot 60 menit sesuai jam buka. Bawaan: Senin–Kamis & Sabtu 09.00–21.00, Jumat 14.00–17.00, Ahad 09.00–19.00, 4 ruangan. Diubah di menu Jadwal oleh yang berhak `atur_klinik` (Script Property `JADWAL_KLINIK`, bukan rahasia).
 - Batas per slot: jumlah ruangan, dan satu pasien per terapis. Yang mengisi slot: `Terjadwal`, `Terkonfirmasi`, `Datang`. Satu pasien hanya boleh punya satu booking menunggu per tanggal. Pasien tanpa booking tidak dihitung.
 - Status: `Terjadwal`, `Terkonfirmasi`, `Ubah Jadwal`, `Datang`, `Batal`, `Tidak datang`. Pindah waktu membuat baris baru dan baris lama menjadi `Ubah Jadwal` + `pindah_ke`; `Ubah Jadwal` tanpa `pindah_ke` tampil di "Perlu dijadwalkan ulang".
 - `Datang` memasukkan pasien ke antrean (terapis ikut terisi). "+ Pasien Datang" di Dashboard ikut menandai booking hari itu.
@@ -53,7 +60,7 @@
 `UbahKerja`: `id`, `created_at`, `tanggal`, `user_id`, `nama`, `kode`, `catatan`, `diubah_oleh`, `jam_diubah`.
 - Kode: `s1` (09.00–17.00), `s2` (11.00–19.00), `s3` (13.00–21.00), `masuk` (sepanjang jam buka), `libur`, `izin`, `sakit` (dua terakhir hanya di `UbahKerja`).
 - Shift yang bisa dipilih = yang muat penuh di jam buka hari itu; tidak ada yang muat (Jumat) → `masuk`. Bawaan terapis = shift pertama dan terakhir yang muat (Senin–Kamis & Sabtu: 1 dan 3; Ahad: 1 dan 2).
-- Yang dijadwalkan: akun aktif level Admin dan Terapis. Yang mengatur: level Admin dan Administrator; Terapis hanya melihat dan mencetak (A4 mendatar).
+- Yang dijadwalkan: akun aktif yang levelnya punya `kelompok`. Yang mengatur: hak `atur_kerja`; hak `lihat_kerja` hanya melihat dan mencetak (A4 mendatar).
 - Pola berlaku sejak `berlaku_mulai` (paling awal hari ini) dan seterusnya; jadwal yang sudah lewat tidak berubah. Urutan yang berlaku: libur klinik → `Libur` terapis → `UbahKerja` → pola → belum diisi.
 - Booking dengan terapis hanya boleh bila sesi 60 menitnya masuk jam kerja. Terapis tanpa jadwal tetap bisa dibooking sepanjang jam buka. Antrean tidak dibatasi. Booking lama yang jadi bentrok tidak dibatalkan, hanya ditampilkan.
 
@@ -63,8 +70,9 @@
 - `POST { action: "logout", token }` → hapus sesi.
 - `GET ?action=me&token=...` → profil pengguna yang masuk.
 - `GET ?action=list_terapis&token=...` → `[{ id, nama, jenis }]` pengguna aktif dengan `tampil_terapis`.
-- `GET ?action=list_users&token=...` (Administrator) → daftar pengguna tanpa data PIN.
-- `POST { action: "create_user" | "update_user" | "reset_pin", token, ... }` (Administrator) → kelola akun; `update_user` dengan `data.hak` (array) mengatur hak akses, ganti `role` tanpa `hak` mengembalikan hak ke bawaan; tidak ada hapus akun; minimal satu Administrator aktif. Nama pengguna diawali huruf. Token lama `APP_API_TOKEN` **tidak** boleh mengelola pengguna.
+- `GET ?action=list_users&token=...` (Administrator) → `data`: daftar pengguna tanpa data PIN; `levels`: `[{ id, nama, kelompok, bawaan, hak }]`.
+- `POST { action: "create_user" | "update_user" | "reset_pin", token, ... }` (Administrator) → kelola akun; `data.role` = id level; `data.hak` ditolak (hak kini per level); tidak ada hapus akun; minimal satu Administrator aktif. Nama pengguna diawali huruf. Token lama `APP_API_TOKEN` **tidak** boleh mengelola pengguna.
+- `POST { action: "create_level" | "update_level" | "delete_level", token, id?, data: { nama, kelompok, hak: [] } }` (Administrator) → kelola level. Minimal satu hak.
 - `GET ?action=ping` → `{ ok: true, service, dbMode, timestamp }` (publik untuk health check).
 - `GET ?action=dashboard&token=...` → ringkasan total pasien, kunjungan, kunjungan bulan ini.
 - `GET ?action=list_patients&q=...&token=...` → daftar pasien; `q` mencocokkan nama, nomor RM, atau WA (`0812…` = `62812…`). Dipakai juga oleh pencarian pasien di form RM.
@@ -73,16 +81,16 @@
 - `POST { action: "import_patients", token, rows, dryRun }` (hak `import_pasien`, mode Sheets) → import pasien dari Excel. `dryRun: true` hanya memeriksa (maks 5000 baris); simpan maks 500 baris per kiriman. Hasil per baris `ok`/`skip`/`error`. Ganda: No RM sama, atau (tanpa No RM) nama + WA sama. WA boleh kosong saat import.
 - `POST { action: "create_record", token, sendWa, data, visit_id? }` → simpan rekam medis & opsional kirim ringkasan ke WhatsApp pasien. Bila `visit_id` diisi (mode Sheets), `record_id` kunjungan itu terisi dan kunjungan yang masih `registrasi`/`konsultasi` pindah ke `terapi` (Tindakan Terapi). Bila pengisi tidak berhak atas TCM/Tindakan (Admin), kunjungan hanya sampai `konsultasi`; Terapis melengkapi lewat `update_record` dengan `visit_id`, lalu kunjungan pindah ke `terapi`. `selesai` tetap ditekan petugas setelah terapi.
 - `GET ?action=list_visits&tanggal=...&token=...` (mode Sheets) → antrean tanggal itu (default hari ini WIB), urut jam datang. Tiap kunjungan memuat `tindakan: [{ jenis, terapis }]` dari RM tertaut dan `steril: [catatan]`. Respons juga berisi `sterilBelum`: kunjungan `wajib_steril` dari semua tanggal yang sterilisasinya belum lengkap.
-- `POST { action: "save_steril", token, visit_id, tindakan, data: { alat, pakaian, tempat, catatan? } }` (semua akun, mode Sheets) → simpan catatan sterilisasi satu tindakan. Sudah ada → diperbaiki bila oleh pengisinya/Administrator (`petugas` & `jam` tetap); akun lain → `{ ok: false, code: "CONFLICT", data }`.
+- `POST { action: "save_steril", token, visit_id, tindakan, data: { alat, pakaian, tempat, catatan? } }` (hak `steril`, mode Sheets) → simpan catatan sterilisasi satu tindakan. Sudah ada → diperbaiki bila oleh pengisinya atau yang berhak `steril_lain` (`petugas` & `jam` tetap); akun lain → `{ ok: false, code: "CONFLICT", data }`.
 - `POST { action: "create_visit", token, patient_id }` → pasien masuk antrean (status `registrasi`). Ditolak bila pasien itu masih punya kunjungan hari ini yang belum `selesai`.
-- `POST { action: "move_visit", token, id, from, to, terapis? }` → pindah satu tahap maju/mundur. `from` = status yang dilihat petugas; bila status di server sudah berbeda → `{ ok: false, code: "CONFLICT" }`. Maju mengisi `jam_<to>`; mundur mengosongkan `jam_<from>`. Level Admin tidak bisa mundur (`FORBIDDEN`). Pindah ke `selesai` cukup dengan hak `rm_tindakan`, tanpa `antrean` (Terapis/Administrator); Admin → `FORBIDDEN`.
+- `POST { action: "move_visit", token, id, from, to, terapis? }` → pindah satu tahap maju/mundur. `from` = status yang dilihat petugas; bila status di server sudah berbeda → `{ ok: false, code: "CONFLICT" }`. Maju mengisi `jam_<to>`; mundur mengosongkan `jam_<from>`. Maju butuh hak `antrean`, mundur `mundur_antrean`, dan pindah ke `selesai` butuh `selesai`; tanpa itu → `FORBIDDEN`.
 - `GET ?action=list_bookings&tanggal=...&token=...` (mode Sheets) → `{ tanggal, hariIni, jamSekarang, slots, ruangan, tutup, terapis, terapisLibur, terapisKerja, bookings, belumJam, jadwalUlang, terlewat, pengaturan }`.
-- `POST { action: "save_booking", token, data: { patient_id, tanggal, jam, terapis, tindakan, catatan } }` (hak `antrean`) → booking baru. Dengan `from_id` = pindah waktu; dengan `id` = ubah terapis/tindakan/catatan saja.
-- `POST { action: "set_booking_status", token, id, from, to }` (hak `antrean`) → ubah status; `from` usang → `CONFLICT`.
-- `POST { action: "set_libur", token, tanggal, terapis, libur, keterangan? }` → libur terapis (hak `antrean`) atau klinik (`terapis` kosong, Administrator). `terdampak` = jumlah booking menunggu pada tanggal itu; booking tidak dibatalkan otomatis.
-- `POST { action: "save_jadwal", token, data: { jam: { 0..6: [buka, tutup] | null }, ruangan } }` (Administrator).
-- `GET ?action=list_jadwal_kerja&tanggal=...&token=...` (semua akun, mode Sheets) → jadwal kerja Senin–Ahad yang memuat tanggal itu: `{ mulai, hariIni, hari, mingguan, staf, bentrok }`.
-- `POST { action: "save_pola_kerja", token, user_id, mulai, hari: { 0..6: kode } }` dan `POST { action: "save_hari_kerja", token, user_id, tanggal, kode, catatan? }` (level Admin/Administrator; `kode` kosong = kembali ke pola). `terdampak` = jumlah booking staf itu yang kini di luar jam kerja.
+- `POST { action: "save_booking", token, data: { patient_id, tanggal, jam, terapis, tindakan, catatan } }` (hak `booking`) → booking baru. Dengan `from_id` = pindah waktu; dengan `id` = ubah terapis/tindakan/catatan saja.
+- `POST { action: "set_booking_status", token, id, from, to }` (hak `booking`) → ubah status; `from` usang → `CONFLICT`.
+- `POST { action: "set_libur", token, tanggal, terapis, libur, keterangan? }` → libur terapis (hak `booking`) atau klinik (`terapis` kosong, hak `atur_klinik`). `terdampak` = jumlah booking menunggu pada tanggal itu; booking tidak dibatalkan otomatis.
+- `POST { action: "save_jadwal", token, data: { jam: { 0..6: [buka, tutup] | null }, ruangan } }` (hak `atur_klinik`).
+- `GET ?action=list_jadwal_kerja&tanggal=...&token=...` (hak `lihat_kerja`, mode Sheets) → jadwal kerja Senin–Ahad yang memuat tanggal itu: `{ mulai, hariIni, hari, mingguan, staf, bentrok }`.
+- `POST { action: "save_pola_kerja", token, user_id, mulai, hari: { 0..6: kode } }` dan `POST { action: "save_hari_kerja", token, user_id, tanggal, kode, catatan? }` (hak `atur_kerja`; `kode` kosong = kembali ke pola). `terdampak` = jumlah booking staf itu yang kini di luar jam kerja.
 - `POST { action: "delete_visit", token, id }` (hak `hapus_antrean`) → hapus kunjungan dari antrean (mis. pasien batal).
 - Frontend menyegarkan antrean otomatis tiap 30 detik selama tab Dashboard terbuka dan halaman terlihat.
 - `POST { action: "notify_wa", token, target, message, recordId }` → kirim notifikasi/pengingat kontrol via API WhatsApp. Gagal → `{ ok: false, status, error }` berisi kode HTTP & isi jawaban gateway (maks 200 karakter, token disamarkan). Gateway tak terjangkau tidak menggagalkan penyimpanan RM.

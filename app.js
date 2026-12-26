@@ -50,7 +50,9 @@ const state = {
   visitBusy: false,
   pendingVisitMove: null,
   oldLayanan: '',           // layanan RM lama yang belum punya terapis per tindakan
-  accessUserId: null,       // akun yang dipilih di menu Hak Akses
+  levels: [],               // level akun beserta haknya (Administrator)
+  accessLevelId: 'admin',   // level yang dipilih di menu Hak Akses
+  accessDraft: null,        // centang yang belum disimpan
   recordVisit: null,        // kunjungan antrean yang sedang dibuatkan RM
   visitAfterPatient: false, // pasien baru dari "Pasien Datang" langsung masuk antrean
   arrivePatients: [],
@@ -100,26 +102,66 @@ function clearSession() {
 // Hanya mengatur tampilan; penjagaan sebenarnya ada di server (backend/Code.gs).
 const ROLE_LABEL = { administrator: 'Administrator', admin: 'Admin', terapis: 'Terapis' };
 const HAK = {
+  lihat_antrean: 'Lihat dashboard dan antrean',
+  antrean: 'Atur antrean (pasien datang, lanjut tahap)',
+  selesai: 'Tekan Selesai',
+  mundur_antrean: 'Kembalikan tahap antrean',
+  hapus_antrean: 'Hapus antrean',
+  steril: 'Isi sterilisasi',
+  steril_lain: 'Perbaiki sterilisasi isian orang lain',
+  lihat_pasien: 'Lihat data pasien',
   pasien: 'Daftar dan edit pasien',
   import_pasien: 'Import pasien dari Excel',
-  antrean: 'Atur antrean',
-  hapus_antrean: 'Hapus antrean',
-  rm_awal: 'RM: data awal',
-  rm_tcm: 'RM: Pemeriksaan TCM',
-  rm_tindakan: 'RM: Tindakan Terapi',
+  lihat_rm: 'Lihat riwayat RM dan cetak',
+  rm_awal: 'Isi data awal RM',
+  rm_tcm: 'Isi Pemeriksaan TCM',
+  rm_tindakan: 'Isi Tindakan Terapi',
   kirim_wa: 'Kirim WhatsApp',
-  hapus_rm: 'Hapus rekam medis'
+  hapus_rm: 'Hapus rekam medis',
+  lihat_booking: 'Lihat booking',
+  booking: 'Atur booking dan libur terapis',
+  lihat_kerja: 'Lihat jadwal kerja',
+  atur_kerja: 'Atur jadwal kerja',
+  atur_klinik: 'Atur jam buka, ruangan, dan libur klinik'
 };
+// Hak yang ikut dibutuhkan (sudah termasuk syarat dari syaratnya)
+const HAK_SYARAT = {
+  antrean: ['lihat_antrean', 'lihat_pasien'], selesai: ['lihat_antrean'], mundur_antrean: ['lihat_antrean'],
+  hapus_antrean: ['lihat_antrean'], steril: ['lihat_antrean'], steril_lain: ['steril', 'lihat_antrean'],
+  pasien: ['lihat_pasien'], import_pasien: ['lihat_pasien'],
+  rm_awal: ['lihat_rm', 'lihat_pasien'], rm_tcm: ['lihat_rm'], rm_tindakan: ['lihat_rm'],
+  kirim_wa: ['lihat_rm'], hapus_rm: ['lihat_rm'],
+  booking: ['lihat_booking', 'lihat_pasien'], atur_kerja: ['lihat_kerja'], atur_klinik: ['lihat_booking']
+};
+// Isi awal level bawaan
 const HAK_BAWAAN = {
-  admin: ['pasien', 'import_pasien', 'antrean', 'hapus_antrean', 'rm_awal', 'kirim_wa', 'hapus_rm'],
-  terapis: ['pasien', 'antrean', 'rm_awal', 'rm_tcm', 'rm_tindakan', 'kirim_wa']
+  admin: ['lihat_antrean', 'antrean', 'hapus_antrean', 'steril', 'lihat_pasien', 'pasien', 'import_pasien',
+    'lihat_rm', 'rm_awal', 'kirim_wa', 'hapus_rm', 'lihat_booking', 'booking', 'lihat_kerja', 'atur_kerja'],
+  terapis: ['lihat_antrean', 'antrean', 'selesai', 'mundur_antrean', 'steril', 'lihat_pasien', 'pasien',
+    'lihat_rm', 'rm_awal', 'rm_tcm', 'rm_tindakan', 'kirim_wa', 'lihat_booking', 'booking', 'lihat_kerja']
 };
-// Tidak bisa dibuka untuk level tersebut
-const HAK_TERKUNCI = { admin: ['rm_tcm', 'rm_tindakan'], terapis: [] };
+// Pembagian di menu Hak Akses
+const HAK_GRUP = [
+  ['Dashboard', ['lihat_antrean', 'antrean', 'selesai', 'mundur_antrean', 'hapus_antrean', 'steril', 'steril_lain']],
+  ['Pasien', ['lihat_pasien', 'pasien', 'import_pasien']],
+  ['Rekam medis', ['lihat_rm', 'rm_awal', 'rm_tcm', 'rm_tindakan', 'kirim_wa', 'hapus_rm']],
+  ['Jadwal', ['lihat_booking', 'booking', 'lihat_kerja', 'atur_kerja', 'atur_klinik']]
+];
+const KELOMPOK_LABEL = { admin: 'Kelompok Admin', terapis: 'Kelompok Terapis', '': 'Tidak dijadwalkan' };
+
+// Centang / lepas satu hak berikut hak yang terkait dengannya
+function toggleHak(list, hak, on) {
+  if (on) return [...new Set([...list, hak, ...(HAK_SYARAT[hak] || [])])];
+  return list.filter(h => h !== hak && !(HAK_SYARAT[h] || []).includes(hak));
+}
 
 // Profil dari server versi lama belum punya "hak"; saat itu 'admin' berarti akses penuh
 function isAdministrator(u = state.user) {
   return !!u && (u.role === 'administrator' || (u.role === 'admin' && !Array.isArray(u.hak)));
+}
+
+function levelName(u) {
+  return isAdministrator(u) ? ROLE_LABEL.administrator : (u.level_nama || ROLE_LABEL[u.role] || 'Terapis');
 }
 
 function hakList(u) {
@@ -130,6 +172,20 @@ function hakList(u) {
 
 function can(hak) {
   return hakList(state.user).includes(hak);
+}
+
+// Menu yang boleh dibuka akun ini. Pengguna & Hak Akses khusus Administrator.
+const TAB_HAK = { dashboard: ['lihat_antrean'], input: ['rm_awal'], jadwal: ['lihat_booking', 'lihat_kerja'], riwayat: ['lihat_rm'], pasien: ['lihat_pasien'] };
+
+function tabAllowed(tab) {
+  if (tab === 'pengguna' || tab === 'hak') return isAdministrator();
+  if (tab === 'input' && state.editingRecordId && canClinical()) return true;
+  return (TAB_HAK[tab] || []).some(can);
+}
+
+// Menu pertama yang boleh dibuka; 'kosong' bila tidak ada sama sekali
+function firstTab() {
+  return ['dashboard', 'jadwal', 'pasien', 'riwayat', 'input'].find(tabAllowed) || 'kosong';
 }
 
 function canClinical() {
@@ -153,15 +209,17 @@ function hideLogin() {
 // Tampilkan nama pengguna dan sembunyikan menu/tombol yang tidak boleh dipakai akun ini
 function applyRole() {
   const u = state.user;
-  const badgeText = u ? `${u.nama} • ${isAdministrator(u) ? ROLE_LABEL.administrator : ROLE_LABEL[u.role] || 'Terapis'}` : '';
+  const badgeText = u ? `${u.nama} • ${levelName(u)}` : '';
   document.querySelectorAll('.user-badge').forEach(el => { el.textContent = badgeText; });
   document.querySelectorAll('.admin-only').forEach(el => el.classList.toggle('hidden', !isAdministrator()));
-  document.querySelectorAll('[data-hak]').forEach(el => el.classList.toggle('hidden', !can(el.dataset.hak)));
+  document.querySelectorAll('[data-hak]').forEach(el => el.classList.toggle('hidden', !el.dataset.hak.split('|').some(can)));
   applyRecordAccess();
-  // Sedang di menu yang tidak boleh lagi dibuka (mis. setelah ganti akun) → kembali ke Dashboard
-  const tab = currentTab();
-  if ((!isAdministrator() && ['pengguna', 'hak'].includes(tab))
-    || (tab === 'input' && !can('rm_awal') && !state.editingRecordId)) switchTab('dashboard');
+  if (state.jadwalView === 'booking' ? !can('lihat_booking') : !can('lihat_kerja')) {
+    state.jadwalView = can('lihat_booking') ? 'booking' : 'kerja';
+  }
+  renderKerja();
+  // Sedang di menu yang tidak boleh lagi dibuka (mis. setelah ganti akun) → menu pertama yang boleh
+  if (u && !tabAllowed(currentTab())) switchTab(firstTab());
 }
 
 // Bagian form RM yang tidak boleh diisi akun ini tetap terlihat tapi terkunci
@@ -183,12 +241,15 @@ function applyRecordAccess() {
 // agar tidak terlihat atau ikut tercetak oleh pengguna berikutnya di perangkat yang sama.
 function wipeUserData() {
   ['modal-patient', 'modal-user', 'modal-import', 'print-area', 'modal-visit-arrive', 'modal-visit-terapis', 'modal-steril', 'modal-steril-list',
-    'modal-booking', 'modal-jadwal', 'modal-kerja-hari', 'modal-kerja-pola'].forEach(closeModal);
+    'modal-booking', 'modal-jadwal', 'modal-kerja-hari', 'modal-kerja-pola', 'modal-level'].forEach(closeModal);
   resetImportModal();
   $('print-content').innerHTML = '';
   state.patients = [];
   state.records = [];
   state.users = [];
+  state.levels = [];
+  state.accessLevelId = 'admin';
+  state.accessDraft = null;
   state.terapis = [];
   state.dashboard = null;
   state.editingPatientId = null;
@@ -225,7 +286,7 @@ function wipeUserData() {
   renderPatients();
   renderRecords();
   renderUsers();
-  renderAccessUsers();
+  renderAccess();
   $('search-records').value = '';
   $('search-patients').value = '';
   switchTab('dashboard');
@@ -758,7 +819,7 @@ async function apiPost(payload) {
 
 // ---------------- Navigasi & Modal ----------------
 const TAB_TITLES = {
-  dashboard: 'Dashboard', input: 'Input Rekam Medis', jadwal: 'Jadwal', riwayat: 'Riwayat Rekam Medis', pasien: 'Data Pasien', pengguna: 'Pengguna', hak: 'Hak Akses'
+  kosong: 'Belum ada akses', dashboard: 'Dashboard', input: 'Input Rekam Medis', jadwal: 'Jadwal', riwayat: 'Riwayat Rekam Medis', pasien: 'Data Pasien', pengguna: 'Pengguna', hak: 'Hak Akses'
 };
 
 // Sidebar lebar / ringkas (laptop & tablet); pilihan diingat di perangkat ini
@@ -776,6 +837,7 @@ function toggleMoreMenu(open) {
 }
 
 function switchTab(tabName) {
+  if (state.user && !tabAllowed(tabName)) tabName = firstTab();
   if (tabName !== currentTab()) window.scrollTo(0, 0);
   document.querySelectorAll('.tab-panel').forEach(p => p.classList.add('hidden'));
   document.querySelectorAll('.tab-btn').forEach(b => {
@@ -826,23 +888,26 @@ async function refreshAll(searchRec = '', searchPat = '') {
     return;
   }
   try {
+    const skip = { ok: true, data: [] };
     const [dashRes, patRes, recRes, terRes, meRes] = await Promise.all([
       apiGet({ action: 'dashboard' }),
-      apiGet({ action: 'list_patients', q: searchPat }),
-      apiGet({ action: 'list_records', q: searchRec }),
+      can('lihat_pasien') ? apiGet({ action: 'list_patients', q: searchPat }) : skip,
+      can('lihat_rm') ? apiGet({ action: 'list_records', q: searchRec }) : skip,
       apiGet({ action: 'list_terapis' }),
       apiGet({ action: 'me' })
     ]);
 
+    // Level/hak bisa baru saja diubah Administrator: pakai hak terbaru, lalu muat ulang datanya
+    if (meRes.ok && meRes.data && state.user && JSON.stringify(meRes.data) !== JSON.stringify(state.user)) {
+      const hakLama = hakList(state.user).join();
+      saveSession(getConfig().token, meRes.data);
+      applyRole();
+      if (hakList(state.user).join() !== hakLama) return refreshAll(searchRec, searchPat);
+    }
     if (!dashRes.ok) throw new Error(dashRes.error || 'Gagal memuat dashboard.');
     if (!patRes.ok) throw new Error(patRes.error || 'Gagal memuat pasien.');
     if (!recRes.ok) throw new Error(recRes.error || 'Gagal memuat rekam medis.');
 
-    // Level/hak bisa baru saja diubah Administrator
-    if (meRes.ok && meRes.data && state.user && JSON.stringify(meRes.data) !== JSON.stringify(state.user)) {
-      saveSession(getConfig().token, meRes.data);
-      applyRole();
-    }
     state.dashboard = dashRes.data;
     state.patients = patRes.data || [];
     state.records = recRes.data || [];
@@ -1527,8 +1592,9 @@ async function loadUsers() {
     const res = await apiGet({ action: 'list_users' });
     if (!res.ok) throw new Error(res.error || 'Gagal memuat pengguna.');
     state.users = res.data || [];
+    state.levels = res.levels || [];
     renderUsers();
-    renderAccessUsers();
+    renderAccess();
   } catch (err) {
     showToast(err.message, 'error');
   }
@@ -1543,7 +1609,7 @@ function renderUsers() {
   list.innerHTML = state.users.map(u => {
     const isSelf = state.user && String(state.user.id) === String(u.id);
     const roleBadge = u.role !== 'terapis'
-      ? `<span class="text-[11px] font-semibold bg-yellow-50 text-amber-800 border border-yellow-300 rounded px-2 py-0.5">${escapeHtml(isAdministrator(u) ? ROLE_LABEL.administrator : ROLE_LABEL[u.role] || u.role)}</span>`
+      ? `<span class="text-[11px] font-semibold bg-yellow-50 text-amber-800 border border-yellow-300 rounded px-2 py-0.5">${escapeHtml(levelName(u))}</span>`
       : '<span class="text-[11px] font-semibold bg-green-50 text-nbc-green border border-green-200 rounded px-2 py-0.5">Terapis</span>';
     const statusBadge = u.aktif
       ? ''
@@ -1560,7 +1626,7 @@ function renderUsers() {
         </div>
         <div class="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-slate-100">
           <button type="button" data-action="edit-user" data-id="${escapeHtml(u.id)}" class="px-3 py-1.5 rounded-lg border border-nbc-green text-nbc-green text-xs font-semibold hover:bg-green-50">Edit</button>
-          <button type="button" data-action="user-access" data-id="${escapeHtml(u.id)}" class="px-3 py-1.5 rounded-lg border border-nbc-green text-nbc-green text-xs font-semibold hover:bg-green-50">Hak Akses</button>
+          <button type="button" data-action="user-access" data-id="${escapeHtml(u.role)}" class="px-3 py-1.5 rounded-lg border border-nbc-green text-nbc-green text-xs font-semibold hover:bg-green-50">Hak Akses</button>
           <button type="button" data-action="reset-pin" data-id="${escapeHtml(u.id)}" class="px-3 py-1.5 rounded-lg border border-slate-300 text-slate-700 text-xs font-semibold hover:bg-slate-50">Reset PIN</button>
           <button type="button" data-action="toggle-user" data-id="${escapeHtml(u.id)}" class="px-3 py-1.5 rounded-lg border ${u.aktif ? 'border-red-200 text-nbc-red hover:bg-red-50' : 'border-green-200 text-nbc-green hover:bg-green-50'} text-xs font-semibold">${u.aktif ? 'Nonaktifkan' : 'Aktifkan'}</button>
         </div>
@@ -1568,58 +1634,173 @@ function renderUsers() {
   }).join('');
 }
 
-// ---------------- Menu Hak Akses ----------------
-function accessUser() {
-  return state.users.find(u => String(u.id) === String(state.accessUserId)) || null;
+// ---------------- Menu Hak Akses (per level) ----------------
+function accessLevel() {
+  return state.levels.find(l => l.id === state.accessLevelId) || null;
 }
 
-function renderAccessUsers() {
-  if (!accessUser()) state.accessUserId = state.users.length ? state.users[0].id : null;
-  $('access-user').innerHTML = state.users.map(u =>
-    `<option value="${escapeHtml(u.id)}">${escapeHtml(u.nama)} (@${escapeHtml(u.username)}) • ${escapeHtml(ROLE_LABEL[u.role] || u.role)}${u.aktif ? '' : ' • Nonaktif'}</option>`).join('');
-  $('access-user').value = state.accessUserId === null ? '' : String(state.accessUserId);
-  renderAccessForm();
+function levelMembers(id) {
+  return state.users.filter(u => u.role === id);
 }
 
-function renderAccessForm(checked = null) {
-  const u = accessUser();
-  const full = !!u && isAdministrator(u);
-  const list = checked || hakList(u);
-  const locked = (u && HAK_TERKUNCI[u.role]) || [];
-  $('access-note').textContent = !u ? 'Belum ada pengguna.'
-    : full ? 'Administrator selalu punya semua hak akses. Untuk membatasi, ubah dulu level akunnya di menu Pengguna.'
-      : `Centang yang boleh dilakukan ${u.nama}, lalu tekan Simpan.`;
-  $('access-list').innerHTML = !u ? '' : Object.entries(HAK).map(([key, label]) => {
-    const isLocked = locked.includes(key);
-    return `
-      <label class="flex items-center gap-3 rounded-lg border border-slate-200 px-3 py-2.5 text-sm ${isLocked ? 'bg-slate-50 text-slate-500' : 'text-slate-800 hover:border-nbc-green cursor-pointer'}">
-        <input type="checkbox" name="hak" value="${key}" class="h-4 w-4 accent-nbc-green" ${list.includes(key) ? 'checked' : ''} ${full || isLocked ? 'disabled' : ''}>
-        <span>${escapeHtml(label)}${isLocked ? ' <span class="text-xs">🔒 terkunci untuk level Admin</span>' : ''}</span>
-      </label>`;
-  }).join('');
-  $('btn-access-save').disabled = !u || full;
-  $('btn-access-default').disabled = !u || full;
+function levelOptions(selected) {
+  return state.levels.map(l => `<option value="${escapeHtml(l.id)}" ${l.id === selected ? 'selected' : ''}>${escapeHtml(l.nama)}</option>`).join('');
 }
 
-async function handleAccessSubmit(e) {
-  e.preventDefault();
-  const u = accessUser();
-  if (!u) return;
-  const hak = [...document.querySelectorAll('input[name="hak"]:checked')].map(el => el.value);
-  const btn = $('btn-access-save');
-  setLoadingButton(btn, true, 'Menyimpan...');
+function renderAccess() {
+  if (!accessLevel() && state.levels.length) {
+    state.accessLevelId = 'admin';
+    state.accessDraft = null;
+  }
+  const l = accessLevel();
+  $('level-list').innerHTML = state.levels.map(x => `
+    <button type="button" data-action="level-pick" data-id="${escapeHtml(x.id)}" aria-pressed="${x === l}" class="w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-lg text-sm text-left transition ${x === l ? 'bg-nbc-green text-white font-bold' : 'text-slate-700 hover:bg-slate-50'}">
+      <span class="min-w-0 break-words">${escapeHtml(x.nama)}</span><span class="shrink-0 text-xs font-normal">${levelMembers(x.id).length} orang</span>
+    </button>`).join('') || '<p class="p-3 text-xs text-slate-400">Memuat level...</p>';
+  $('form-access').classList.toggle('hidden', !l);
+  $('level-members-box').classList.toggle('hidden', !l);
+  if (!l) return;
+  const full = l.id === 'administrator';
+  $('access-title').textContent = `Hak akses: ${l.nama}`;
+  $('access-note').textContent = full
+    ? 'Administrator selalu punya semua hak, termasuk menu Pengguna dan Hak Akses. Level ini tidak bisa diubah.'
+    : `Berlaku untuk semua anggota level ini.${l.bawaan ? ` Jadwal kerja: ${KELOMPOK_LABEL[l.kelompok]}.` : ''}`;
+  $('access-custom').classList.toggle('hidden', l.bawaan);
+  const d = state.accessDraft || { hak: l.hak, nama: l.nama, kelompok: l.kelompok };
+  $('access-nama').value = d.nama;
+  $('access-nama').required = !l.bawaan;
+  $('access-kelompok').value = d.kelompok;
+  $('access-list').innerHTML = HAK_GRUP.map(([judul, keys]) => `
+    <fieldset class="space-y-2"><legend class="text-xs font-bold text-slate-700 mb-2">${judul}</legend>
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">${keys.map(k => `
+        <label class="flex items-center gap-3 rounded-lg border border-slate-200 px-3 py-2.5 text-sm text-slate-800 ${full ? 'bg-slate-50' : 'hover:border-nbc-green cursor-pointer'}">
+          <input type="checkbox" name="hak" value="${k}" class="h-4 w-4 shrink-0 accent-nbc-green" ${full || d.hak.includes(k) ? 'checked' : ''} ${full ? 'disabled' : ''}>
+          <span>${escapeHtml(HAK[k])}</span></label>`).join('')}</div>
+    </fieldset>`).join('');
+  $('access-actions').classList.toggle('hidden', full);
+  $('btn-access-default').classList.toggle('hidden', !l.bawaan);
+  $('btn-level-delete').classList.toggle('hidden', l.bawaan);
+  $('access-unsaved').classList.toggle('hidden', !state.accessDraft);
+
+  const members = levelMembers(l.id);
+  $('level-members').innerHTML = members.map(u =>
+    `<span class="px-2.5 py-1 rounded-full border border-slate-200 bg-slate-50 text-xs text-slate-700">${escapeHtml(u.nama)}${u.aktif ? '' : ' (nonaktif)'}</span>`).join('') ||
+    '<p class="text-xs text-slate-400">Belum ada anggota.</p>';
+  const others = state.users.filter(u => u.role !== l.id);
+  $('level-add-user').innerHTML = '<option value="">-- Pilih user --</option>' + others.map(u =>
+    `<option value="${escapeHtml(u.id)}">${escapeHtml(u.nama)} (sekarang ${escapeHtml(levelName(u))})</option>`).join('');
+}
+
+// Simpan isian yang belum disimpan agar tidak hilang saat layar digambar ulang
+function captureAccessDraft(hak) {
+  const l = accessLevel();
+  if (!l || l.id === 'administrator') return;
+  state.accessDraft = {
+    hak: hak || [...document.querySelectorAll('input[name="hak"]:checked')].map(el => el.value),
+    nama: $('access-nama').value,
+    kelompok: $('access-kelompok').value
+  };
+  $('access-unsaved').classList.remove('hidden');
+}
+
+function handleAccessChange(e) {
+  if (e.target.name !== 'hak') return captureAccessDraft();
+  const before = [...document.querySelectorAll('input[name="hak"]:checked')].map(el => el.value).filter(k => k !== e.target.value);
+  const hak = toggleHak(e.target.checked ? before : [...before, e.target.value], e.target.value, e.target.checked);
+  document.querySelectorAll('input[name="hak"]').forEach(el => { el.checked = hak.includes(el.value); });
+  captureAccessDraft(hak);
+}
+
+function pickLevel(id) {
+  if (id !== state.accessLevelId && state.accessDraft && !confirm('Perubahan hak akses belum disimpan. Tinggalkan tanpa menyimpan?')) return false;
+  if (id !== state.accessLevelId) state.accessDraft = null;
+  state.accessLevelId = id;
+  renderAccess();
+  return true;
+}
+
+async function runLevelAction(btn, loadingText, fn) {
+  setLoadingButton(btn, true, loadingText);
   try {
-    const res = await apiPost({ action: 'update_user', id: u.id, data: { hak } });
-    if (!res.ok) throw new Error(res.error || 'Gagal menyimpan hak akses.');
-    showToast(`Hak akses ${u.nama} disimpan.`);
-    await loadUsers();
+    await fn();
   } catch (err) {
     showToast(err.message, 'error');
   } finally {
     setLoadingButton(btn, false);
-    const now = accessUser();
-    btn.disabled = !now || isAdministrator(now);
   }
+}
+
+function handleAccessSubmit(e) {
+  e.preventDefault();
+  const l = accessLevel();
+  if (!l) return;
+  captureAccessDraft();
+  runLevelAction($('btn-access-save'), 'Menyimpan...', async () => {
+    const res = await apiPost({ action: 'update_level', id: l.id, data: state.accessDraft });
+    if (!res.ok) throw new Error(res.error || 'Gagal menyimpan hak akses.');
+    state.accessDraft = null;
+    showToast(`Hak akses level ${res.data.nama} disimpan.`);
+    await loadUsers();
+  });
+}
+
+function openLevelModal() {
+  $('form-level').reset();
+  $('level-salin').innerHTML = levelOptions(state.accessLevelId === 'administrator' ? 'admin' : state.accessLevelId);
+  openModal('modal-level');
+  $('level-nama').focus();
+}
+
+function handleLevelSubmit(e) {
+  e.preventDefault();
+  const from = state.levels.find(l => l.id === $('level-salin').value);
+  runLevelAction($('btn-level-save'), 'Menyimpan...', async () => {
+    const res = await apiPost({ action: 'create_level', data: {
+      nama: $('level-nama').value.trim(), kelompok: $('level-kelompok').value, hak: from ? from.hak : []
+    } });
+    if (!res.ok) throw new Error(res.error || 'Gagal menambah level.');
+    closeModal('modal-level');
+    state.accessDraft = null;
+    state.accessLevelId = res.data.id;
+    showToast(`Level ${res.data.nama} ditambahkan. Atur centangnya, lalu masukkan user.`);
+    await loadUsers();
+  });
+}
+
+function handleLevelDelete() {
+  const l = accessLevel();
+  if (!l || !confirm(`Hapus level ${l.nama}?`)) return;
+  runLevelAction($('btn-level-delete'), 'Menghapus...', async () => {
+    const res = await apiPost({ action: 'delete_level', id: l.id });
+    if (!res.ok) throw new Error(res.error || 'Gagal menghapus level.');
+    state.accessDraft = null;
+    state.accessLevelId = 'admin';
+    showToast(`Level ${l.nama} dihapus.`);
+    await loadUsers();
+  });
+}
+
+function handleLevelAddUser() {
+  const l = accessLevel();
+  const u = state.users.find(x => String(x.id) === $('level-add-user').value);
+  if (!l) return;
+  if (!u) return showToast('Pilih user terlebih dahulu.', 'warning');
+  if (!confirm(`Pindahkan ${u.nama} dari level ${levelName(u)} ke ${l.nama}?${l.id === 'administrator' ? ' Ia akan bisa mengatur semuanya, termasuk akun lain.' : ''}`)) return;
+  runLevelAction($('btn-level-add-user'), 'Memindahkan...', async () => {
+    const res = await apiPost({ action: 'update_user', id: u.id, data: { role: l.id } });
+    if (!res.ok) throw new Error(res.error || 'Gagal memindahkan user.');
+    showToast(`${u.nama} kini di level ${l.nama}.`);
+    if (applyOwnProfile(res.data)) return refreshAll();
+    await loadUsers();
+  });
+}
+
+// Akun yang diubah adalah akun sendiri: perbarui sesi. true = kini bukan Administrator lagi.
+function applyOwnProfile(profile) {
+  if (!state.user || String(state.user.id) !== String(profile.id)) return false;
+  saveSession(getConfig().token, profile);
+  applyRole();
+  return !isAdministrator();
 }
 
 function openUserModal(userId = null) {
@@ -1635,6 +1816,7 @@ function openUserModal(userId = null) {
   $('user-pin').required = !u;
   $('user-nama').value = u ? u.nama : '';
   $('user-username').value = u ? u.username : '';
+  $('user-role').innerHTML = levelOptions(u ? u.role : 'terapis');
   $('user-role').value = u ? u.role : 'terapis';
   $('user-jenis').value = u ? (u.jenis === 'freelance' ? 'freelance' : 'tetap') : 'tetap';
   $('user-wa').value = u ? u.no_wa : '';
@@ -1664,14 +1846,10 @@ async function handleUserSubmit(e) {
       res = await apiPost({ action: 'create_user', data });
     }
     if (!res.ok) throw new Error(res.error || 'Gagal menyimpan pengguna.');
-    // Bila admin mengubah akunnya sendiri, perbarui profil sesi
-    if (editingId && state.user && String(state.user.id) === String(editingId)) {
-      saveSession(getConfig().token, res.data);
-      applyRole();
-    }
+    const turun = !!editingId && applyOwnProfile(res.data);
     closeModal('modal-user');
     showToast(editingId ? 'Data pengguna diperbarui.' : `Pengguna ${res.data.nama} ditambahkan.`);
-    if (!isAdministrator()) { // menurunkan level akunnya sendiri
+    if (turun) { // menurunkan level akunnya sendiri
       await refreshAll();
       return;
     }
@@ -1800,17 +1978,14 @@ function renderVisitCard(v) {
     const last = steril.items.map(x => x.note.jam).sort().pop();
     petugas.push(`Steril: ${[...new Set(steril.items.map(x => x.note.petugas))].join(' & ')}, ${formatTimeId(last)}`);
   }
-  // Level Admin hanya bisa memajukan antrean (dijaga juga di server)
-  const canGoBack = can('antrean') && (isAdministrator() || state.user.role !== 'admin');
-  if (prev && canGoBack) buttons.push(`<button type="button" data-action="visit-move" data-id="${id}" data-to="${prev}" class="${btnBase} border border-slate-300 text-slate-600 hover:bg-slate-50">← Kembali</button>`);
-  // Selesai hanya untuk yang berhak mengisi Tindakan Terapi (dijaga juga di server)
-  if (next && can(next === 'selesai' ? 'rm_tindakan' : 'antrean')) buttons.push(`<button type="button" data-action="visit-move" data-id="${id}" data-to="${next}" class="${btnBase} bg-nbc-green text-white hover:bg-nbc-dark">${escapeHtml(VISIT_LABEL[next])} →</button>`);
+  if (prev && can('mundur_antrean')) buttons.push(`<button type="button" data-action="visit-move" data-id="${id}" data-to="${prev}" class="${btnBase} border border-slate-300 text-slate-600 hover:bg-slate-50">← Kembali</button>`);
+  if (next && can(next === 'selesai' ? 'selesai' : 'antrean')) buttons.push(`<button type="button" data-action="visit-move" data-id="${id}" data-to="${next}" class="${btnBase} bg-nbc-green text-white hover:bg-nbc-dark">${escapeHtml(VISIT_LABEL[next])} →</button>`);
   if (v.record_id) {
     if (canClinical() && v.status !== 'selesai') {
       const style = v.status === 'terapi' ? 'border border-nbc-green text-nbc-green hover:bg-green-50' : 'bg-nbc-yellow text-slate-900 hover:bg-yellow-300';
       buttons.push(`<button type="button" data-action="visit-complete" data-id="${id}" class="${btnBase} ${style}">${v.status === 'terapi' ? 'Edit RM' : 'Lengkapi RM'}</button>`);
     }
-    buttons.push(`<button type="button" data-action="visit-view-record" data-id="${id}" class="${btnBase} border border-nbc-green text-nbc-green hover:bg-green-50">Lihat RM</button>`);
+    if (can('lihat_rm')) buttons.push(`<button type="button" data-action="visit-view-record" data-id="${id}" class="${btnBase} border border-nbc-green text-nbc-green hover:bg-green-50">Lihat RM</button>`);
   } else if (can('rm_awal') && (v.status === 'konsultasi' || v.status === 'terapi')) {
     buttons.push(`<button type="button" data-action="visit-record" data-id="${id}" class="${btnBase} border border-nbc-green text-nbc-green hover:bg-green-50">Isi RM</button>`);
   }
@@ -1829,7 +2004,7 @@ function renderVisitCard(v) {
 // Mulai tahap Tindakan Terapi. Kunjungan lama (sebelum fitur ini) tidak diberi tombol.
 function sterilButton(v) {
   const s = sterilInfo(v);
-  if (!s.items.length || !(v.status === 'terapi' || s.wajib || (v.steril || []).length)) return '';
+  if (!can('steril') || !s.items.length || !(v.status === 'terapi' || s.wajib || (v.steril || []).length)) return '';
   const style = s.wajib && s.belum.length ? 'bg-nbc-red text-white hover:bg-red-700' : 'border border-slate-300 text-slate-600 hover:bg-slate-50';
   return `<button type="button" data-action="steril-open" data-id="${escapeHtml(v.id)}" class="px-2 py-1 rounded-md text-[11px] font-semibold transition ${style}">Sterilisasi</button>`;
 }
@@ -1856,7 +2031,7 @@ function renderVisitHistoryItem(v) {
       </div>
       ${visitTimeline(v).map(l => `<p class="text-xs text-slate-600 flex gap-2"><span class="w-10 shrink-0 text-slate-400">${escapeHtml(l.jam || '-')}</span><span class="w-20 shrink-0">${escapeHtml(l.tahap)}</span><span class="min-w-0 break-words font-medium text-slate-800">${escapeHtml(l.oleh)}</span></p>`).join('')}
       <div class="flex flex-wrap gap-1">
-        ${v.record_id ? `<button type="button" data-action="visit-view-record" data-id="${escapeHtml(v.id)}" class="px-2 py-1 rounded-md text-[11px] font-semibold transition border border-nbc-green text-nbc-green hover:bg-green-50">Lihat RM</button>` : ''}
+        ${v.record_id && can('lihat_rm') ? `<button type="button" data-action="visit-view-record" data-id="${escapeHtml(v.id)}" class="px-2 py-1 rounded-md text-[11px] font-semibold transition border border-nbc-green text-nbc-green hover:bg-green-50">Lihat RM</button>` : ''}
         ${sterilButton(v)}
       </div>
     </div>`;
@@ -1900,7 +2075,7 @@ function renderSterilBlock(v, i, editing = false) {
   const { jenis, terapis, note } = sterilInfo(v).items[i];
   const title = `<p class="font-semibold text-sm text-slate-900">${escapeHtml(jenis)}${terapis ? ` <span class="font-normal text-slate-500">(${escapeHtml(terapis)})</span>` : ''}</p>`;
   if (note && !editing) {
-    const mine = isAdministrator() || String(note.petugas_id) === String(state.user.id);
+    const mine = can('steril_lain') || String(note.petugas_id) === String(state.user.id);
     return `${title}
       <p class="text-xs text-slate-600">${escapeHtml(sterilSummary(note))}</p>
       <p class="text-xs font-semibold text-nbc-green">Steril: ${escapeHtml(sterilBy(note, v))}, ${escapeHtml(formatTimeId(note.jam))}</p>
@@ -2044,7 +2219,7 @@ function visitsEnabled() {
 }
 
 async function loadVisits({ silent = false } = {}) {
-  if (!state.user || !isConfigured() || !visitsEnabled()) return;
+  if (!state.user || !isConfigured() || !visitsEnabled() || !can('lihat_antrean')) return;
   const seq = ++state.visitSeq;
   try {
     const res = await apiGet({ action: 'list_visits' });
@@ -2290,7 +2465,7 @@ function setJadwalMessage(msg) {
 }
 
 async function loadJadwal({ silent = false } = {}) {
-  if (!state.user || !isConfigured()) return;
+  if (!state.user || !isConfigured() || !can('lihat_booking')) return;
   const seq = ++state.jadwalSeq;
   try {
     const res = await apiGet({ action: 'list_bookings', tanggal: state.jadwalDate });
@@ -2334,7 +2509,7 @@ function renderBookingCard(b, day, withDate = false) {
   const red = 'text-nbc-red hover:bg-red-50';
   const buttons = [];
   const status = (to, label, style) => buttons.push(bookingButton('booking-status', b.id, label, style, to));
-  if (can('antrean')) {
+  if (can('booking')) {
     if (BOOKING_MENUNGGU.includes(b.status)) {
       const started = b.tanggal < day.hariIni || (b.tanggal === day.hariIni && jamMinutes(b.jam) <= jamMinutes(day.jamSekarang));
       if (b.tanggal <= day.hariIni) status('Datang', 'Datang', green);
@@ -2383,7 +2558,7 @@ function renderJadwal() {
     $('jadwal-slots').innerHTML = '<p class="text-xs text-slate-400 text-center py-6">Memuat jadwal...</p>';
     return;
   }
-  const atur = can('antrean');
+  const atur = can('booking');
   const grid = list => `<div class="grid grid-cols-1 md:grid-cols-2 gap-2">${list}</div>`;
   const top = [];
   if (day.terlewat.length) top.push(jadwalBox(`${day.terlewat.length} booking hari sebelumnya belum diperbarui statusnya`, grid(day.terlewat.map(b => renderBookingCard(b, day, true)).join('')), 'border-red-200 bg-red-50'));
@@ -2710,11 +2885,11 @@ const KERJA_STYLE = {
 const SELECT_CLS = 'w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-nbc-green';
 
 function canAturKerja() {
-  return !!state.user && (state.user.role === 'admin' || state.user.role === 'administrator');
+  return can('atur_kerja');
 }
 
 async function loadKerja({ silent = false } = {}) {
-  if (!state.user || !isConfigured()) return;
+  if (!state.user || !isConfigured() || !can('lihat_kerja')) return;
   const seq = ++state.kerjaSeq;
   try {
     const res = await apiGet({ action: 'list_jadwal_kerja', tanggal: state.kerjaDate });
@@ -2761,7 +2936,7 @@ function renderKerja() {
   document.querySelectorAll('[data-jadwal-view]').forEach(b => {
     const on = b.dataset.jadwalView === state.jadwalView;
     b.setAttribute('aria-pressed', String(on));
-    b.className = `px-4 py-2 rounded-lg text-xs font-bold transition ${on ? 'bg-nbc-green text-white' : 'text-slate-600 hover:bg-slate-50'}`;
+    b.className = `px-4 py-2 rounded-lg text-xs font-bold transition ${on ? 'bg-nbc-green text-white' : 'text-slate-600 hover:bg-slate-50'} ${can(b.dataset.hak) ? '' : 'hidden'}`;
   });
   $('kerja-title').textContent = w ? kerjaTitle(w) : 'Jadwal Kerja';
   $('btn-kerja-today').classList.toggle('hidden', !state.kerjaDate);
@@ -3547,16 +3722,20 @@ document.addEventListener('DOMContentLoaded', () => {
   $('btn-add-user').addEventListener('click', () => openUserModal());
   $('form-user').addEventListener('submit', handleUserSubmit);
   $('form-access').addEventListener('submit', handleAccessSubmit);
-  $('access-user').addEventListener('change', () => {
-    state.accessUserId = $('access-user').value;
-    renderAccessForm();
-  });
+  $('form-access').addEventListener('change', handleAccessChange);
+  $('access-nama').addEventListener('input', () => captureAccessDraft());
   $('btn-access-default').addEventListener('click', () => {
-    const u = accessUser();
-    if (u) renderAccessForm(HAK_BAWAAN[u.role] || []);
+    if (!accessLevel()) return;
+    captureAccessDraft([...(HAK_BAWAAN[state.accessLevelId] || [])]);
+    renderAccess();
   });
+  $('btn-level-add').addEventListener('click', openLevelModal);
+  $('form-level').addEventListener('submit', handleLevelSubmit);
+  $('btn-level-delete').addEventListener('click', handleLevelDelete);
+  $('btn-level-add-user').addEventListener('click', handleLevelAddUser);
   $('user-role').addEventListener('change', () => {
-    if (!state.editingUserId) $('user-tampil').checked = $('user-role').value === 'terapis';
+    const l = state.levels.find(x => x.id === $('user-role').value);
+    if (!state.editingUserId) $('user-tampil').checked = !!l && l.kelompok === 'terapis';
   });
 
   const patientSearch = $('rec-patient-search');
@@ -3656,10 +3835,9 @@ document.addEventListener('DOMContentLoaded', () => {
     if (action === 'edit-patient') startEditPatient(id);
     if (action === 'edit-user') openUserModal(id);
     if (action === 'user-access') {
-      state.accessUserId = id;
-      renderAccessUsers();
-      switchTab('hak');
+      if (pickLevel(id)) switchTab('hak');
     }
+    if (action === 'level-pick') pickLevel(id);
     if (action === 'reset-pin') handleResetPin(id);
     if (action === 'toggle-user') handleToggleUser(id);
     if (action === 'new-rm-for-patient') {

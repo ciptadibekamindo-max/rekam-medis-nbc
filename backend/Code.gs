@@ -37,31 +37,62 @@ const USER_HEADERS = [
   'role', 'jenis', 'no_wa', 'tampil_terapis', 'aktif', 'hak_akses'
 ];
 
-// Level akun & hak akses. Daftar ini harus sama dengan app.js (dijaga tests/access.test.js).
-// Administrator selalu punya semua hak dan satu-satunya yang mengelola pengguna.
-const ROLES = ['administrator', 'admin', 'terapis'];
+// Level akun & hak akses. Hak diatur per level (sheet Level); daftar hak ini harus sama dengan
+// app.js (dijaga tests/access.test.js). Administrator selalu punya semua hak dan satu-satunya
+// yang mengelola pengguna & level.
+const LEVEL_BAWAAN = {
+  administrator: { nama: 'Administrator', kelompok: '' },
+  admin: { nama: 'Admin', kelompok: 'admin' },
+  terapis: { nama: 'Terapis', kelompok: 'terapis' }
+};
+// kelompok = bagian di jadwal kerja: 'admin', 'terapis', atau '' (tidak dijadwalkan).
+// Baris admin/terapis baru ada setelah haknya diubah dari isi awal.
+const LEVEL_HEADERS = ['id', 'created_at', 'nama', 'hak', 'kelompok', 'diubah_oleh', 'jam_diubah'];
 const HAK = {
+  lihat_antrean: 'Lihat dashboard dan antrean',
+  antrean: 'Atur antrean (pasien datang, lanjut tahap)',
+  selesai: 'Tekan Selesai',
+  mundur_antrean: 'Kembalikan tahap antrean',
+  hapus_antrean: 'Hapus antrean',
+  steril: 'Isi sterilisasi',
+  steril_lain: 'Perbaiki sterilisasi isian orang lain',
+  lihat_pasien: 'Lihat data pasien',
   pasien: 'Daftar dan edit pasien',
   import_pasien: 'Import pasien dari Excel',
-  antrean: 'Atur antrean',
-  hapus_antrean: 'Hapus antrean',
-  rm_awal: 'RM: data awal',
-  rm_tcm: 'RM: Pemeriksaan TCM',
-  rm_tindakan: 'RM: Tindakan Terapi',
+  lihat_rm: 'Lihat riwayat RM dan cetak',
+  rm_awal: 'Isi data awal RM',
+  rm_tcm: 'Isi Pemeriksaan TCM',
+  rm_tindakan: 'Isi Tindakan Terapi',
   kirim_wa: 'Kirim WhatsApp',
-  hapus_rm: 'Hapus rekam medis'
+  hapus_rm: 'Hapus rekam medis',
+  lihat_booking: 'Lihat booking',
+  booking: 'Atur booking dan libur terapis',
+  lihat_kerja: 'Lihat jadwal kerja',
+  atur_kerja: 'Atur jadwal kerja',
+  atur_klinik: 'Atur jam buka, ruangan, dan libur klinik'
 };
+// Hak yang ikut dibutuhkan (sudah termasuk syarat dari syaratnya)
+const HAK_SYARAT = {
+  antrean: ['lihat_antrean', 'lihat_pasien'], selesai: ['lihat_antrean'], mundur_antrean: ['lihat_antrean'],
+  hapus_antrean: ['lihat_antrean'], steril: ['lihat_antrean'], steril_lain: ['steril', 'lihat_antrean'],
+  pasien: ['lihat_pasien'], import_pasien: ['lihat_pasien'],
+  rm_awal: ['lihat_rm', 'lihat_pasien'], rm_tcm: ['lihat_rm'], rm_tindakan: ['lihat_rm'],
+  kirim_wa: ['lihat_rm'], hapus_rm: ['lihat_rm'],
+  booking: ['lihat_booking', 'lihat_pasien'], atur_kerja: ['lihat_kerja'], atur_klinik: ['lihat_booking']
+};
+// Isi awal level bawaan
 const HAK_BAWAAN = {
-  admin: ['pasien', 'import_pasien', 'antrean', 'hapus_antrean', 'rm_awal', 'kirim_wa', 'hapus_rm'],
-  terapis: ['pasien', 'antrean', 'rm_awal', 'rm_tcm', 'rm_tindakan', 'kirim_wa']
+  admin: ['lihat_antrean', 'antrean', 'hapus_antrean', 'steril', 'lihat_pasien', 'pasien', 'import_pasien',
+    'lihat_rm', 'rm_awal', 'kirim_wa', 'hapus_rm', 'lihat_booking', 'booking', 'lihat_kerja', 'atur_kerja'],
+  terapis: ['lihat_antrean', 'antrean', 'selesai', 'mundur_antrean', 'steril', 'lihat_pasien', 'pasien',
+    'lihat_rm', 'rm_awal', 'rm_tcm', 'rm_tindakan', 'kirim_wa', 'lihat_booking', 'booking', 'lihat_kerja']
 };
-// Tidak bisa dibuka untuk level tersebut
-const HAK_TERKUNCI = { admin: ['rm_tcm', 'rm_tindakan'], terapis: [] };
-// Hak yang wajib dimiliki per aksi POST (RM diperiksa per bagian di handler-nya)
+// Hak yang wajib dimiliki per aksi POST. RM, move_visit, dan set_libur diperiksa di handler-nya.
 const ACTION_HAK = {
   create_patient: 'pasien', update_patient: 'pasien', import_patients: 'import_pasien',
-  create_visit: 'antrean', move_visit: 'antrean', delete_visit: 'hapus_antrean',
-  save_booking: 'antrean', set_booking_status: 'antrean', set_libur: 'antrean',
+  create_visit: 'antrean', delete_visit: 'hapus_antrean', save_steril: 'steril',
+  save_booking: 'booking', set_booking_status: 'booking', save_jadwal: 'atur_klinik',
+  save_pola_kerja: 'atur_kerja', save_hari_kerja: 'atur_kerja',
   create_record: 'rm_awal', delete_record: 'hapus_rm', notify_wa: 'kirim_wa'
 };
 // Kolom RM per bagian; kolom lain termasuk data awal
@@ -69,6 +100,11 @@ const RM_SECTIONS = {
   rm_tcm: ['tcm_wang_lidah', 'tcm_wen_suara', 'tcm_wen_tanya', 'tcm_qie_nadi', 'tcm_diferensiasi_sindrom', 'thibun_mizaj', 'prognosis'],
   rm_tindakan: ['layanan', 'titik_terapi', 'resep_herbal', 'anjuran_edukasi', 'jadwal_kontrol',
     'terapis_tindakan_1', 'terapis_tindakan_2']
+};
+// Hak yang wajib dimiliki per aksi GET
+const GET_HAK = {
+  list_patients: 'lihat_pasien', list_records: 'lihat_rm', list_visits: 'lihat_antrean',
+  list_bookings: 'lihat_booking', list_jadwal_kerja: 'lihat_kerja'
 };
 const SESSION_DAYS = 7;
 
@@ -176,23 +212,44 @@ function listUsersRaw_() {
 // Sebelum ada level Administrator, 'admin' berarti akses penuh. Baris lama itu dikenali
 // dari hak_akses yang kosong; akun Admin baru selalu punya hak_akses berawalan "v1:".
 function storedRole_(u) {
-  if (u.role === 'admin') return String(u.hak_akses || '').trim() ? 'admin' : 'administrator';
-  return u.role === 'administrator' ? 'administrator' : 'terapis';
+  const role = String(u.role || '').trim();
+  if (role === 'admin') return String(u.hak_akses || '').trim() ? 'admin' : 'administrator';
+  return role === 'administrator' || role.indexOf('lv_') === 0 ? role : 'terapis';
 }
 
-function cleanHak_(list, role) {
-  return Object.keys(HAK).filter(h => list.indexOf(h) >= 0 && HAK_TERKUNCI[role].indexOf(h) < 0);
+// Hanya hak yang dikenal, urut sesuai HAK, berikut hak yang menjadi syaratnya
+function cleanHak_(list) {
+  const all = new Set(list);
+  list.forEach(h => (HAK_SYARAT[h] || []).forEach(x => all.add(x)));
+  return Object.keys(HAK).filter(h => all.has(h));
 }
 
-function packHak_(list, role) {
-  return role === 'administrator' ? '' : `v1:${cleanHak_(list, role).join(',')}`;
+function packHak_(list) {
+  return `v1:${cleanHak_(list).join(',')}`;
 }
 
-// Hak yang berlaku untuk pengguna (role sudah dinormalkan)
-function hakOf_(u) {
-  if (u.role === 'administrator') return Object.keys(HAK);
-  const raw = String(u.hak_akses || '').trim();
-  return cleanHak_(raw ? raw.replace(/^v1:/, '').split(',') : HAK_BAWAAN[u.role], u.role);
+// Semua level: tiga bawaan lalu tambahan. Dibaca sekali per permintaan.
+let levelMemo_ = null;
+function levels_() {
+  if (levelMemo_) return levelMemo_;
+  const rows = readSheetIfExists_('Level', LEVEL_HEADERS);
+  const hakOf = r => cleanHak_(String(r.hak || '').replace(/^v1:/, '').split(','));
+  const bawaan = Object.keys(LEVEL_BAWAAN).map(id => {
+    const row = rows.find(r => r.id === id);
+    return {
+      id: id, nama: LEVEL_BAWAAN[id].nama, kelompok: LEVEL_BAWAAN[id].kelompok, bawaan: true,
+      hak: id === 'administrator' ? Object.keys(HAK) : (row ? hakOf(row) : cleanHak_(HAK_BAWAAN[id]))
+    };
+  });
+  levelMemo_ = bawaan.concat(rows.filter(r => String(r.id).indexOf('lv_') === 0).map(r => ({
+    id: String(r.id), nama: String(r.nama || ''), kelompok: String(r.kelompok || ''), bawaan: false, hak: hakOf(r)
+  })));
+  return levelMemo_;
+}
+
+// Level pengguna. Level yang barisnya hilang dari sheet = tanpa hak, bukan hak bawaan.
+function levelOf_(role) {
+  return levels_().find(l => l.id === role) || { id: role, nama: 'Level tidak ditemukan', kelompok: '', bawaan: false, hak: [] };
 }
 
 function hasHak_(user, hak) {
@@ -225,7 +282,8 @@ function publicUser_(u) {
     nama: String(u.nama || ''),
     username: u.username,
     role: u.role,
-    hak: hakOf_(u),
+    level_nama: levelOf_(u.role).nama,
+    hak: levelOf_(u.role).hak,
     jenis: String(u.jenis || ''),
     no_wa: String(u.no_wa || ''),
     tampil_terapis: !!u.tampil_terapis,
@@ -235,7 +293,7 @@ function publicUser_(u) {
 
 // Token lama APP_API_TOKEN (masa peralihan) diperlakukan sebagai admin
 const LEGACY_ADMIN = {
-  id: 'legacy', nama: 'Admin (token lama)', username: '', role: 'administrator', hak: Object.keys(HAK),
+  id: 'legacy', nama: 'Admin (token lama)', username: '', role: 'administrator', level_nama: 'Administrator', hak: Object.keys(HAK),
   jenis: '', no_wa: '', tampil_terapis: false, aktif: true
 };
 
@@ -291,7 +349,7 @@ function authError_() {
 
 // Token lama bersama tidak boleh membuat/mengubah akun: akun yang dibuat lewat
 // token lama akan tetap hidup setelah token itu dihapus.
-const USER_ADMIN_ACTIONS = ['create_user', 'update_user', 'reset_pin'];
+const USER_ADMIN_ACTIONS = ['create_user', 'update_user', 'reset_pin', 'create_level', 'update_level', 'delete_level'];
 
 function legacyForbiddenError_() {
   return jsonResponse_({ ok: false, code: 'FORBIDDEN', error: 'Token lama tidak boleh mengelola pengguna. Masuk dengan akun Administrator.' });
@@ -357,11 +415,60 @@ function countActiveAdmins_(users) {
   return users.filter(u => u.role === 'administrator' && u.aktif).length;
 }
 
+// Kolom hak_akses pengguna kini hanya salinan hak levelnya saat disimpan (penanda akun Admin
+// baru, dan dipakai bila Code.gs versi lama dipasang lagi). Yang berlaku selalu hak level.
+function hakAksesText_(role) {
+  return role === 'administrator' ? '' : packHak_(levelOf_(role).hak);
+}
+
+// ---- Level akun ----
+// Validasi isian level; `id` = level yang sedang diubah. Mengembalikan { error } atau { fields }.
+function checkLevel_(d, id) {
+  const nama = String(d.nama || '').replace(/\s+/g, ' ').trim();
+  if (!nama || nama.length > 40) return { error: 'Nama level wajib diisi, maksimal 40 karakter.' };
+  if (levels_().some(l => l.id !== id && l.nama.toLowerCase() === nama.toLowerCase())) return { error: 'Nama level sudah dipakai.' };
+  const kelompok = String(d.kelompok || '');
+  if (['', 'admin', 'terapis'].indexOf(kelompok) < 0) return { error: 'Kelompok jadwal kerja tidak dikenali.' };
+  const hak = cleanHak_(Array.isArray(d.hak) ? d.hak : []);
+  if (!hak.length) return { error: 'Centang minimal satu hak akses.' };
+  return { fields: { nama: nama, hak: packHak_(hak), kelompok: kelompok } };
+}
+
+function handleSaveLevel_(body, user) {
+  const now = new Date().toISOString();
+  const id = String(body.id || '');
+  const old = id ? levels_().find(l => l.id === id) : null;
+  if (id === 'administrator') return jsonResponse_({ ok: false, error: 'Administrator selalu punya semua hak dan tidak bisa diubah.' });
+  if (body.action === 'update_level' && !old) return jsonResponse_({ ok: false, error: 'Level tidak ditemukan.' });
+  const d = body.data || {};
+  // Nama & kelompok level bawaan tetap
+  const res = checkLevel_(old && old.bawaan ? { nama: old.nama, kelompok: old.kelompok, hak: d.hak } : d, id);
+  if (res.error) return jsonResponse_({ ok: false, error: res.error });
+  const fields = Object.assign(res.fields, { diubah_oleh: user.nama, jam_diubah: now });
+  const newId = old ? id : `lv_${Utilities.getUuid()}`;
+  if (!old || !updateSheetRowById_('Level', LEVEL_HEADERS, id, fields)) {
+    appendObjectsToSheet_('Level', LEVEL_HEADERS, [Object.assign({ id: newId, created_at: now }, fields)], ['nama']);
+  }
+  levelMemo_ = null;
+  return jsonResponse_({ ok: true, data: levelOf_(newId) });
+}
+
+function handleDeleteLevel_(body) {
+  const level = levels_().find(l => l.id === String(body.id || ''));
+  if (!level) return jsonResponse_({ ok: false, error: 'Level tidak ditemukan.' });
+  if (level.bawaan) return jsonResponse_({ ok: false, error: `Level ${level.nama} tidak bisa dihapus.` });
+  const n = listUsersRaw_().filter(u => u.role === level.id).length;
+  if (n) return jsonResponse_({ ok: false, error: `Level ${level.nama} masih punya ${n} anggota. Pindahkan dulu ke level lain.` });
+  deleteSheetRowById_('Level', LEVEL_HEADERS, level.id);
+  levelMemo_ = null;
+  return jsonResponse_({ ok: true });
+}
+
 function handleCreateUser_(body) {
   const d = body.data || {};
   const users = listUsersRaw_();
   const role = d.role || 'terapis';
-  if (ROLES.indexOf(role) < 0) return jsonResponse_({ ok: false, error: 'Level akun tidak dikenali.' });
+  if (!levels_().some(l => l.id === role)) return jsonResponse_({ ok: false, error: 'Level akun tidak dikenali.' });
   const u = {
     id: Utilities.getUuid(),
     created_at: new Date().toISOString(),
@@ -370,9 +477,9 @@ function handleCreateUser_(body) {
     role: role,
     jenis: d.jenis === 'freelance' ? 'freelance' : 'tetap',
     no_wa: normalizePhone_(d.no_wa),
-    tampil_terapis: d.tampil_terapis === undefined ? role === 'terapis' : toBool_(d.tampil_terapis),
+    tampil_terapis: d.tampil_terapis === undefined ? levelOf_(role).kelompok === 'terapis' : toBool_(d.tampil_terapis),
     aktif: true,
-    hak_akses: packHak_(HAK_BAWAAN[role] || [], role)
+    hak_akses: hakAksesText_(role)
   };
   const err = validateUser_(u, users);
   if (err) return jsonResponse_({ ok: false, error: err });
@@ -391,17 +498,17 @@ function handleUpdateUser_(body) {
   const current = users.find(u => String(u.id) === String(body.id));
   if (!current) return jsonResponse_({ ok: false, error: 'Pengguna tidak ditemukan.' });
 
+  // Aplikasi versi lama masih mengirim hak per akun: jangan pura-pura tersimpan
+  if (Array.isArray(d.hak)) return jsonResponse_({ ok: false, error: 'Hak akses kini diatur per level. Muat ulang halaman ini.' });
+
   const merged = Object.assign({}, current);
   if (d.nama !== undefined) merged.nama = String(d.nama).trim();
   if (d.username !== undefined) merged.username = normUsername_(d.username);
   if (d.role !== undefined) {
-    if (ROLES.indexOf(d.role) < 0) return jsonResponse_({ ok: false, error: 'Level akun tidak dikenali.' });
+    if (!levels_().some(l => l.id === d.role)) return jsonResponse_({ ok: false, error: 'Level akun tidak dikenali.' });
     merged.role = d.role;
   }
-  // Hak dikirim dari menu Hak Akses; ganti level tanpa daftar hak → bawaan level baru
-  const hak = Array.isArray(d.hak) ? d.hak
-    : (merged.role !== current.role ? HAK_BAWAAN[merged.role] || [] : hakOf_(current));
-  merged.hak_akses = packHak_(hak, merged.role);
+  merged.hak_akses = hakAksesText_(merged.role);
   if (d.jenis !== undefined) merged.jenis = d.jenis === 'freelance' ? 'freelance' : 'tetap';
   if (d.no_wa !== undefined) merged.no_wa = normalizePhone_(d.no_wa);
   if (d.tampil_terapis !== undefined) merged.tampil_terapis = toBool_(d.tampil_terapis);
@@ -704,8 +811,8 @@ function visitsWithSteril_(tanggal) {
   };
 }
 
-// Simpan / perbaiki catatan sterilisasi satu tindakan. Semua akun boleh mengisi;
-// memperbaiki hanya oleh pengisinya atau Administrator.
+// Simpan / perbaiki catatan sterilisasi satu tindakan. Mengisi butuh hak steril;
+// memperbaiki isian orang lain butuh hak steril_lain.
 function handleSaveSteril_(body, user) {
   const d = body.data || {};
   const jenis = String(body.tindakan || '').trim();
@@ -719,10 +826,10 @@ function handleSaveSteril_(body, user) {
 
   const old = listSteril_().find(s => String(s.visit_id) === String(visit.id) && s.tindakan === jenis);
   if (old) {
-    if (user.role !== 'administrator' && String(old.petugas_id) !== String(user.id)) {
+    if (!hasHak_(user, 'steril_lain') && String(old.petugas_id) !== String(user.id)) {
       return jsonResponse_({
         ok: false, code: 'CONFLICT', data: old,
-        error: `Sterilisasi ${jenis} sudah diisi ${old.petugas}. Hanya pengisinya atau Administrator yang bisa memperbaiki.`
+        error: `Sterilisasi ${jenis} sudah diisi ${old.petugas}. Akun Anda tidak bisa memperbaiki isian orang lain.`
       });
     }
     const fields = Object.assign(isi, { diubah_oleh: user.nama, jam_diubah: now });
@@ -794,20 +901,15 @@ function handleCreateVisit_(body, user) {
 }
 
 function handleMoveVisit_(body, user) {
-  // Terapi hanya boleh dinyatakan selesai oleh yang mengerjakannya
-  if (body.to === 'selesai' && !hasHak_(user, 'rm_tindakan')) {
-    return jsonResponse_({ ok: false, code: 'FORBIDDEN', error: 'Hanya Terapis yang boleh menekan Selesai.' });
-  }
-  const visit = listVisitsRaw_().find(v => String(v.id) === String(body.id));
-  if (!body.id || !visit) return jsonResponse_({ ok: false, error: 'Kunjungan tidak ditemukan.' });
   const from = VISIT_STEPS.indexOf(body.from);
   const to = VISIT_STEPS.indexOf(body.to);
   if (from < 0 || to < 0 || Math.abs(to - from) !== 1) {
     return jsonResponse_({ ok: false, error: 'Status hanya bisa maju atau mundur satu tahap.' });
   }
-  if (to < from && user.role === 'admin') {
-    return jsonResponse_({ ok: false, code: 'FORBIDDEN', error: 'Admin tidak bisa mengembalikan pasien ke tahap sebelumnya. Minta Terapis atau Administrator.' });
-  }
+  const hak = to < from ? 'mundur_antrean' : (body.to === 'selesai' ? 'selesai' : 'antrean');
+  if (!hasHak_(user, hak)) return noHakError_(hak);
+  const visit = listVisitsRaw_().find(v => String(v.id) === String(body.id));
+  if (!body.id || !visit) return jsonResponse_({ ok: false, error: 'Kunjungan tidak ditemukan.' });
   if (visit.status !== body.from) {
     return jsonResponse_({ ok: false, code: 'CONFLICT', error: `Status ${visit.nama_pasien} sudah diubah petugas lain. Daftar dimuat ulang.` });
   }
@@ -1008,12 +1110,12 @@ function jamKosong_(range, kerja) {
 }
 
 function stafKerja_(k) {
-  return k.users.filter(u => u.role === 'admin' || u.role === 'terapis')
-    .sort((a, b) => a.role.localeCompare(b.role) || a.nama.localeCompare(b.nama));
+  return k.users.map(u => Object.assign(u, { kelompok: levelOf_(u.role).kelompok })).filter(u => u.kelompok)
+    .sort((a, b) => a.kelompok.localeCompare(b.kelompok) || a.nama.localeCompare(b.nama));
 }
 
 // Jadwal kerja satu minggu (Senin–Ahad) yang memuat `tanggal`
-function jadwalKerja_(tanggal) {
+function jadwalKerja_(tanggal, user) {
   const today = todayWib_();
   const day = isIsoDate_(String(tanggal || '')) ? tanggal : today;
   const mulai = addDays_(day, -((weekdayOf_(day) + 6) % 7));
@@ -1023,7 +1125,7 @@ function jadwalKerja_(tanggal) {
     const pola = k.pola.filter(p => String(p.user_id) === String(u.id));
     const kini = pola.filter(p => p.berlaku_mulai <= today).pop();
     return {
-      id: u.id, nama: u.nama, role: u.role,
+      id: u.id, nama: u.nama, role: u.kelompok, // 'admin' | 'terapis'
       hari: tanggals.map(t => kerjaStaf_(k, u, t)),
       // Pola yang berlaku hari ini, lalu yang direncanakan
       pola: pola.filter(p => p === kini || p.berlaku_mulai > today).map(p => ({
@@ -1057,7 +1159,8 @@ function jadwalKerja_(tanggal) {
       return { buka: buka, pilihan: pilihanShift_(buka), bawaan: shiftBawaan_(buka) };
     }),
     staf: staf,
-    bentrok: bookingBentrok_(k)
+    // Berisi nama pasien: hanya untuk yang boleh melihat booking
+    bentrok: hasHak_(user, 'lihat_booking') ? bookingBentrok_(k) : []
   };
 }
 
@@ -1317,12 +1420,13 @@ function handleSetBookingStatus_(body, user) {
   return jsonResponse_({ ok: true, data: changeBooking_(b, fields, user, to === 'Terjadwal' ? 'dikembalikan ke Terjadwal' : to) });
 }
 
-// Tandai / batalkan libur. terapis kosong = klinik (khusus Administrator).
+// Tandai / batalkan libur. terapis kosong = klinik (hak atur_klinik).
 function handleSetLibur_(body, user) {
   const tanggal = String(body.tanggal || '');
   const terapis = String(body.terapis || '').trim();
   if (!isIsoDate_(tanggal)) return jsonResponse_({ ok: false, error: 'Tanggal libur tidak valid.' });
-  if (!terapis && user.role !== 'administrator') return forbiddenError_();
+  const hak = terapis ? 'booking' : 'atur_klinik';
+  if (!hasHak_(user, hak)) return noHakError_(hak);
   const same = listLibur_().filter(l => l.tanggal === tanggal && l.terapis === terapis);
   if (!body.libur && terapis) {
     // Izin/sakit/libur yang diisi di Jadwal Kerja ikut dibuka
@@ -1812,6 +1916,7 @@ function getDashboard_() {
 // ---------------- Handler HTTP GET & POST ----------------
 function doGet(e) {
   try {
+    levelMemo_ = null;
     const p = (e && e.parameter) || {};
     const action = p.action || 'ping';
 
@@ -1827,6 +1932,8 @@ function doGet(e) {
     const user = authenticate_(p.token);
     if (!user) return authError_();
 
+    if (GET_HAK[action] && !hasHak_(user, GET_HAK[action])) return noHakError_(GET_HAK[action]);
+
     if (action === 'me') {
       return jsonResponse_({ ok: true, data: user });
     }
@@ -1839,10 +1946,11 @@ function doGet(e) {
     if (action === 'list_users') {
       if (user.role !== 'administrator') return forbiddenError_();
       if (user.id === 'legacy') return legacyForbiddenError_();
-      return jsonResponse_({ ok: true, data: listUsersRaw_().map(publicUser_) });
+      return jsonResponse_({ ok: true, data: listUsersRaw_().map(publicUser_), levels: levels_() });
     }
     if (action === 'dashboard') {
-      return jsonResponse_({ ok: true, data: getDashboard_() });
+      // dbMode dipakai semua menu; angka ringkasannya hanya untuk yang berhak
+      return jsonResponse_({ ok: true, data: hasHak_(user, 'lihat_antrean') ? getDashboard_() : { dbMode: getDbMode_() } });
     }
     if (action === 'list_patients') {
       return jsonResponse_({ ok: true, data: listPatients_(p.q || '') });
@@ -1861,7 +1969,7 @@ function doGet(e) {
     }
     if (action === 'list_jadwal_kerja') {
       if (getDbMode_() !== 'sheets') return visitsOnlySheetsError_();
-      return jsonResponse_({ ok: true, data: jadwalKerja_(p.tanggal || '') });
+      return jsonResponse_({ ok: true, data: jadwalKerja_(p.tanggal || '', user) });
     }
 
     return jsonResponse_({ ok: false, error: `Action GET tidak dikenali: ${action}` });
@@ -1873,6 +1981,7 @@ function doGet(e) {
 function doPost(e) {
   const lock = LockService.getScriptLock();
   try {
+    levelMemo_ = null;
     lock.waitLock(15000);
     const body = JSON.parse((e && e.postData && e.postData.contents) || '{}');
 
@@ -1888,13 +1997,13 @@ function doPost(e) {
     }
 
     if (USER_ADMIN_ACTIONS.indexOf(action) >= 0 && user.role !== 'administrator') return forbiddenError_();
-    // Tombol Selesai tidak butuh hak antrean; hak rm_tindakan diperiksa di handleMoveVisit_
-    const isFinish = action === 'move_visit' && body.to === 'selesai';
-    if (ACTION_HAK[action] && !isFinish && !hasHak_(user, ACTION_HAK[action])) return noHakError_(ACTION_HAK[action]);
+    if (ACTION_HAK[action] && !hasHak_(user, ACTION_HAK[action])) return noHakError_(ACTION_HAK[action]);
     if (USER_ADMIN_ACTIONS.indexOf(action) >= 0 && user.id === 'legacy') return legacyForbiddenError_();
     if (action === 'create_user') return handleCreateUser_(body);
     if (action === 'update_user') return handleUpdateUser_(body);
     if (action === 'reset_pin') return handleResetPin_(body);
+    if (action === 'create_level' || action === 'update_level') return handleSaveLevel_(body, user);
+    if (action === 'delete_level') return handleDeleteLevel_(body);
     if (action === 'import_patients') return handleImportPatients_(body);
 
     const mode = getDbMode_();
@@ -1913,14 +2022,11 @@ function doPost(e) {
       if (action === 'save_booking') return handleSaveBooking_(body, user);
       if (action === 'set_booking_status') return handleSetBookingStatus_(body, user);
       if (action === 'set_libur') return handleSetLibur_(body, user);
-      return user.role === 'administrator' ? handleSaveJadwal_(body) : forbiddenError_();
+      return handleSaveJadwal_(body);
     }
 
     if (action === 'save_pola_kerja' || action === 'save_hari_kerja') {
       if (mode !== 'sheets') return visitsOnlySheetsError_();
-      if (user.role !== 'admin' && user.role !== 'administrator') {
-        return jsonResponse_({ ok: false, code: 'FORBIDDEN', error: 'Hanya Admin yang boleh mengatur jadwal kerja.' });
-      }
       return action === 'save_pola_kerja' ? handleSavePolaKerja_(body, user) : handleSaveHariKerja_(body, user);
     }
 

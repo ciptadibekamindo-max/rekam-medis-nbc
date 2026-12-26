@@ -113,19 +113,19 @@
       </div>
     </div>
     <nav aria-label="Menu utama" class="fixed bottom-0 inset-x-0 z-30 h-16 px-1 py-1.5 bg-white border-t border-slate-200 grid grid-flow-col auto-cols-[minmax(3.6rem,1fr)] overflow-x-auto overflow-y-hidden [scrollbar-width:none] whitespace-nowrap gap-1 md:static md:h-auto md:flex-1 md:overflow-x-hidden md:overflow-y-auto md:border-t-0 md:p-3 md:flex md:flex-col">
-      <button type="button" data-tab="dashboard" title="Dashboard" class="tab-btn tab-active flex flex-col md:flex-row items-center justify-center md:justify-start gap-0.5 md:gap-3 px-1 md:px-3 py-1.5 md:py-2.5 rounded-lg text-[11px] leading-tight md:text-sm font-semibold text-slate-600 hover:bg-slate-100 transition">
+      <button type="button" data-tab="dashboard" data-hak="lihat_antrean" title="Dashboard" class="tab-btn tab-active flex flex-col md:flex-row items-center justify-center md:justify-start gap-0.5 md:gap-3 px-1 md:px-3 py-1.5 md:py-2.5 rounded-lg text-[11px] leading-tight md:text-sm font-semibold text-slate-600 hover:bg-slate-100 transition">
         <svg class="h-5 w-5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4h7v7H4zM13 4h7v4h-7zM13 11h7v9h-7zM4 14h7v6H4z"/></svg><span class="nav-label">Dashboard</span>
       </button>
       <button type="button" data-tab="input" data-hak="rm_awal" title="Input RM" class="tab-btn flex flex-col md:flex-row items-center justify-center md:justify-start gap-0.5 md:gap-3 px-1 md:px-3 py-1.5 md:py-2.5 rounded-lg text-[11px] leading-tight md:text-sm font-semibold text-slate-600 hover:bg-slate-100 transition">
         <svg class="h-5 w-5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span class="nav-label">Input RM</span>
       </button>
-      <button type="button" data-tab="jadwal" title="Jadwal" class="tab-btn flex flex-col md:flex-row items-center justify-center md:justify-start gap-0.5 md:gap-3 px-1 md:px-3 py-1.5 md:py-2.5 rounded-lg text-[11px] leading-tight md:text-sm font-semibold text-slate-600 hover:bg-slate-100 transition">
+      <button type="button" data-tab="jadwal" data-hak="lihat_booking|lihat_kerja" title="Jadwal" class="tab-btn flex flex-col md:flex-row items-center justify-center md:justify-start gap-0.5 md:gap-3 px-1 md:px-3 py-1.5 md:py-2.5 rounded-lg text-[11px] leading-tight md:text-sm font-semibold text-slate-600 hover:bg-slate-100 transition">
         <svg class="h-5 w-5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 5h14v15H5zM5 10h14M9 3v4M15 3v4M9 14h2M13 14h2"/></svg><span class="nav-label">Jadwal</span>
       </button>
-      <button type="button" data-tab="riwayat" title="Riwayat" class="tab-btn flex flex-col md:flex-row items-center justify-center md:justify-start gap-0.5 md:gap-3 px-1 md:px-3 py-1.5 md:py-2.5 rounded-lg text-[11px] leading-tight md:text-sm font-semibold text-slate-600 hover:bg-slate-100 transition">
+      <button type="button" data-tab="riwayat" data-hak="lihat_rm" title="Riwayat" class="tab-btn flex flex-col md:flex-row items-center justify-center md:justify-start gap-0.5 md:gap-3 px-1 md:px-3 py-1.5 md:py-2.5 rounded-lg text-[11px] leading-tight md:text-sm font-semibold text-slate-600 hover:bg-slate-100 transition">
         <svg class="h-5 w-5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h9l4 4v14H6zM14 3v5h5M9 13h7M9 17h5"/></svg><span class="nav-label">Riwayat</span>
       </button>
-      <button type="button" data-tab="pasien" title="Pasien" class="tab-btn flex flex-col md:flex-row items-center justify-center md:justify-start gap-0.5 md:gap-3 px-1 md:px-3 py-1.5 md:py-2.5 rounded-lg text-[11px] leading-tight md:text-sm font-semibold text-slate-600 hover:bg-slate-100 transition">
+      <button type="button" data-tab="pasien" data-hak="lihat_pasien" title="Pasien" class="tab-btn flex flex-col md:flex-row items-center justify-center md:justify-start gap-0.5 md:gap-3 px-1 md:px-3 py-1.5 md:py-2.5 rounded-lg text-[11px] leading-tight md:text-sm font-semibold text-slate-600 hover:bg-slate-100 transition">
         <svg class="h-5 w-5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-6 8-6s8 2 8 6"/></svg><span class="nav-label">Pasien</span>
       </button>
       <button type="button" data-tab="pengguna" title="Pengguna" class="tab-btn admin-only hidden flex flex-col md:flex-row items-center justify-center md:justify-start gap-0.5 md:gap-3 px-1 md:px-3 py-1.5 md:py-2.5 rounded-lg text-[11px] leading-tight md:text-sm font-semibold text-slate-600 hover:bg-slate-100 transition">
@@ -236,7 +236,7 @@
         </div>
       </div>
 
-      <div class="bg-white rounded-xl border border-slate-200 overflow-hidden">
+      <div data-hak="lihat_rm" class="bg-white rounded-xl border border-slate-200 overflow-hidden">
         <div class="px-4 py-3 border-b border-slate-200 flex items-center justify-between">
           <h2 class="font-bold text-slate-900 text-sm">5 Kunjungan Terakhir</h2>
           <button type="button" data-tab-jump="riwayat" class="text-xs font-semibold text-nbc-green hover:underline">Lihat semua</button>
@@ -520,8 +520,8 @@
     <!-- TAB: PASIEN -->
     <section id="tab-jadwal" class="tab-panel hidden space-y-4">
       <div class="inline-flex gap-1 bg-white rounded-xl border border-slate-200 p-1">
-        <button type="button" data-jadwal-view="booking" aria-pressed="true">Booking</button>
-        <button type="button" data-jadwal-view="kerja" aria-pressed="false">Jadwal Kerja</button>
+        <button type="button" data-jadwal-view="booking" data-hak="lihat_booking" aria-pressed="true">Booking</button>
+        <button type="button" data-jadwal-view="kerja" data-hak="lihat_kerja" aria-pressed="false">Jadwal Kerja</button>
       </div>
       <p id="jadwal-message" class="hidden rounded-xl border border-red-200 bg-red-50 px-4 py-2 text-xs text-nbc-red"></p>
       <div id="jadwal-booking-view" class="space-y-4">
@@ -532,8 +532,8 @@
           <input type="date" id="jadwal-date" aria-label="Tanggal jadwal" class="rounded-lg border border-slate-300 px-2 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-nbc-green">
           <button type="button" id="btn-jadwal-next" aria-label="Hari berikutnya" title="Hari berikutnya" class="px-3 py-2 rounded-lg border border-slate-300 text-xs font-semibold hover:bg-slate-50 transition">&gt;</button>
           <button type="button" id="btn-jadwal-today" class="hidden px-3 py-2 rounded-lg border border-nbc-green text-nbc-green text-xs font-semibold hover:bg-green-50 transition">Hari ini</button>
-          <button type="button" id="btn-jadwal-settings" class="admin-only hidden px-3 py-2 rounded-lg border border-slate-300 text-xs font-semibold hover:bg-slate-50 transition">Pengaturan Jadwal</button>
-          <button type="button" id="btn-booking-new" data-hak="antrean" class="px-3.5 py-2 rounded-lg bg-nbc-green text-white text-xs font-bold hover:bg-nbc-dark transition">+ Booking</button>
+          <button type="button" id="btn-jadwal-settings" data-hak="atur_klinik" class="hidden px-3 py-2 rounded-lg border border-slate-300 text-xs font-semibold hover:bg-slate-50 transition">Pengaturan Jadwal</button>
+          <button type="button" id="btn-booking-new" data-hak="booking" class="px-3.5 py-2 rounded-lg bg-nbc-green text-white text-xs font-bold hover:bg-nbc-dark transition">+ Booking</button>
         </div>
       </div>
       <div id="jadwal-top" class="space-y-3"></div>
@@ -582,23 +582,46 @@
     </section>
 
     <!-- TAB: HAK AKSES (khusus Administrator) -->
-    <section id="tab-hak" class="tab-panel hidden space-y-4">
-      <form id="form-access" class="bg-white rounded-xl border border-slate-200 p-4 sm:p-5 space-y-4 max-w-2xl">
-        <div>
-          <h2 class="font-bold text-slate-900">Hak Akses Pengguna</h2>
-          <p class="text-xs text-slate-500">Atur apa saja yang boleh dilakukan setiap akun.</p>
+    <section id="tab-hak" class="tab-panel hidden">
+      <div class="grid grid-cols-1 lg:grid-cols-[16rem_1fr] gap-4 items-start">
+        <div class="bg-white rounded-xl border border-slate-200 p-3 space-y-2">
+          <h2 class="font-bold text-slate-900 px-1">Level</h2>
+          <div id="level-list" class="space-y-1"></div>
+          <button id="btn-level-add" type="button" class="w-full px-3 py-2 rounded-lg border border-nbc-green text-nbc-green text-xs font-bold hover:bg-green-50">+ Tambah level</button>
         </div>
-        <div>
-          <label for="access-user" class="block text-xs font-semibold text-slate-700 mb-1">Pilih Akun</label>
-          <select id="access-user" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-nbc-green"></select>
+        <div class="space-y-4 min-w-0">
+          <div id="level-members-box" class="hidden bg-white rounded-xl border border-slate-200 p-4 sm:p-5 space-y-3">
+            <h2 class="font-bold text-slate-900">Anggota</h2>
+            <div id="level-members" class="flex flex-wrap gap-2"></div>
+            <div class="flex flex-wrap gap-2">
+              <select id="level-add-user" aria-label="User yang dimasukkan ke level ini" class="flex-1 min-w-[12rem] rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-nbc-green"></select>
+              <button id="btn-level-add-user" type="button" class="px-4 py-2 rounded-lg border border-nbc-green text-nbc-green text-xs font-bold hover:bg-green-50 disabled:opacity-60">Masukkan user</button>
+            </div>
+          </div>
+          <form id="form-access" class="hidden bg-white rounded-xl border border-slate-200 p-4 sm:p-5 space-y-4">
+            <div>
+              <h2 id="access-title" class="font-bold text-slate-900"></h2>
+              <p id="access-note" class="text-xs text-slate-600"></p>
+            </div>
+            <div id="access-custom" class="hidden grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div><label for="access-nama" class="block text-xs font-semibold text-slate-700 mb-1">Nama level</label><input type="text" id="access-nama" maxlength="40" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-nbc-green"></div>
+              <div><label for="access-kelompok" class="block text-xs font-semibold text-slate-700 mb-1">Jadwal kerja</label><select id="access-kelompok" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-nbc-green"><option value="">Tidak dijadwalkan</option><option value="admin">Kelompok Admin</option><option value="terapis">Kelompok Terapis</option></select></div>
+            </div>
+            <div id="access-list" class="space-y-4"></div>
+            <div id="access-actions" class="flex flex-wrap items-center justify-end gap-2 pt-3 border-t border-slate-100">
+              <span id="access-unsaved" class="hidden mr-auto text-xs font-semibold text-amber-800">Belum disimpan</span>
+              <button id="btn-level-delete" type="button" class="hidden px-4 py-2 rounded-lg border border-red-200 text-nbc-red text-xs font-semibold hover:bg-red-50 disabled:opacity-60">Hapus level</button>
+              <button id="btn-access-default" type="button" class="px-4 py-2 rounded-lg border border-slate-300 text-slate-700 text-xs font-semibold hover:bg-slate-50">Kembalikan ke Bawaan</button>
+              <button id="btn-access-save" type="submit" class="px-5 py-2 rounded-lg bg-nbc-green hover:bg-nbc-dark disabled:opacity-60 text-white text-xs font-bold">Simpan Hak Akses</button>
+            </div>
+          </form>
         </div>
-        <p id="access-note" class="text-xs text-slate-600">Memuat daftar pengguna...</p>
-        <div id="access-list" class="grid grid-cols-1 sm:grid-cols-2 gap-2"></div>
-        <div class="flex flex-wrap justify-end gap-2 pt-3 border-t border-slate-100">
-          <button id="btn-access-default" type="button" class="px-4 py-2 rounded-lg border border-slate-300 text-slate-700 text-xs font-semibold hover:bg-slate-50 disabled:opacity-60">Kembalikan ke Bawaan</button>
-          <button id="btn-access-save" type="submit" class="px-5 py-2 rounded-lg bg-nbc-green hover:bg-nbc-dark disabled:opacity-60 text-white text-xs font-bold">Simpan Hak Akses</button>
-        </div>
-      </form>
+      </div>
+    </section>
+
+    <!-- Akun tanpa satu pun menu -->
+    <section id="tab-kosong" class="tab-panel hidden">
+      <p class="bg-white rounded-xl border border-slate-200 p-6 text-center text-sm text-slate-600">Belum ada menu yang bisa dibuka akun ini. Tekan Refresh, atau minta Administrator mengatur hak akses level Anda.</p>
     </section>
 
   </main>
@@ -708,7 +731,7 @@
     </div>
   </div>
 
-  <!-- MODAL: PENGATURAN JADWAL (Administrator) -->
+  <!-- MODAL: PENGATURAN JADWAL -->
   <div id="modal-jadwal" class="fixed inset-0 z-40 hidden bg-slate-900/50 p-4 items-center justify-center no-print">
     <div class="bg-white rounded-2xl shadow-xl max-w-md w-full overflow-hidden">
       <div class="px-5 py-3.5 bg-nbc-green text-white flex items-center justify-between">
@@ -732,6 +755,22 @@
           </div>
         </div>
       </div>
+    </div>
+  </div>
+
+  <!-- MODAL: LEVEL BARU -->
+  <div id="modal-level" class="fixed inset-0 z-40 hidden bg-slate-900/50 p-4 items-center justify-center no-print">
+    <div class="bg-white rounded-2xl shadow-xl max-w-md w-full overflow-hidden">
+      <div class="px-5 py-3.5 bg-nbc-green text-white flex items-center justify-between">
+        <h3 class="font-bold text-sm sm:text-base">Tambah Level</h3>
+        <button type="button" data-close-modal="modal-level" class="text-white/80 hover:text-white text-xl leading-none">&times;</button>
+      </div>
+      <form id="form-level" class="p-5 space-y-3">
+        <div><label for="level-nama" class="block text-xs font-semibold text-slate-700 mb-1">Nama level *</label><input type="text" id="level-nama" required maxlength="40" placeholder="mis. Kasir" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-nbc-green"></div>
+        <div><label for="level-salin" class="block text-xs font-semibold text-slate-700 mb-1">Salin hak akses dari</label><select id="level-salin" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-nbc-green"></select></div>
+        <div><label for="level-kelompok" class="block text-xs font-semibold text-slate-700 mb-1">Jadwal kerja</label><select id="level-kelompok" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-nbc-green"><option value="">Tidak dijadwalkan</option><option value="admin">Kelompok Admin</option><option value="terapis">Kelompok Terapis</option></select></div>
+        <div class="flex justify-end pt-2 border-t border-slate-100"><button type="submit" id="btn-level-save" class="px-5 py-2 rounded-lg bg-nbc-green hover:bg-nbc-dark disabled:opacity-60 text-white text-xs font-bold">Simpan</button></div>
+      </form>
     </div>
   </div>
 
@@ -819,11 +858,8 @@
           <div>
             <label for="user-role" class="block text-xs font-semibold text-slate-700 mb-1">Level Akun</label>
             <select id="user-role" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-nbc-green">
-              <option value="terapis">Terapis</option>
-              <option value="admin">Admin</option>
-              <option value="administrator">Administrator</option>
             </select>
-            <p class="mt-1 text-[11px] text-slate-500">Ganti level mengembalikan hak akses ke bawaan level itu.</p>
+            <p class="mt-1 text-[11px] text-slate-500">Hak akses mengikuti levelnya.</p>
           </div>
           <div>
             <label for="user-jenis" class="block text-xs font-semibold text-slate-700 mb-1">Jenis</label>
@@ -943,6 +979,6 @@
   <!-- Toast -->
   <div id="toast" class="fixed top-16 right-4 z-50 hidden max-w-sm rounded-xl px-4 py-3 text-xs sm:text-sm font-semibold shadow-lg text-white no-print"></div>
 
-  <script src="./app.js?v=75861ba1"></script>
+  <script src="./app.js?v=9bc3f4d3"></script>
 </body>
 </html>

@@ -200,10 +200,10 @@ test('belum ada jam: dari RM terbaru (sesi & kontrol), hilang setelah dibooking'
   assert.deepEqual(day(SENIN).belumJam.map(x => x.nama_pasien), ['Ahmad']);
 });
 
-test('tanpa hak antrean hanya bisa melihat; nama pasien ikut diperbarui', () => {
+test('tanpa hak atur booking hanya bisa melihat; nama pasien ikut diperbarui', () => {
   const { gas, own, p, book, day } = setup();
   book(0, SENIN, '09:00');
-  gas.post({ action: 'update_user', token: own, id: 'u2', data: { hak: ['rm_tindakan'] } });
+  gas.post({ action: 'update_level', token: own, id: 'terapis', data: { hak: ['lihat_booking'] } });
   const budi = login(gas, 'budi', '222222').data.token;
   assert.equal(gas.get({ action: 'list_bookings', token: budi, tanggal: SENIN }).data.bookings.length, 1);
   assert.equal(gas.post({ action: 'save_booking', token: budi, data: {} }).code, 'FORBIDDEN');

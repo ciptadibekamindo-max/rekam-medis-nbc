@@ -1,4 +1,4 @@
-// Level akun (Administrator/Admin/Terapis) & hak akses per akun
+// Level akun & hak akses per level
 process.env.TZ = 'Asia/Jakarta';
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -25,16 +25,24 @@ function setup() {
   return { gas, own, adm: login(gas, 'depan', '333333').data.token, admId: c.data.id, ter: login(gas, 'ani', '111111').data.token };
 }
 const rows = (gas, name) => gas.sheet(name).slice(1).map(r => rowObj(gas.sheet(name)[0], r));
-const setHak = (s, id, hak) => s.gas.post({ action: 'update_user', token: s.own, id, data: { hak } });
+// Hak level diganti; mengembalikan jawaban update_level
+const setHak = (s, id, hak, extra = {}) => s.gas.post({ action: 'update_level', token: s.own, id, data: { hak, ...extra } });
+const addLevel = (s, data) => s.gas.post({ action: 'create_level', token: s.own, data });
+const moveTo = (s, id, role) => s.gas.post({ action: 'update_user', token: s.own, id, data: { role } });
+const HAK_ADMIN = ['antrean', 'atur_kerja', 'booking', 'hapus_antrean', 'hapus_rm', 'import_pasien', 'kirim_wa', 'lihat_antrean', 'lihat_booking',
+  'lihat_kerja', 'lihat_pasien', 'lihat_rm', 'pasien', 'rm_awal', 'steril'];
+const HAK_TERAPIS = ['antrean', 'booking', 'kirim_wa', 'lihat_antrean', 'lihat_booking', 'lihat_kerja', 'lihat_pasien', 'lihat_rm',
+  'mundur_antrean', 'pasien', 'rm_awal', 'rm_tcm', 'rm_tindakan', 'selesai', 'steril'];
 
 test('admin lama menjadi Administrator; akun Admin baru tetap Admin; terapis lama dapat hak bawaan', () => {
   const s = setup();
   const me = (t) => s.gas.get({ action: 'me', token: t }).data;
   assert.equal(me(s.own).role, 'administrator');
-  assert.equal(me(s.own).hak.length, 9);
+  assert.equal(me(s.own).hak.length, 21);
   assert.equal(me(s.adm).role, 'admin');
-  assert.deepEqual([...me(s.adm).hak].sort(), ['antrean', 'hapus_antrean', 'hapus_rm', 'import_pasien', 'kirim_wa', 'pasien', 'rm_awal']);
-  assert.deepEqual([...me(s.ter).hak].sort(), ['antrean', 'kirim_wa', 'pasien', 'rm_awal', 'rm_tcm', 'rm_tindakan']);
+  assert.deepEqual([...me(s.adm).hak].sort(), HAK_ADMIN);
+  assert.deepEqual([...me(s.ter).hak].sort(), HAK_TERAPIS);
+  assert.deepEqual([me(s.own), me(s.adm), me(s.ter)].map(u => u.level_nama), ['Administrator', 'Admin', 'Terapis']);
 });
 
 test('hanya Administrator yang mengelola pengguna; Admin tidak bisa menaikkan levelnya sendiri', () => {
@@ -43,6 +51,9 @@ test('hanya Administrator yang mengelola pengguna; Admin tidak bisa menaikkan le
     assert.equal(s.gas.get({ action: 'list_users', token: t }).code, 'FORBIDDEN');
     assert.equal(s.gas.post({ action: 'update_user', token: t, id: s.admId, data: { role: 'administrator' } }).code, 'FORBIDDEN');
     assert.equal(s.gas.post({ action: 'reset_pin', token: t, id: 'u-own', pin: '999999' }).code, 'FORBIDDEN');
+    for (const action of ['create_level', 'update_level', 'delete_level']) {
+      assert.equal(s.gas.post({ action, token: t, id: 'admin', data: { nama: 'X', hak: ['pasien'] } }).code, 'FORBIDDEN');
+    }
   }
 });
 
@@ -63,10 +74,10 @@ test('Admin mengedit RM: isian Terapis tidak berubah', () => {
   assert.deepEqual([r.keluhan_utama, r.tcm_wang_lidah, r.layanan, r.prognosis], ['baru', 'merah', 'Gurah', 'Baik']);
 });
 
-test('hak per akun: dicabut langsung berlaku di server', () => {
+test('hak level: dicabut langsung berlaku di server untuk anggotanya', () => {
   const s = setup();
   const P = (body) => s.gas.post({ token: s.ter, ...body });
-  assert.equal(setHak(s, 'u-ter', ['rm_tcm']).ok, true);
+  assert.equal(setHak(s, 'terapis', ['rm_tcm']).ok, true);
   assert.equal(P({ action: 'create_patient', data: PATIENT }).code, 'FORBIDDEN');
   assert.equal(P({ action: 'update_patient', id: 'x', data: PATIENT }).code, 'FORBIDDEN');
   assert.equal(P({ action: 'create_visit', patient_id: 'p1' }).code, 'FORBIDDEN');
@@ -81,27 +92,96 @@ test('hak per akun: dicabut langsung berlaku di server', () => {
   assert.equal(P({ action: 'update_record', id, data: { tcm_wang_lidah: 'pucat', keluhan_utama: '', layanan: 'x' } }).ok, true);
   const r = rows(s.gas, 'RekamMedis')[0];
   assert.deepEqual([r.tcm_wang_lidah, r.keluhan_utama, r.layanan, r.nama_pasien], ['pucat', 'Pegal', 'Gurah', 'Siti']);
-  assert.equal(setHak(s, 'u-ter', []).ok, true);
+  assert.equal(setHak(s, 'terapis', ['lihat_rm']).ok, true);
   assert.equal(P({ action: 'update_record', id, data: REC }).code, 'FORBIDDEN');
 });
 
-test('hak bisa ditambah (Terapis hapus RM); hak terkunci untuk Admin tidak bisa dibuka', () => {
+test('hak bisa ditambah termasuk TCM & Tindakan untuk Admin; syaratnya ikut tercentang; tidak boleh kosong', () => {
   const s = setup();
-  assert.deepEqual(setHak(s, 'u-ter', ['hapus_rm', 'ngawur']).data.hak, ['hapus_rm']);
+  assert.deepEqual(setHak(s, 'terapis', ['hapus_rm', 'ngawur']).data.hak, ['lihat_rm', 'hapus_rm']);
   assert.equal(s.gas.post({ action: 'delete_record', token: s.ter, id: 'x' }).ok, true);
-  assert.deepEqual(setHak(s, s.admId, ['pasien', 'rm_tcm', 'rm_tindakan']).data.hak, ['pasien']);
-  assert.deepEqual(setHak(s, s.admId, []).data.hak, []);
-  assert.equal(s.gas.get({ action: 'me', token: s.adm }).data.role, 'admin'); // hak kosong ≠ Administrator
+  assert.equal(setHak(s, 'admin', ['rm_awal', 'rm_tcm', 'rm_tindakan']).ok, true);
+  s.gas.post({ action: 'create_record', token: s.adm, data: REC });
+  assert.equal(rows(s.gas, 'RekamMedis')[0].tcm_wang_lidah, 'merah');
+  assert.match(setHak(s, 'admin', []).error, /minimal satu/);
+  assert.equal(s.gas.get({ action: 'me', token: s.adm }).data.role, 'admin');
 });
 
-test('ganti level mengembalikan hak ke bawaan; edit nama tidak mengubah hak', () => {
+test('Administrator tidak bisa diubah; nama & kelompok level bawaan tetap; level bawaan tidak bisa dihapus', () => {
   const s = setup();
-  const upd = (id, data) => s.gas.post({ action: 'update_user', token: s.own, id, data });
-  setHak(s, 'u-ter', ['rm_tcm']);
-  assert.deepEqual(upd('u-ter', { nama: 'Ani B', role: 'terapis' }).data.hak, ['rm_tcm']);
-  assert.ok(!upd('u-ter', { role: 'admin' }).data.hak.includes('rm_tcm'));
-  assert.equal(upd('u-ter', { role: 'raja' }).ok, false);
-  assert.equal(upd('u-ter', { role: 'administrator' }).data.hak.length, 9);
+  assert.equal(setHak(s, 'administrator', ['pasien']).ok, false);
+  const r = setHak(s, 'admin', ['pasien'], { nama: 'Diganti', kelompok: '' }).data;
+  assert.deepEqual([r.nama, r.kelompok], ['Admin', 'admin']);
+  setHak(s, 'admin', ['lihat_rm']);
+  assert.equal(rows(s.gas, 'Level').length, 1);
+  for (const id of ['administrator', 'admin', 'terapis']) assert.match(s.gas.post({ action: 'delete_level', token: s.own, id }).error, /tidak bisa dihapus/);
+});
+
+test('level tambahan: dibuat, dipakai, diganti nama, dihapus bila tanpa anggota', () => {
+  const s = setup();
+  const lv = addLevel(s, { nama: ' Kasir ', kelompok: '', hak: ['lihat_antrean'] }).data;
+  assert.deepEqual([lv.nama, lv.kelompok, lv.hak, lv.bawaan], ['Kasir', '', ['lihat_antrean'], false]);
+  assert.match(addLevel(s, { nama: 'kasir', hak: ['pasien'] }).error, /sudah dipakai/);
+  assert.match(addLevel(s, { nama: 'ADMIN', hak: ['pasien'] }).error, /sudah dipakai/);
+  assert.match(addLevel(s, { nama: '', hak: ['pasien'] }).error, /wajib diisi/);
+  assert.match(addLevel(s, { nama: 'X', hak: [] }).error, /minimal satu/);
+  assert.equal(addLevel(s, { nama: 'X', hak: ['pasien'], kelompok: 'raja' }).ok, false);
+  assert.equal(moveTo(s, 'u-ter', lv.id).data.level_nama, 'Kasir');
+  // Hanya antrean yang bisa dilihat; RM, pasien, dan jadwal tertutup di server
+  const G = action => s.gas.get({ action, token: s.ter });
+  assert.equal(G('list_visits').ok, true);
+  for (const x of ['list_records', 'list_patients', 'list_bookings', 'list_jadwal_kerja', 'list_users']) assert.equal(G(x).code, 'FORBIDDEN', x);
+  assert.equal(s.gas.post({ action: 'save_steril', token: s.ter }).code, 'FORBIDDEN');
+  assert.match(s.gas.post({ action: 'delete_level', token: s.own, id: lv.id }).error, /1 anggota/);
+  assert.equal(setHak(s, lv.id, ['lihat_kerja'], { nama: 'Kasir Depan', kelompok: 'admin' }).data.nama, 'Kasir Depan');
+  assert.deepEqual(s.gas.get({ action: 'dashboard', token: s.ter }).data, { dbMode: 'sheets' });
+  // Kelompok menentukan bagian di jadwal kerja
+  const w = G('list_jadwal_kerja').data;
+  assert.deepEqual(w.staf.map(x => [x.nama, x.role]), [['Admin Depan', 'admin'], ['Ani Terapis', 'admin']]);
+  moveTo(s, 'u-ter', 'terapis');
+  assert.equal(s.gas.post({ action: 'delete_level', token: s.own, id: lv.id }).ok, true);
+  assert.equal(moveTo(s, 'u-ter', lv.id).ok, false);
+  assert.deepEqual(s.gas.get({ action: 'list_users', token: s.own }).levels.map(l => l.nama), ['Administrator', 'Admin', 'Terapis']);
+});
+
+test('level yang barisnya hilang dari sheet = tanpa hak', () => {
+  const s = setup();
+  const lv = addLevel(s, { nama: 'Kasir', hak: ['lihat_rm'] }).data;
+  moveTo(s, 'u-ter', lv.id);
+  s.gas.sheet('Level').splice(1);
+  assert.deepEqual(s.gas.get({ action: 'me', token: s.ter }).data.hak, []);
+  assert.equal(s.gas.get({ action: 'list_records', token: s.ter }).code, 'FORBIDDEN');
+});
+
+test('ganti level mengikuti hak level barunya; hak khusus per akun yang lama tidak berlaku; hak per akun ditolak', () => {
+  const s = setup();
+  const sheet = s.gas.sheet('Pengguna');
+  const col = sheet[0].indexOf('hak_akses');
+  sheet.find(r => r[0] === s.admId)[col] = 'v1:pasien';
+  assert.equal(s.gas.get({ action: 'me', token: s.adm }).data.hak.length, 15);
+  assert.match(s.gas.post({ action: 'update_user', token: s.own, id: 'u-ter', data: { hak: ['pasien'] } }).error, /per level/);
+  assert.deepEqual([...moveTo(s, 'u-ter', 'admin').data.hak].sort(), HAK_ADMIN);
+  assert.equal(moveTo(s, 'u-ter', 'raja').ok, false);
+  assert.equal(moveTo(s, 'u-ter', 'administrator').data.hak.length, 21);
+});
+
+test('jadwal: atur booking, jam klinik, dan jadwal kerja mengikuti hak; nama pasien bentrok hanya untuk yang boleh melihat booking', () => {
+  const s = setup();
+  const P = (token, body) => s.gas.post({ token, ...body });
+  const libur = terapis => ({ action: 'set_libur', tanggal: '2030-01-07', terapis, libur: true });
+  assert.equal(P(s.adm, libur('')).code, 'FORBIDDEN');
+  setHak(s, 'admin', ['atur_klinik']);
+  assert.equal(P(s.adm, libur('')).ok, true);
+  assert.equal(P(s.adm, libur('Ani Terapis')).code, 'FORBIDDEN');
+  assert.equal(P(s.adm, { action: 'save_pola_kerja' }).code, 'FORBIDDEN');
+  assert.match(P(s.adm, { action: 'save_jadwal', data: {} }).error, /ruangan/);
+  assert.equal(P(s.ter, { action: 'save_jadwal', data: {} }).code, 'FORBIDDEN');
+  const p = P(s.own, { action: 'create_patient', data: PATIENT }).data;
+  P(s.own, { action: 'save_booking', data: { patient_id: p.id, tanggal: '2030-01-08', jam: '09:00', terapis: 'Ani Terapis' } });
+  P(s.own, { ...libur('Ani Terapis'), tanggal: '2030-01-08' });
+  setHak(s, 'terapis', ['lihat_kerja']);
+  assert.equal(s.gas.get({ action: 'list_jadwal_kerja', token: s.own }).data.bentrok.length, 1);
+  assert.equal(s.gas.get({ action: 'list_jadwal_kerja', token: s.ter }).data.bentrok.length, 0);
 });
 
 test('Administrator aktif terakhir tidak bisa diturunkan atau dinonaktifkan', () => {
@@ -114,7 +194,7 @@ test('Administrator aktif terakhir tidak bisa diturunkan atau dinonaktifkan', ()
 
 test('WA saat simpan RM tidak dikirim bila akun tidak berhak, RM tetap tersimpan', () => {
   const s = setup();
-  setHak(s, 'u-ter', ['rm_awal']);
+  setHak(s, 'terapis', ['rm_awal']);
   const res = s.gas.post({ action: 'create_record', token: s.ter, sendWa: true, waMessage: 'x', data: REC });
   assert.equal(res.ok, true);
   assert.equal(res.waResult.ok, false);
@@ -142,13 +222,18 @@ test('antrean: data awal oleh Admin → Konsultasi; dilengkapi Terapis → Tinda
   assert.ok(k.jam_terapi);
 });
 
-test('app.js: daftar hak, bawaan & kunci sama dengan server; can() mengikuti hak', () => {
+test('app.js: daftar hak, syarat & bawaan sama dengan server; can() mengikuti hak', () => {
   const app = { console, document: { addEventListener() {} }, localStorage: { getItem: () => null, setItem() {} } };
   vm.createContext(app);
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8') + '\n;globalThis.__x = { state, HAK, HAK_BAWAAN, HAK_TERKUNCI };', app);
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8') + '\n;globalThis.__x = { state, HAK, HAK_BAWAAN, HAK_SYARAT, HAK_GRUP };', app);
   const { gas } = setup();
-  const server = JSON.parse(vm.runInContext('JSON.stringify({ HAK, HAK_BAWAAN, HAK_TERKUNCI })', gas.ctx));
-  assert.deepEqual(JSON.parse(JSON.stringify({ HAK: app.__x.HAK, HAK_BAWAAN: app.__x.HAK_BAWAAN, HAK_TERKUNCI: app.__x.HAK_TERKUNCI })), server);
+  const server = JSON.parse(vm.runInContext('JSON.stringify({ HAK, HAK_BAWAAN, HAK_SYARAT })', gas.ctx));
+  assert.deepEqual(JSON.parse(JSON.stringify({ HAK: app.__x.HAK, HAK_BAWAAN: app.__x.HAK_BAWAAN, HAK_SYARAT: app.__x.HAK_SYARAT })), server);
+  assert.deepEqual([...app.__x.HAK_GRUP].flatMap(g => [...g[1]]).sort(), Object.keys(server.HAK).sort()); // semua hak tampil di layar
+  // Syarat sudah lengkap: syarat dari syarat ikut terdaftar
+  for (const [k, need] of Object.entries(server.HAK_SYARAT)) for (const n of need) for (const m of server.HAK_SYARAT[n] || []) assert.ok(need.includes(m), `${k} → ${m}`);
+  assert.deepEqual([...app.toggleHak([], 'steril_lain', true)].sort(), ['lihat_antrean', 'steril', 'steril_lain']);
+  assert.deepEqual([...app.toggleHak(['lihat_rm', 'rm_tcm', 'lihat_pasien'], 'lihat_rm', false)], ['lihat_pasien']);
   const as = (user) => { app.__x.state.user = user; return (h) => app.can(h); };
   assert.equal(as(null)('pasien'), false);
   assert.equal(as({ role: 'administrator', hak: [] })('rm_tcm'), true);
@@ -156,7 +241,7 @@ test('app.js: daftar hak, bawaan & kunci sama dengan server; can() mengikuti hak
   assert.equal(as({ role: 'terapis', hak: ['rm_tcm'] })('rm_tcm'), true);
 });
 
-test('tombol Selesai: hanya yang berhak Tindakan Terapi (Terapis/Administrator), Admin ditolak', () => {
+test('tombol Selesai: hanya yang berhak Tekan Selesai (bawaan Terapis/Administrator), Admin ditolak', () => {
   const s = setup();
   const p = s.gas.post({ action: 'create_patient', token: s.adm, data: PATIENT }).data;
   const v = s.gas.post({ action: 'create_visit', token: s.adm, patient_id: p.id }).data;
@@ -165,7 +250,7 @@ test('tombol Selesai: hanya yang berhak Tindakan Terapi (Terapis/Administrator),
   assert.equal(move(s.adm, 'konsultasi', 'terapi').ok, true);
   const no = move(s.adm, 'terapi', 'selesai');
   assert.equal(no.code, 'FORBIDDEN');
-  assert.match(no.error, /Terapis/);
+  assert.match(no.error, /Tekan Selesai/);
   assert.equal(rows(s.gas, 'Kunjungan')[0].status, 'terapi');
   assert.equal(move(s.ter, 'terapi', 'selesai').ok, true);
   assert.equal(move(s.own, 'selesai', 'terapi').ok, true);
@@ -196,7 +281,7 @@ test('Terapis tanpa hak Atur antrean tetap bisa menekan Selesai, tapi tidak bisa
   const p = s.gas.post({ action: 'create_patient', token: s.adm, data: PATIENT }).data;
   const v = s.gas.post({ action: 'create_visit', token: s.adm, patient_id: p.id }).data;
   const move = (token, from, to) => s.gas.post({ action: 'move_visit', token, id: v.id, from, to });
-  setHak(s, 'u-ter', ['rm_awal', 'rm_tcm', 'rm_tindakan']);
+  setHak(s, 'terapis', ['rm_awal', 'rm_tcm', 'rm_tindakan', 'selesai']);
   assert.equal(move(s.ter, 'registrasi', 'konsultasi').code, 'FORBIDDEN');
   assert.equal(move(s.adm, 'registrasi', 'konsultasi').ok, true);
   assert.equal(move(s.ter, 'konsultasi', 'selesai').ok, false); // tidak bisa melompati Tindakan Terapi
@@ -207,7 +292,7 @@ test('Terapis tanpa hak Atur antrean tetap bisa menekan Selesai, tapi tidak bisa
   const app = { console, document: { addEventListener() {} }, localStorage: { getItem: () => null, setItem() {} } };
   vm.createContext(app);
   vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8') + '\n;globalThis.__x = { state };', app);
-  app.__x.state.user = { role: 'terapis', hak: ['rm_tindakan'] };
+  app.__x.state.user = { role: 'terapis', hak: ['rm_tindakan', 'selesai'] };
   const html = app.renderVisitCard({ id: 'v1', status: 'terapi', nama_pasien: 'Siti', jam_registrasi: '2026-12-25T01:00:00.000Z' });
   assert.ok(html.includes('data-to="selesai"'));
   assert.ok(!html.includes('data-to="konsultasi"'));
@@ -222,7 +307,7 @@ test('Admin bisa memajukan antrean tapi tidak bisa mengembalikan ke tahap sebelu
   const ditolak = (from, to) => {
     const r = move(s.adm, from, to);
     assert.equal(r.code, 'FORBIDDEN');
-    assert.match(r.error, /mengembalikan/);
+    assert.match(r.error, /Kembalikan tahap/);
     assert.equal(status(), from);
   };
   assert.equal(move(s.adm, 'registrasi', 'konsultasi').ok, true);
@@ -233,4 +318,17 @@ test('Admin bisa memajukan antrean tapi tidak bisa mengembalikan ke tahap sebelu
   ditolak('selesai', 'terapi');
   assert.equal(move(s.ter, 'selesai', 'terapi').ok, true);
   assert.equal(move(s.own, 'terapi', 'konsultasi').ok, true);
+});
+
+test('app.js: menu pertama yang boleh dibuka; tanpa hak melihat RM tidak ada tombol Lihat RM', () => {
+  const app = { console, document: { addEventListener() {} }, localStorage: { getItem: () => null, setItem() {} } };
+  vm.createContext(app);
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8') + '\n;globalThis.__x = { state };', app);
+  const as = hak => { app.__x.state.user = { role: 'lv_x', hak }; };
+  as(['lihat_kerja']); assert.equal(app.firstTab(), 'jadwal');
+  as([]); assert.equal(app.firstTab(), 'kosong');
+  assert.equal(app.tabAllowed('hak'), false);
+  const v = { id: 'v1', status: 'selesai', nama_pasien: 'Siti', record_id: 'r1', jam_registrasi: '2026-12-25T01:00:00.000Z' };
+  as(['lihat_antrean']); assert.ok(!app.renderVisitCard(v).includes('Lihat RM'));
+  as(['lihat_antrean', 'lihat_rm']); assert.ok(app.renderVisitCard(v).includes('Lihat RM'));
 });
