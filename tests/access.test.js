@@ -248,7 +248,7 @@ test('tombol Selesai: hanya yang berhak Tekan Selesai (bawaan Terapis/Administra
   tandaiRm(s.gas, v.id);
   const move = (token, from, to) => s.gas.post({ action: 'move_visit', token, id: v.id, from, to });
   assert.equal(move(s.adm, 'registrasi', 'konsultasi').ok, true);
-  assert.equal(move(s.adm, 'konsultasi', 'terapi').ok, true);
+  assert.equal(move(s.ter, 'konsultasi', 'terapi').ok, true);
   const no = move(s.adm, 'terapi', 'selesai');
   assert.equal(no.code, 'FORBIDDEN');
   assert.match(no.error, /Tekan Selesai/);
@@ -272,7 +272,6 @@ test('app.js: kartu antrean menampilkan tombol Selesai hanya untuk Terapis/Admin
     assert.ok(card('terapis', st).includes('← Kembali'), st);
     assert.ok(card('administrator', st).includes('← Kembali'), st);
   }
-  assert.ok(card('admin', 'konsultasi').includes('data-to="terapi"'));
   assert.ok(card('terapis', 'terapi').includes('data-to="selesai"'));
   assert.ok(card('administrator', 'terapi').includes('data-to="selesai"'));
 });
@@ -287,7 +286,8 @@ test('Terapis tanpa hak Atur antrean tetap bisa menekan Selesai, tapi tidak bisa
   assert.equal(move(s.ter, 'registrasi', 'konsultasi').code, 'FORBIDDEN');
   assert.equal(move(s.adm, 'registrasi', 'konsultasi').ok, true);
   assert.equal(move(s.ter, 'konsultasi', 'selesai').ok, false); // tidak bisa melompati Tindakan Terapi
-  assert.equal(move(s.adm, 'konsultasi', 'terapi').ok, true);
+  assert.equal(move(s.ter, 'konsultasi', 'terapi').code, 'FORBIDDEN');
+  assert.equal(move(s.own, 'konsultasi', 'terapi').ok, true);
   assert.equal(move(s.ter, 'terapi', 'selesai').ok, true);
   assert.equal(move(s.ter, 'selesai', 'terapi').code, 'FORBIDDEN');
 
@@ -315,7 +315,7 @@ test('Admin bisa memajukan antrean tapi tidak bisa mengembalikan ke tahap sebelu
   };
   assert.equal(move(s.adm, 'registrasi', 'konsultasi').ok, true);
   ditolak('konsultasi', 'registrasi');
-  assert.equal(move(s.adm, 'konsultasi', 'terapi').ok, true);
+  assert.equal(move(s.ter, 'konsultasi', 'terapi').ok, true);
   ditolak('terapi', 'konsultasi');
   assert.equal(move(s.ter, 'terapi', 'selesai').ok, true);
   ditolak('selesai', 'terapi');
@@ -350,7 +350,34 @@ test('app.js: kartu Registrasi tanpa RM menawarkan isi RM, bukan pindah ke Konsu
   const lain = card(['antrean'], {});
   assert.ok(lain.includes('Menunggu data awal RM') && !lain.includes('visit-record') && !lain.includes('data-to="konsultasi"'));
   assert.ok(card(['rm_awal', 'rm_tcm'], {}).includes('>Isi RM<'));
-  // Sudah di Konsultasi tanpa RM (sebelum aturan ini): tetap bisa lanjut dan diisi
+  // Sudah di Konsultasi tanpa RM (sebelum aturan ini): diisi dulu
   const lama = card(['antrean', 'rm_awal'], { status: 'konsultasi' });
-  assert.ok(lama.includes('data-to="terapi"') && lama.includes('visit-record'));
+  assert.ok(!lama.includes('data-to="terapi"') && lama.includes('visit-record'));
+  // Konsultasi → Tindakan Terapi: Terapis setelah RM lengkap, Admin tidak pernah
+  const ADMIN = ['antrean', 'lihat_rm', 'rm_awal'], TERAPIS = [...ADMIN, 'rm_tcm', 'rm_tindakan'];
+  const awal = { status: 'konsultasi', record_id: 'r1', tindakan: [] }, lengkap = { ...awal, tindakan: [{ jenis: 'Gurah', terapis: 'Ani' }] };
+  for (const v of [awal, lengkap]) assert.ok(!card(ADMIN, v).includes('data-to="terapi"'));
+  assert.ok(card(ADMIN, awal).includes('Menunggu Terapis melengkapi RM'));
+  assert.ok(!card(TERAPIS, awal).includes('data-to="terapi"') && card(TERAPIS, awal).includes('Lengkapi RM'));
+  assert.ok(card(TERAPIS, lengkap).includes('data-to="terapi"'));
+});
+
+test('Konsultasi → Tindakan Terapi: Admin ditolak, Terapis hanya setelah tindakan diisi', () => {
+  const s = setup();
+  const p = s.gas.post({ action: 'create_patient', token: s.adm, data: PATIENT }).data;
+  const v = s.gas.post({ action: 'create_visit', token: s.adm, patient_id: p.id }).data;
+  const id = s.gas.post({ action: 'create_record', token: s.adm, visit_id: v.id, data: { ...REC, patient_id: p.id } }).data.id;
+  const move = (token, from, to) => s.gas.post({ action: 'move_visit', token, id: v.id, from, to });
+  const status = () => rows(s.gas, 'Kunjungan')[0].status;
+  assert.equal(move(s.adm, 'konsultasi', 'terapi').code, 'FORBIDDEN');
+  for (const t of [s.ter, s.own]) assert.match(move(t, 'konsultasi', 'terapi').error, /Lengkapi RM Siti dulu/);
+  // Menyimpan tanpa tindakan tidak memindahkan
+  s.gas.post({ action: 'update_record', token: s.ter, id, visit_id: v.id, data: { ...REC, layanan: '' } });
+  assert.equal(status(), 'konsultasi');
+  s.gas.post({ action: 'update_record', token: s.ter, id, visit_id: v.id, data: REC });
+  assert.equal(status(), 'terapi');
+  // Dikembalikan lalu dilanjutkan: Admin tetap ditolak walau RM sudah lengkap
+  assert.equal(move(s.ter, 'terapi', 'konsultasi').ok, true);
+  assert.equal(move(s.adm, 'konsultasi', 'terapi').code, 'FORBIDDEN');
+  assert.equal(move(s.ter, 'konsultasi', 'terapi').ok, true);
 });

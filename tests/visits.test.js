@@ -167,12 +167,16 @@ test('delete_visit khusus admin', () => {
 });
 
 const saveRm = (gas, id) => gas.post({ action: 'create_record', token: 't', visit_id: id,
-    data: { patient_id: 'p1', no_rm: '000001', nama_pasien: 'Siti', keluhan_utama: 'Pegal', terapis: 'Ani' } });
+    data: { patient_id: 'p1', no_rm: '000001', nama_pasien: 'Siti', keluhan_utama: 'Pegal', terapis: 'Ani', layanan: 'Gurah' } });
 
 test('create_record dengan visit_id saat Konsultasi → pindah ke Tindakan Terapi & menautkan RM', () => {
   const { gas } = setup();
   const v = create(gas, 'p1').data;
   move(gas, v.id, 'registrasi', 'konsultasi');
+  // RM-nya dihapus: kartu ditawarkan isi RM lagi dan tidak bisa langsung ke Tindakan Terapi
+  gas.post({ action: 'delete_record', token: 't', id: visitRows(gas)[0].record_id });
+  assert.equal(list(gas).data[0].record_id, '');
+  assert.match(move(gas, v.id, 'konsultasi', 'terapi').error, /Lengkapi RM Siti dulu/);
   const rec = saveRm(gas, v.id);
   assert.equal(rec.ok, true, rec.error);
   const row = visitRows(gas)[0];
@@ -199,6 +203,7 @@ test('create_record dengan visit_id saat sudah Tindakan Terapi/Selesai → statu
   move(gas, v.id, 'konsultasi', 'terapi');
   move(gas, v.id, 'terapi', 'selesai');
   const jamSelesai = visitRows(gas)[0].jam_selesai;
+  gas.post({ action: 'delete_record', token: 't', id: visitRows(gas)[0].record_id });
   const rec = saveRm(gas, v.id);
   const row = visitRows(gas)[0];
   assert.equal(row.status, 'selesai');
@@ -207,7 +212,7 @@ test('create_record dengan visit_id saat sudah Tindakan Terapi/Selesai → statu
 });
 
 const rm = (gas, data = {}, token = 't') => gas.post({ action: 'create_record', token,
-  data: { patient_id: 'p1', no_rm: '000001', nama_pasien: 'Siti', keluhan_utama: 'Pegal', terapis: 'Ani', tanggal_kunjungan: today(), ...data } });
+  data: { patient_id: 'p1', no_rm: '000001', nama_pasien: 'Siti', keluhan_utama: 'Pegal', terapis: 'Ani', layanan: 'Gurah', tanggal_kunjungan: today(), ...data } });
 
 test('RM hari ini tanpa visit_id memakai kartu yang sudah ada, tidak dobel', () => {
   const { gas } = setup();
@@ -362,4 +367,13 @@ test('kunjungan hari sebelumnya: RM bertanggal asli menautkan dan memindahkannya
     data: { patient_id: 'p1', no_rm: '000001', nama_pasien: 'Siti', keluhan_utama: 'Pegal', terapis: 'Ani', tanggal_kunjungan: '2026-01-05' } });
   assert.equal(r.antrean, 'tertaut');
   assert.deepEqual([visitRows(gas).length, visitRows(gas)[0].record_id, visitRows(gas)[0].tanggal], [1, r.data.id, '2026-01-05']);
+});
+
+test('RM tanpa tindakan tidak membawa pasien ke Tindakan Terapi, juga lewat RM tanpa kartu', () => {
+  const { gas, terapis } = setup();
+  const rec = rm(gas, { layanan: '' }, terapis);
+  const v = visitRows(gas)[0];
+  assert.deepEqual([rec.antrean, v.status, v.jam_terapi], ['masuk', 'konsultasi', '']);
+  assert.match(move(gas, v.id, 'konsultasi', 'terapi', {}, terapis).error, /isi Tindakan Terapi/);
+  assert.equal(visitRows(gas)[0].status, 'konsultasi');
 });

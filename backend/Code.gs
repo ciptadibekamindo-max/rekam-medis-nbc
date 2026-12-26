@@ -267,7 +267,7 @@ function hasHak_(user, hak) {
   return user.hak.indexOf(hak) >= 0;
 }
 
-// Boleh mengisi TCM atau Tindakan, jadi RM-nya dianggap sudah melewati konsultasi
+// Boleh mengisi TCM atau Tindakan
 function isClinical_(user) {
   return hasHak_(user, 'rm_tcm') || hasHak_(user, 'rm_tindakan');
 }
@@ -822,6 +822,7 @@ function visitsWithSteril_(tanggal) {
   });
   visits.forEach(v => {
     const rec = v.record_id ? recordById.get(String(v.record_id)) : null;
+    if (!rec && v.status !== 'selesai') v.record_id = ''; // RM-nya sudah dihapus: tawarkan isi RM lagi
     Object.assign(v, {
       terapis: String((rec && rec.terapis) || '') || v.terapis,
       tindakan: visitTindakan_(rec),
@@ -942,10 +943,10 @@ function autoVisitRecord_(rec, user) {
   const visits = listVisitsRaw_().filter(v => v.tanggal === day && String(v.patient_id) === String(rec.patient_id));
   const kosong = visits.filter(v => !v.record_id);
   const visit = kosong.find(v => v.status !== 'selesai') || kosong.pop();
-  if (visit) return linkVisitRecord_(visit.id, rec.id, user, rec.terapis) ? 'tertaut' : '';
+  if (visit) return linkVisitRecord_(visit.id, rec, user) ? 'tertaut' : '';
   if (visits.some(v => v.status !== 'selesai') || !hasHak_(user, 'antrean')) return '';
   const res = arriveVisit_(rec.patient_id, user, rec.terapis);
-  return res.visit && linkVisitRecord_(res.visit.id, rec.id, user, rec.terapis) ? 'masuk' : '';
+  return res.visit && linkVisitRecord_(res.visit.id, rec, user) ? 'masuk' : '';
 }
 
 function handleMoveVisit_(body, user) {
@@ -956,6 +957,8 @@ function handleMoveVisit_(body, user) {
   }
   const hak = to < from ? 'mundur_antrean' : (body.to === 'selesai' ? 'selesai' : 'antrean');
   if (!hasHak_(user, hak)) return noHakError_(hak);
+  const keTerapi = body.from === 'konsultasi' && body.to === 'terapi';
+  if (keTerapi && !hasHak_(user, 'rm_tindakan')) return noHakError_('rm_tindakan');
   const visit = listVisitsRaw_().find(v => String(v.id) === String(body.id));
   if (!body.id || !visit) return jsonResponse_({ ok: false, error: 'Kunjungan tidak ditemukan.' });
   if (visit.status !== body.from) {
@@ -963,6 +966,9 @@ function handleMoveVisit_(body, user) {
   }
   if (body.from === 'registrasi' && !visit.record_id) {
     return jsonResponse_({ ok: false, error: `Isi data awal RM ${visit.nama_pasien} dulu sebelum pindah ke Konsultasi. Bila tombolnya belum ada, muat ulang halaman.` });
+  }
+  if (keTerapi && !rmLengkap_(visit.record_id && findRecord_(visit.record_id, 'sheets'))) {
+    return jsonResponse_({ ok: false, error: `Lengkapi RM ${visit.nama_pasien} dulu: isi Tindakan Terapi dan terapisnya.` });
   }
   const fields = { status: body.to, diubah_oleh: user.nama };
   if (to > from) fields[`jam_${body.to}`] = new Date().toISOString();
@@ -975,15 +981,20 @@ function handleMoveVisit_(body, user) {
   return jsonResponse_({ ok: true, data: Object.assign(visit, fields) });
 }
 
-// RM yang dibuat dari antrean ditautkan ke kunjungannya. Bila pengisinya berhak atas
-// TCM/Tindakan, pasien pindah ke Tindakan Terapi; bila hanya data awal (Admin), pasien
-// ke Konsultasi menunggu dilengkapi Terapis. Selesai tetap ditekan petugas.
-function linkVisitRecord_(visitId, recordId, user, terapis) {
+// RM lengkap = jenis tindakan sudah diisi (terapisnya dijaga checkTindakan_); syarat masuk Tindakan Terapi
+function rmLengkap_(rec) {
+  return !!rec && layananList_(rec.layanan).length > 0;
+}
+
+// RM yang disimpan ditautkan ke kunjungannya. Bila pengisinya berhak atas Tindakan dan RM-nya
+// lengkap, pasien pindah ke Tindakan Terapi; selain itu pasien di Konsultasi menunggu
+// dilengkapi Terapis. Selesai tetap ditekan petugas. `rec` = { id, terapis, layanan }.
+function linkVisitRecord_(visitId, rec, user) {
   const visit = listVisitsRaw_().find(v => String(v.id) === String(visitId));
   if (!visit) return false;
-  const fields = { record_id: recordId, diubah_oleh: user.nama };
-  if (!visit.terapis && terapis) fields.terapis = terapis;
-  const target = isClinical_(user) ? 'terapi' : 'konsultasi';
+  const fields = { record_id: rec.id, diubah_oleh: user.nama };
+  if (!visit.terapis && rec.terapis) fields.terapis = rec.terapis;
+  const target = hasHak_(user, 'rm_tindakan') && rmLengkap_(rec) ? 'terapi' : 'konsultasi';
   if (VISIT_STEPS.indexOf(visit.status) < VISIT_STEPS.indexOf(target)) {
     const now = new Date().toISOString();
     fields.status = target;
@@ -2571,7 +2582,7 @@ function doPost(e) {
         appendObjectToSheet_('RekamMedis', RECORD_HEADERS, row);
         // RM sudah tersimpan: gangguan pada antrean tidak boleh membuat petugas menyimpan RM dua kali
         try {
-          const linked = body.visit_id && linkVisitRecord_(body.visit_id, row.id, user, row.terapis);
+          const linked = body.visit_id && linkVisitRecord_(body.visit_id, row, user);
           antrean = linked ? 'tertaut' : autoVisitRecord_(row, user);
         } catch (err) {
           antrean = 'gagal';
@@ -2665,7 +2676,7 @@ function doPost(e) {
       // "Lengkapi RM" dari antrean: hanya untuk RM yang memang tertaut ke kunjungan itu
       if (body.visit_id && isClinical_(user)) {
         const visit = listVisitsRaw_().find(v => String(v.id) === String(body.visit_id));
-        if (visit && String(visit.record_id) === String(body.id)) linkVisitRecord_(visit.id, body.id, user, fields.terapis);
+        if (visit && String(visit.record_id) === String(body.id)) linkVisitRecord_(visit.id, Object.assign({}, fields, { id: body.id }), user);
       }
       return jsonResponse_({ ok: true, data: Object.assign({ id: body.id }, fields) });
     }

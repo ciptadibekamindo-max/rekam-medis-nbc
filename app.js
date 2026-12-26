@@ -557,6 +557,11 @@ function needsDataAwal(v) {
   return v.status === 'registrasi' && !v.record_id;
 }
 
+// RM lengkap = jenis tindakan sudah diisi; syarat pindah ke Tindakan Terapi (server ikut menolak)
+function rmLengkap(v) {
+  return !!v.record_id && (v.tindakan || []).length > 0;
+}
+
 function groupVisits(visits) {
   const groups = {};
   VISIT_STEPS.forEach(s => { groups[s] = []; });
@@ -2030,8 +2035,19 @@ function isiRmButton(v) {
   return `<button type="button" data-action="visit-record" data-id="${escapeHtml(v.id)}" class="px-2 py-1 rounded-md text-[11px] font-semibold transition ${style}">${canClinical() ? 'Isi RM' : 'Isi data awal RM'}</button>`;
 }
 
+// Tombol ke tahap berikutnya, atau keterangan apa yang ditunggu
+function lanjutButton(v) {
+  const { next } = visitNeighbors(v.status);
+  if (!next || needsDataAwal(v)) return '';
+  if (next === 'terapi' && (!can('rm_tindakan') || !rmLengkap(v))) {
+    return can('rm_tindakan') ? '' : `<span class="px-2 py-1 rounded-md text-[11px] font-semibold text-yellow-900 bg-yellow-50">Menunggu ${rmLengkap(v) ? 'Terapis' : 'Terapis melengkapi RM'}</span>`;
+  }
+  if (!can(next === 'selesai' ? 'selesai' : 'antrean')) return '';
+  return `<button type="button" data-action="visit-move" data-id="${escapeHtml(v.id)}" data-to="${next}" class="px-2 py-1 rounded-md text-[11px] font-semibold transition bg-nbc-green text-white hover:bg-nbc-dark">${escapeHtml(VISIT_LABEL[next])} →</button>`;
+}
+
 function renderVisitCard(v) {
-  const { prev, next } = visitNeighbors(v.status);
+  const { prev } = visitNeighbors(v.status);
   const id = escapeHtml(v.id);
   const info = [v.no_rm, `datang ${formatTimeId(v.jam_registrasi || v.created_at)}`].filter(Boolean);
   const petugas = [v.oleh_registrasi ? `Registrasi: ${v.oleh_registrasi}` : '',
@@ -2047,7 +2063,7 @@ function renderVisitCard(v) {
     petugas.push(`Steril: ${[...new Set(steril.items.map(x => x.note.petugas))].join(' & ')}, ${formatTimeId(last)}`);
   }
   if (prev && can('mundur_antrean')) buttons.push(`<button type="button" data-action="visit-move" data-id="${id}" data-to="${prev}" class="${btnBase} border border-slate-300 text-slate-600 hover:bg-slate-50">← Kembali</button>`);
-  if (next && !needsDataAwal(v) && can(next === 'selesai' ? 'selesai' : 'antrean')) buttons.push(`<button type="button" data-action="visit-move" data-id="${id}" data-to="${next}" class="${btnBase} bg-nbc-green text-white hover:bg-nbc-dark">${escapeHtml(VISIT_LABEL[next])} →</button>`);
+  buttons.push(lanjutButton(v));
   if (v.record_id) {
     if (canClinical() && v.status !== 'selesai') {
       const style = v.status === 'terapi' ? 'border border-nbc-green text-nbc-green hover:bg-green-50' : 'bg-nbc-yellow text-slate-900 hover:bg-yellow-300';
@@ -2125,9 +2141,8 @@ function renderBelumSelesai() {
   const btnBase = 'px-2 py-1 rounded-md text-[11px] font-semibold transition';
   $('late-list').innerHTML = list.map(v => {
     const id = escapeHtml(v.id);
-    const { next } = visitNeighbors(v.status);
-    const buttons = [];
-    if (next && !needsDataAwal(v) && can(next === 'selesai' ? 'selesai' : 'antrean')) buttons.push(`<button type="button" data-action="visit-move" data-id="${id}" data-to="${next}" class="${btnBase} bg-nbc-green text-white hover:bg-nbc-dark">${escapeHtml(VISIT_LABEL[next])} →</button>`);
+    const buttons = [lanjutButton(v)];
+    if (v.record_id && v.status === 'konsultasi' && canClinical()) buttons.push(`<button type="button" data-action="visit-complete" data-id="${id}" class="${btnBase} bg-nbc-yellow text-slate-900 hover:bg-yellow-300">Lengkapi RM</button>`);
     if (!v.record_id) buttons.push(isiRmButton(v));
     else if (can('lihat_rm')) buttons.push(`<button type="button" data-action="visit-view-record" data-id="${id}" class="${btnBase} border border-nbc-green text-nbc-green hover:bg-green-50">Lihat RM</button>`);
     if (can('hapus_antrean')) buttons.push(`<button type="button" data-action="visit-delete" data-id="${id}" class="${btnBase} text-nbc-red hover:bg-red-50">Hapus</button>`);
@@ -2429,7 +2444,7 @@ function handleVisitDelete(id, btn) {
 }
 
 // Buka form RM untuk pasien di antrean; RM yang disimpan menautkan kunjungan ini
-// dan memindahkannya ke Tindakan Terapi (Selesai ditekan petugas setelah terapi)
+// dan, bila tindakannya sudah diisi, memindahkannya ke Tindakan Terapi (Selesai ditekan petugas setelah terapi)
 // Buka RM milik kunjungan. Selalu ambil data terbaru: RM bisa baru saja diisi
 // petugas lain di perangkat berbeda.
 async function openVisitRecord(id, btn, complete) {
@@ -2446,6 +2461,7 @@ async function openVisitRecord(id, btn, complete) {
       openRecordPrint(rec.id);
       return;
     }
+    closeModal('modal-visit-late');
     startEditRecord(rec.id);
     state.recordVisit = { id: v.id, patient_id: v.patient_id };
     $('rec-form-title').textContent = `Lengkapi Rekam Medis (dari antrean: ${v.nama_pasien})`;
@@ -3771,11 +3787,16 @@ async function handleRecordSubmit(e) {
       return;
     }
 
+    // Terapis menyimpan tanpa tindakan: pasien belum pindah ke Tindakan Terapi
+    const kartu = state.recordVisit && findVisit(state.recordVisit.id);
+    const belumLengkap = kartu && can('rm_tindakan') && !data.layanan && ['registrasi', 'konsultasi'].includes(kartu.status)
+      ? ' Pasien tetap di Konsultasi sampai Tindakan Terapi diisi.' : '';
+
     if (editingId) {
       const fromVisit = state.recordVisit;
       const upd = await apiPost({ action: 'update_record', id: editingId, data, visit_id: fromVisit ? fromVisit.id : '' });
       if (!upd.ok) throw new Error(upd.error || 'Gagal memperbarui rekam medis.');
-      showToast('Rekam medis diperbarui.');
+      showToast(`Rekam medis diperbarui.${belumLengkap}`, belumLengkap ? 'warning' : undefined);
       resetRecordForm();
       await refreshAll($('search-records').value.trim(), $('search-patients').value.trim());
       switchTab(fromVisit ? 'dashboard' : 'riwayat');
@@ -3789,7 +3810,7 @@ async function handleRecordSubmit(e) {
     const res = await apiPost({ action: 'create_record', sendWa, waMessage, data, visit_id: visitId });
     if (!res.ok) throw new Error(res.error || 'Gagal menyimpan rekam medis.');
 
-    const antrean = { masuk: ' Pasien masuk antrean hari ini.', tertaut: visitId ? '' : ' Terhubung ke antrean hari ini.',
+    const antrean = { masuk: ' Pasien masuk antrean hari ini.', tertaut: visitId ? belumLengkap : ' Terhubung ke antrean hari ini.',
       gagal: ' Antrean gagal diperbarui, periksa Dashboard.' }[res.antrean] || '';
     if (sendWa && res.waResult && res.waResult.skipped) {
       showToast(`RM tersimpan, tapi WA API belum diatur di Script Properties.${antrean}`, 'warning');

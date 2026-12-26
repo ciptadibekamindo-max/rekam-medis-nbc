@@ -68,9 +68,9 @@ test('konsultasi oleh Ani, tindakan oleh Budi; antrean menampilkan keduanya; Adm
   const v = gas.post({ action: 'create_visit', token: ani, patient_id: p.id }).data;
   const id = create(gas, { ...T(''), patient_id: p.id }, { token: ani, visit_id: v.id }).data.id;
   const list = () => gas.get({ action: 'list_visits', token: ani }).data[0];
-  assert.deepEqual([list().status, list().terapis, list().tindakan], ['terapi', 'Ani', []]);
+  assert.deepEqual([list().status, list().terapis, list().tindakan], ['konsultasi', 'Ani', []]);
   assert.equal(update(gas, id, T('Bekam Basah', 'Budi'), { token: budi, visit_id: v.id }).ok, true);
-  assert.deepEqual([list().terapis, list().tindakan], ['Ani', [{ jenis: 'Bekam Basah', terapis: 'Budi' }]]);
+  assert.deepEqual([list().status, list().terapis, list().tindakan], ['terapi', 'Ani', [{ jenis: 'Bekam Basah', terapis: 'Budi' }]]);
   assert.equal(gas.post({ action: 'move_visit', token: ani, id: v.id, from: 'terapi', to: 'selesai' }).ok, true);
 
   gas.post({ action: 'login', username: 'x', pin: '1' });

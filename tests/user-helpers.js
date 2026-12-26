@@ -31,12 +31,14 @@ function withUsers(rowsFn, props = {}) {
 
 const login = (gas, username, pin) => gas.post({ action: 'login', username, pin });
 
-// Anggap data awal RM kunjungan sudah diisi (untuk tes yang hanya menguji perpindahan tahap)
-function tandaiRm(gas, visitId) {
+// Anggap RM kunjungan sudah diisi; `layanan` '' = baru data awal (untuk tes yang hanya menguji perpindahan tahap)
+function tandaiRm(gas, visitId, layanan = 'Gurah') {
   const s = gas.sheet('Kunjungan') || [[]];
   const row = s.find(r => r[s[0].indexOf('id')] === visitId);
   const i = s[0].indexOf('record_id');
-  if (row && !row[i]) row[i] = 'rm-uji';
+  if (!row || row[i]) return;
+  row[i] = `rm-${visitId}`;
+  gas.ctx.appendObjectToSheet_('RekamMedis', ['id', 'layanan'], { id: row[i], layanan });
 }
 
 module.exports = { tandaiRm, USER_HEADERS, ADMIN_PROPS, userRow, withUsers, login, rowObj };
