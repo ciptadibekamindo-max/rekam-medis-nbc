@@ -202,3 +202,16 @@ test('nomor ID yang terbaca sebagai angka dari Sheets tetap dikenali ganda', () 
   gas.sheet('Pengguna')[2][gas.sheet('Pengguna')[0].indexOf('no_id')] = 12;
   assert.match(gas.post({ action: 'create_user', token: admin, data: newUser({ no_id: '12' }) }).error, /sudah dipakai/);
 });
+
+test('daftar terapis urut nomor ID di formulir, booking, dan jadwal kerja; tanpa nomor di akhir', () => {
+  const gas = withUsers(g => [userRow(g, { id: 'own', nama: 'Pemilik', username: 'own', role: 'administrator', tampil_terapis: false })]);
+  const token = login(gas, 'own', '111111').data.token;
+  [['Zaki', ''], ['Citra', 'T10'], ['Umar', 't2'], ['Bilal', ''], ['Dewi', 'T1']].forEach(([nama, no_id], i) => {
+    const r = gas.post({ action: 'create_user', token, data: { nama, no_id, username: `user${i}`, pin: '444444', role: 'terapis' } });
+    assert.equal(r.ok, true, r.error);
+  });
+  const urut = ['Dewi', 'Umar', 'Citra', 'Bilal', 'Zaki'];
+  assert.deepEqual(gas.get({ action: 'list_terapis', token }).data.map(t => t.nama), urut);
+  assert.deepEqual(gas.get({ action: 'list_bookings', token }).data.terapis, urut);
+  assert.deepEqual(gas.get({ action: 'list_jadwal_kerja', token }).data.staf.map(s => s.nama), urut);
+});

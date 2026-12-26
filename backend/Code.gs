@@ -1101,8 +1101,17 @@ function jamText_(jam) {
   return String(jam).replace(':', '.');
 }
 
+// Urutan staf menurut nomor ID (T2 sebelum T10); yang belum punya nomor ID di akhir, menurut nama
+function urutNoId_(a, b) {
+  const kunci = u => normNoId_(u.no_id).toLowerCase().replace(/\d+/g, n => n.padStart(20, '0'));
+  const x = kunci(a);
+  const y = kunci(b);
+  if (!x !== !y) return x ? -1 : 1;
+  return x.localeCompare(y) || String(a.nama || '').localeCompare(String(b.nama || ''));
+}
+
 function terapisNames_() {
-  return listUsersRaw_().filter(u => u.aktif && u.tampil_terapis).map(u => String(u.nama || ''));
+  return listUsersRaw_().filter(u => u.aktif && u.tampil_terapis).sort(urutNoId_).map(u => String(u.nama || ''));
 }
 
 // ---- Jadwal kerja staf ----
@@ -1220,7 +1229,7 @@ function jamKosong_(range, kerja) {
 
 function stafKerja_(k) {
   return k.users.map(u => Object.assign(u, { kelompok: levelOf_(u.role).kelompok })).filter(u => u.kelompok)
-    .sort((a, b) => a.kelompok.localeCompare(b.kelompok) || a.nama.localeCompare(b.nama));
+    .sort((a, b) => a.kelompok.localeCompare(b.kelompok) || urutNoId_(a, b));
 }
 
 // Jadwal kerja satu minggu (Senin–Ahad) yang memuat `tanggal`
@@ -2472,6 +2481,7 @@ function doGet(e) {
     if (action === 'list_terapis') {
       const terapis = listUsersRaw_()
         .filter(u => u.aktif && u.tampil_terapis)
+        .sort(urutNoId_)
         .map(u => ({ id: u.id, nama: String(u.nama || ''), jenis: String(u.jenis || '') }));
       return jsonResponse_({ ok: true, data: terapis });
     }

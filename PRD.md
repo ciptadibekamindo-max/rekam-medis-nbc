@@ -88,7 +88,7 @@
 - `POST { action: "login", username, pin }` → `{ ok, data: { token, expiresAt, user } }` (sesi 7 hari; tiap 5x PIN salah berturut-turut → dikunci bertahap 15 menit, 1 jam, lalu 24 jam; reset PIN oleh admin membuka kunci).
 - `POST { action: "logout", token }` → hapus sesi.
 - `GET ?action=me&token=...` → profil pengguna yang masuk.
-- `GET ?action=list_terapis&token=...` → `[{ id, nama, jenis }]` pengguna aktif dengan `tampil_terapis`.
+- `GET ?action=list_terapis&token=...` → `[{ id, nama, jenis }]` pengguna aktif dengan `tampil_terapis`, urut `no_id` (angka dibaca sebagai angka; tanpa `no_id` di akhir, menurut nama). Urutan yang sama dipakai di Booking dan Jadwal Kerja.
 - `GET ?action=list_users&token=...` (Administrator) → `data`: daftar pengguna tanpa data PIN; `levels`: `[{ id, nama, kelompok, bawaan, hak }]`.
 - `POST { action: "create_user" | "update_user" | "reset_pin", token, ... }` (Administrator) → kelola akun; `data.role` = id level; `data.no_id` opsional (tidak dikirim = tidak diubah); `data.hak` ditolak (hak kini per level); tidak ada hapus akun; minimal satu Administrator aktif. Nama pengguna diawali huruf. Token lama `APP_API_TOKEN` **tidak** boleh mengelola pengguna.
 - `POST { action: "create_level" | "update_level" | "delete_level", token, id?, data: { nama, kelompok, hak: [] } }` (Administrator) → kelola level. Minimal satu hak.
