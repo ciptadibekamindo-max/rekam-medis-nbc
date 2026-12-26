@@ -134,6 +134,17 @@ test('"+ Pasien Datang" ikut menandai booking hari ini; Datang menautkan antrean
   assert.equal(rows(gas, 'Kunjungan').length, 2);
 });
 
+test('RM hari ini tanpa kartu antrean ikut menandai booking hari itu Datang', () => {
+  const { gas, depan, p, book, force } = setup();
+  force(book(0, SENIN, '09:00', 'Budi').data.id, { tanggal: today() });
+  const rec = gas.post({ action: 'create_record', token: depan,
+    data: { patient_id: p[0].id, no_rm: p[0].no_rm, nama_pasien: 'Siti', keluhan_utama: 'Pegal', tanggal_kunjungan: today() } });
+  assert.equal(rec.antrean, 'masuk');
+  const v = rows(gas, 'Kunjungan')[0];
+  assert.deepEqual([v.record_id, v.terapis], [rec.data.id, 'Budi']);
+  assert.deepEqual([rows(gas, 'Booking')[0].status, rows(gas, 'Booking')[0].visit_id], ['Datang', v.id]);
+});
+
 test('Tidak datang hanya setelah waktunya; booking lama yang belum diperbarui diingatkan', () => {
   const { book, set, day, force } = setup();
   const b = book(0, SENIN, '09:00').data;

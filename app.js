@@ -45,6 +45,7 @@ const state = {
   bookingSeq: 0,
   bookingPatients: [],
   bookingAfterPatient: null, // isian booking yang menunggu pasien baru disimpan
+  belumSelesai: [],         // kunjungan hari sebelumnya yang belum Selesai
   sterilBelum: [],          // kunjungan (semua tanggal) yang sterilisasinya belum lengkap
   sterilVisit: null,        // salinan kunjungan yang dibuka di formulir sterilisasi
   visitBusy: false,
@@ -249,7 +250,7 @@ function applyRecordAccess() {
 // Hapus semua data pasien/RM dari memori & layar saat keluar atau sesi berakhir,
 // agar tidak terlihat atau ikut tercetak oleh pengguna berikutnya di perangkat yang sama.
 function wipeUserData() {
-  ['modal-patient', 'modal-user', 'modal-import', 'print-area', 'modal-visit-arrive', 'modal-visit-terapis', 'modal-steril', 'modal-steril-list',
+  ['modal-patient', 'modal-user', 'modal-import', 'print-area', 'modal-visit-arrive', 'modal-visit-terapis', 'modal-steril', 'modal-steril-list', 'modal-visit-late',
     'modal-booking', 'modal-jadwal', 'modal-kerja-hari', 'modal-kerja-pola', 'modal-level'].forEach(closeModal);
   resetImportModal();
   $('print-content').innerHTML = '';
@@ -284,6 +285,8 @@ function wipeUserData() {
   state.kerjaForm = null;
   renderJadwal();
   renderKerja();
+  state.belumSelesai = [];
+  renderBelumSelesai();
   state.sterilBelum = [];
   state.sterilVisit = null;
   $('steril-forms').innerHTML = '';
@@ -1976,7 +1979,7 @@ function currentTab() {
 }
 
 function findVisit(id) {
-  return (state.visitDate ? state.visitHistory : state.visits).find(v => String(v.id) === String(id));
+  return [...(state.visitDate ? state.visitHistory : state.visits), ...state.belumSelesai].find(v => String(v.id) === String(id));
 }
 
 function setVisitMessage(msg) {
@@ -2070,6 +2073,29 @@ function renderSterilBanner() {
   const n = sterilPendingCount(state.sterilBelum);
   $('btn-steril-banner').textContent = `${n} tindakan belum steril. Klik untuk melihat dan mengisi.`;
   $('btn-steril-banner').classList.toggle('hidden', !n);
+}
+
+// ---- Pasien hari sebelumnya yang belum Selesai ----
+function renderBelumSelesai() {
+  const list = state.belumSelesai;
+  $('btn-late-banner').textContent = `${list.length} pasien hari sebelumnya belum selesai. Klik untuk melihat.`;
+  $('btn-late-banner').classList.toggle('hidden', !list.length);
+  const btnBase = 'px-2 py-1 rounded-md text-[11px] font-semibold transition';
+  $('late-list').innerHTML = list.map(v => {
+    const id = escapeHtml(v.id);
+    const { next } = visitNeighbors(v.status);
+    const buttons = [];
+    if (next && can(next === 'selesai' ? 'selesai' : 'antrean')) buttons.push(`<button type="button" data-action="visit-move" data-id="${id}" data-to="${next}" class="${btnBase} bg-nbc-green text-white hover:bg-nbc-dark">${escapeHtml(VISIT_LABEL[next])} →</button>`);
+    if (v.record_id && can('lihat_rm')) buttons.push(`<button type="button" data-action="visit-view-record" data-id="${id}" class="${btnBase} border border-nbc-green text-nbc-green hover:bg-green-50">Lihat RM</button>`);
+    if (can('hapus_antrean')) buttons.push(`<button type="button" data-action="visit-delete" data-id="${id}" class="${btnBase} text-nbc-red hover:bg-red-50">Hapus</button>`);
+    const info = [formatDateId(v.tanggal), v.no_rm, `terakhir: ${VISIT_LABEL[v.status] || v.status}`, v.record_id ? '' : 'belum ada RM'];
+    return `
+    <div class="px-3 py-2.5 space-y-1.5">
+      <p class="font-semibold text-sm text-slate-900 break-words">${escapeHtml(v.nama_pasien)}</p>
+      <p class="text-[11px] text-slate-500">${escapeHtml(info.filter(Boolean).join(' • '))}</p>
+      <div class="flex flex-wrap gap-1">${buttons.join('')}</div>
+    </div>`;
+  }).join('') || '<p class="p-4 text-slate-400 text-center text-xs">Semua pasien hari sebelumnya sudah selesai.</p>';
 }
 
 function findSterilVisit(id) {
@@ -2252,6 +2278,8 @@ async function loadVisits({ silent = false } = {}) {
     state.visits = res.data || [];
     state.sterilBelum = res.sterilBelum || [];
     renderSterilBanner();
+    state.belumSelesai = res.belumSelesai || [];
+    renderBelumSelesai();
     renderArriveResults();
     if (state.visitDate) return; // sedang membuka riwayat: tampilannya tidak disentuh
     setVisitMessage('');
@@ -2265,7 +2293,11 @@ async function loadVisits({ silent = false } = {}) {
 }
 
 async function runVisitAction(btn, loadingText, fn) {
-  if (state.visitBusy) return;
+  if (state.visitBusy) {
+    // Tanpa tombol = aksi lanjutan (mis. setelah pasien baru disimpan): jangan gagal diam-diam
+    if (!btn) showToast('Pasien belum masuk antrean karena ada proses lain. Masukkan lewat + Pasien Datang.', 'warning');
+    return;
+  }
   state.visitBusy = true;
   setLoadingButton(btn, true, loadingText);
   try {
@@ -2286,7 +2318,8 @@ function createVisit(patientId, btn) {
     state.visits.push(res.data);
     showVisitsToday();
     closeModal('modal-visit-arrive');
-    switchTab('dashboard');
+    // Sedang mengisi RM: tetap di formulirnya
+    if (currentTab() !== 'input') switchTab('dashboard');
     showToast(`${res.data.nama_pasien} masuk antrean (Registrasi).`);
   });
 }
@@ -2306,6 +2339,8 @@ function moveVisit(id, from, to, btn, terapis = '') {
     }
     if (!res.ok) throw new Error(res.error || 'Gagal mengubah status.');
     Object.assign(v, res.data);
+    state.belumSelesai = state.belumSelesai.filter(x => x.status !== 'selesai');
+    renderBelumSelesai();
     renderVisits();
     closeModal('modal-visit-terapis');
   });
@@ -2338,11 +2373,13 @@ function handleVisitMove(id, to, btn) {
 
 function handleVisitDelete(id, btn) {
   const v = findVisit(id);
-  if (!v || !confirm(`Hapus ${v.nama_pasien} dari antrean hari ini?`)) return;
+  if (!v || !confirm(`Hapus ${v.nama_pasien} dari antrean ${state.belumSelesai.includes(v) ? `tanggal ${formatDateId(v.tanggal)}` : 'hari ini'}?`)) return;
   runVisitAction(btn, 'Menghapus...', async () => {
     const res = await apiPost({ action: 'delete_visit', id: v.id });
     if (!res.ok) throw new Error(res.error || 'Gagal menghapus kunjungan.');
     state.visits = state.visits.filter(x => x !== v);
+    state.belumSelesai = state.belumSelesai.filter(x => x !== v);
+    renderBelumSelesai();
     renderVisits();
     showToast('Kunjungan dihapus dari antrean.');
   });
@@ -3585,6 +3622,7 @@ async function handlePatientSubmit(e) {
     e.target.reset();
     closeModal('modal-patient');
     showToast(`Pasien ${created.nama} (${created.no_rm}) tersimpan.`);
+    const fromBooking = !!state.bookingAfterPatient;
     if (state.bookingAfterPatient) {
       const keep = state.bookingAfterPatient;
       state.bookingAfterPatient = null;
@@ -3592,6 +3630,9 @@ async function handlePatientSubmit(e) {
     }
     if (state.visitAfterPatient) {
       state.visitAfterPatient = false;
+      await createVisit(created.id, null);
+    } else if (!fromBooking && visitsEnabled() && can('antrean') &&
+      confirm(`Pasien ${created.nama} (${created.no_rm}) tersimpan.\n\nMasukkan ke antrean hari ini?`)) {
       await createVisit(created.id, null);
     }
   } catch (err) {
@@ -3702,12 +3743,15 @@ async function handleRecordSubmit(e) {
     const res = await apiPost({ action: 'create_record', sendWa, waMessage, data, visit_id: visitId });
     if (!res.ok) throw new Error(res.error || 'Gagal menyimpan rekam medis.');
 
+    const antrean = { masuk: ' Pasien masuk antrean hari ini.', tertaut: visitId ? '' : ' Terhubung ke antrean hari ini.',
+      gagal: ' Antrean gagal diperbarui, periksa Dashboard.' }[res.antrean] || '';
     if (sendWa && res.waResult && res.waResult.skipped) {
-      showToast('RM tersimpan, tapi WA API belum diatur di Script Properties.', 'warning');
+      showToast(`RM tersimpan, tapi WA API belum diatur di Script Properties.${antrean}`, 'warning');
     } else if (sendWa && res.waResult && !res.waResult.ok) {
-      showToast(`RM tersimpan, namun kirim WA gagal. ${res.waResult.error || ''}`.trim(), 'warning');
+      showToast(`RM tersimpan, namun kirim WA gagal. ${res.waResult.error || ''}`.trim() + antrean, 'warning');
     } else {
-      showToast(sendWa ? 'Rekam medis tersimpan & WhatsApp terkirim.' : 'Rekam medis berhasil disimpan.');
+      showToast((sendWa ? 'Rekam medis tersimpan & WhatsApp terkirim.' : 'Rekam medis berhasil disimpan.') + antrean,
+        res.antrean === 'gagal' ? 'warning' : undefined);
     }
 
     resetRecordForm();
@@ -3898,6 +3942,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (state.bookingForm) setBookingStatus(state.bookingForm.booking.id, 'Ubah Jadwal', e.currentTarget);
   });
   $('btn-steril-banner').addEventListener('click', openSterilList);
+  $('btn-late-banner').addEventListener('click', () => openModal('modal-visit-late'));
   $('visit-date').addEventListener('change', (e) => handleVisitDateChange(e.currentTarget.value));
   $('btn-visit-today').addEventListener('click', (e) => {
     const btn = e.currentTarget;

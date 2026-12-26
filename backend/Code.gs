@@ -802,12 +802,15 @@ function visitTindakan_(rec) {
   return layananList_(rec && rec.layanan).map((jenis, i) => ({ jenis: jenis, terapis: String(rec[`terapis_tindakan_${i + 1}`] || '') }));
 }
 
-// Antrean satu tanggal + kunjungan dari semua tanggal yang sterilisasinya belum lengkap
+// Antrean satu tanggal + dari semua tanggal: kunjungan yang sterilisasinya belum lengkap dan
+// kunjungan hari sebelumnya yang belum Selesai
 function visitsWithSteril_(tanggal) {
   const day = /^\d{4}-\d{2}-\d{2}$/.test(String(tanggal || '')) ? tanggal : todayWib_();
+  const today = todayWib_();
   const needSteril = v => v.status === 'selesai' && v.wajib_steril === 'ya';
+  const tertinggal = v => v.status !== 'selesai' && v.tanggal && v.tanggal < today;
   const visits = listVisitsRaw_()
-    .filter(v => v.tanggal === day || needSteril(v))
+    .filter(v => v.tanggal === day || needSteril(v) || tertinggal(v))
     .sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)));
   // Terapis konsultasi & tindakan diambil dari RM yang tertaut
   const records = visits.some(v => v.record_id) ? sheetToObjects_('RekamMedis', RECORD_HEADERS) : [];
@@ -827,6 +830,7 @@ function visitsWithSteril_(tanggal) {
   });
   return {
     data: visits.filter(v => v.tanggal === day),
+    belumSelesai: visits.filter(tertinggal).sort((a, b) => String(a.tanggal).localeCompare(String(b.tanggal))),
     sterilBelum: visits.filter(v => needSteril(v) &&
       v.tindakan.some(t => !v.steril.some(s => s.tindakan === t.jenis)))
   };
@@ -910,15 +914,34 @@ function addVisit_(patientId, user, terapis) {
   return { visit: visit };
 }
 
-// "+ Pasien Datang". Bila pasien punya booking hari ini, booking itu ikut menjadi Datang.
-function handleCreateVisit_(body, user) {
+// Pasien datang: masuk antrean, dan booking-nya hari ini (bila ada) ikut menjadi Datang.
+// Mengembalikan { error } atau { visit }.
+function arriveVisit_(patientId, user, terapis) {
   const day = todayWib_();
   const booking = listBookingsRaw_().find(b => b.tanggal === day &&
-    String(b.patient_id) === String(body.patient_id) && BOOKING_MENUNGGU.indexOf(b.status) >= 0);
-  const res = addVisit_(body.patient_id, user, booking ? booking.terapis : '');
-  if (res.error) return jsonResponse_({ ok: false, error: res.error });
-  if (booking) changeBooking_(booking, { status: 'Datang', visit_id: res.visit.id }, user);
-  return jsonResponse_({ ok: true, data: res.visit });
+    String(b.patient_id) === String(patientId) && BOOKING_MENUNGGU.indexOf(b.status) >= 0);
+  const res = addVisit_(patientId, user, terapis || (booking ? booking.terapis : ''));
+  if (booking && res.visit) changeBooking_(booking, { status: 'Datang', visit_id: res.visit.id }, user);
+  return res;
+}
+
+function handleCreateVisit_(body, user) {
+  const res = arriveVisit_(body.patient_id, user, '');
+  return jsonResponse_(res.error ? { ok: false, error: res.error } : { ok: true, data: res.visit });
+}
+
+// RM bertanggal hari ini yang disimpan tanpa lewat kartu antrean: pakai kunjungan hari ini yang belum
+// punya RM, atau masukkan pasien ke antrean. Mengembalikan 'tertaut', 'masuk', atau '' (tidak ada perubahan).
+function autoVisitRecord_(rec, user) {
+  const day = todayWib_();
+  if (!rec.patient_id || visitDate_(rec.tanggal_kunjungan) !== day) return '';
+  const visits = listVisitsRaw_().filter(v => v.tanggal === day && String(v.patient_id) === String(rec.patient_id));
+  const kosong = visits.filter(v => !v.record_id);
+  const visit = kosong.find(v => v.status !== 'selesai') || kosong.pop();
+  if (visit) return linkVisitRecord_(visit.id, rec.id, user, rec.terapis) ? 'tertaut' : '';
+  if (visits.some(v => v.status !== 'selesai') || !hasHak_(user, 'antrean')) return '';
+  const res = arriveVisit_(rec.patient_id, user, rec.terapis);
+  return res.visit && linkVisitRecord_(res.visit.id, rec.id, user, rec.terapis) ? 'masuk' : '';
 }
 
 function handleMoveVisit_(body, user) {
@@ -1687,8 +1710,12 @@ function laporanKunjungan_(d, p, mulai, sampai) {
 
   // RM yang disimpan langsung dari Registrasi mengisi jam konsultasi & terapi bersamaan: tahapnya tidak bisa dipisah
   const terpisah = v => v.jam_konsultasi && String(v.jam_konsultasi) !== String(v.jam_terapi);
+  // Pasien yang masuk antrean otomatis saat RM disimpan: jam datangnya sama dengan jam RM, bukan jam datang asli
+  const datangAsli = v => !v.jam_konsultasi || Math.abs(Date.parse(v.jam_konsultasi) - Date.parse(v.jam_registrasi)) >= 60000;
+  // Tahap yang baru ditekan pada hari lain (lupa diselesaikan) tidak menggambarkan lama sebenarnya
+  const hariSama = (v, jam) => wibText_(jam).slice(0, 10) === v.tanggal;
   const lama = (judul, a, b, boleh) => {
-    const menit = visits.filter(v => v[a] && v[b] && (!boleh || boleh(v)))
+    const menit = visits.filter(v => v[a] && v[b] && hariSama(v, v[a]) && hariSama(v, v[b]) && (!boleh || boleh(v)))
       .map(v => (Date.parse(v[b]) - Date.parse(v[a])) / 60000).filter(m => m >= 0 && m <= 720);
     if (!menit.length) return [judul, null, null, null, 0];
     return [judul, Math.round(menit.reduce((x, y) => x + y, 0) / menit.length),
@@ -1710,13 +1737,13 @@ function laporanKunjungan_(d, p, mulai, sampai) {
       { judul: 'Jam kedatangan', batang: 1, kolom: [['Jam', 'teks'], ['Pasien datang', 'angka']], baris: jamRows },
       {
         judul: 'Lama tiap tahap (menit)',
-        catatan: 'Menurut jam tombol ditekan di antrean. Selisih lebih dari 12 jam tidak dihitung. Menunggu dan Konsultasi hanya dihitung bila tahap Konsultasi ditekan terpisah.',
+        catatan: 'Menurut jam tombol ditekan di antrean. Tahap yang ditekan pada hari lain, atau selisihnya lebih dari 12 jam, tidak dihitung. Menunggu dan Konsultasi hanya dihitung bila tahap Konsultasi ditekan terpisah.',
         kolom: [['Tahap', 'teks'], ['Rata-rata', 'angka'], ['Tercepat', 'angka'], ['Terlama', 'angka'], ['Jumlah kunjungan', 'angka']],
         baris: [
-          lama('Menunggu (datang sampai konsultasi)', 'jam_registrasi', 'jam_konsultasi', terpisah),
+          lama('Menunggu (datang sampai konsultasi)', 'jam_registrasi', 'jam_konsultasi', v => terpisah(v) && datangAsli(v)),
           lama('Konsultasi', 'jam_konsultasi', 'jam_terapi', terpisah),
           lama('Tindakan terapi', 'jam_terapi', 'jam_selesai'),
-          lama('Seluruhnya (datang sampai selesai)', 'jam_registrasi', 'jam_selesai')
+          lama('Seluruhnya (datang sampai selesai)', 'jam_registrasi', 'jam_selesai', datangAsli)
         ]
       }
     ]
@@ -2521,12 +2548,19 @@ function doPost(e) {
       });
 
       let saved = row;
+      let antrean = '';
       if (mode === 'supabase') {
         const inserted = supabaseRequest_('medical_records', 'POST', row);
         saved = inserted[0];
       } else {
         appendObjectToSheet_('RekamMedis', RECORD_HEADERS, row);
-        if (body.visit_id) linkVisitRecord_(body.visit_id, row.id, user, row.terapis);
+        // RM sudah tersimpan: gangguan pada antrean tidak boleh membuat petugas menyimpan RM dua kali
+        try {
+          const linked = body.visit_id && linkVisitRecord_(body.visit_id, row.id, user, row.terapis);
+          antrean = linked ? 'tertaut' : autoVisitRecord_(row, user);
+        } catch (err) {
+          antrean = 'gagal';
+        }
       }
 
       let waResult = null;
@@ -2544,7 +2578,7 @@ function doPost(e) {
         }
       }
 
-      return jsonResponse_({ ok: true, data: saved, waResult: waResult });
+      return jsonResponse_({ ok: true, data: saved, waResult: waResult, antrean: antrean });
     }
 
     if (action === 'update_patient') {

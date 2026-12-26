@@ -122,6 +122,17 @@ test('jam datang & lama tahap memakai WIB; tahap yang tidak terpisah dan selisih
   assert.deepEqual(tabel(r, 'kunjungan', 'Lama').baris.map(x => x.slice(1)), [[15, 10, 20, 2], [15, 10, 20, 2], [40, 20, 60, 2], [75, 60, 90, 2]]);
 });
 
+test('lama tahap: pasien masuk otomatis dan yang diselesaikan hari lain tidak dihitung', () => {
+  const { isi, lap, tabel } = setup();
+  isi('Kunjungan', 'VISIT_HEADERS', [
+    // Masuk otomatis saat RM disimpan: hanya lama tindakan yang nyata
+    visit('v1', '1', T, { status: 'selesai', jam_registrasi: '2026-03-02T02:00:00.000Z', jam_konsultasi: '2026-03-02T02:00:01.000Z', jam_terapi: '2026-03-02T02:00:01.000Z', jam_selesai: '2026-03-02T02:30:01.000Z' }),
+    // Lupa diselesaikan, ditekan beruntun keesokan harinya
+    visit('v2', '2', T, { status: 'selesai', jam_registrasi: '2026-03-02T12:00:00.000Z', jam_konsultasi: '2026-03-03T01:00:00.000Z', jam_terapi: '2026-03-03T01:00:05.000Z', jam_selesai: '2026-03-03T01:00:09.000Z' })
+  ]);
+  assert.deepEqual(tabel(lap(), 'kunjungan', 'Lama').baris.map(x => x[4]), [0, 0, 1, 0]);
+});
+
 test('per hari, per bulan bila lebih dari 62 hari, dan hari tersibuk', () => {
   const { isi, lap, tabel } = setup();
   isi('RekamMedis', 'RECORD_HEADERS', [rm('a', '1', T), rm('b', '2', T), rm('c', '3', '2026-03-09'), rm('d', '4', '2026-03-10')]);
