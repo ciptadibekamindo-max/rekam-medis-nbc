@@ -33,8 +33,8 @@
 ### Level akun (Sheet: `Level`)
 `id` (`admin`/`terapis`/`lv_<uuid>`), `created_at`, `nama`, `hak` (`v1:` + daftar hak dipisah koma), `kelompok` (`admin`/`terapis`/kosong = bagian di jadwal kerja), `diubah_oleh`, `jam_diubah`.
 - Baris `admin`/`terapis` baru ada setelah haknya diubah; sebelum itu memakai isi awal `HAK_BAWAAN`. Nama & kelompok level bawaan tetap. Level tambahan hanya bisa dihapus bila tanpa anggota. Akun yang levelnya hilang dari sheet tidak punya hak.
-- Daftar hak (sama di `Code.gs` dan `app.js`, dijaga `tests/access.test.js`): `lihat_antrean`, `antrean`, `selesai`, `mundur_antrean`, `hapus_antrean`, `steril`, `steril_lain`, `lihat_pasien`, `pasien`, `import_pasien`, `lihat_rm`, `rm_awal`, `rm_tcm`, `rm_tindakan`, `kirim_wa`, `hapus_rm`, `lihat_booking`, `booking`, `lihat_kerja`, `atur_kerja`, `atur_klinik`, `lihat_laporan`, `unduh_laporan`. Hak mengubah otomatis menyertakan hak melihatnya (`HAK_SYARAT`).
-- Isi awal: Admin tanpa `selesai`, `mundur_antrean`, `rm_tcm`, `rm_tindakan`; Terapis tanpa `hapus_antrean`, `import_pasien`, `hapus_rm`, `atur_kerja`; keduanya tanpa `steril_lain`, `atur_klinik`, `lihat_laporan`, dan `unduh_laporan`.
+- Daftar hak (sama di `Code.gs` dan `app.js`, dijaga `tests/access.test.js`): `lihat_antrean`, `antrean`, `selesai`, `mundur_antrean`, `hapus_antrean`, `steril`, `steril_lain`, `lihat_pasien`, `pasien`, `import_pasien`, `hapus_pasien`, `lihat_rm`, `rm_awal`, `rm_tcm`, `rm_tindakan`, `kirim_wa`, `hapus_rm`, `lihat_booking`, `booking`, `lihat_kerja`, `atur_kerja`, `atur_klinik`, `lihat_laporan`, `unduh_laporan`. Hak mengubah otomatis menyertakan hak melihatnya (`HAK_SYARAT`).
+- Isi awal: Admin tanpa `selesai`, `mundur_antrean`, `rm_tcm`, `rm_tindakan`; Terapis tanpa `hapus_antrean`, `import_pasien`, `hapus_rm`, `atur_kerja`; keduanya tanpa `hapus_pasien`, `steril_lain`, `atur_klinik`, `lihat_laporan`, dan `unduh_laporan`.
 - Server menolak membuka data tanpa hak melihatnya; menu yang tidak boleh dilihat disembunyikan.
 
 ### Antrean kunjungan (Sheet: `Kunjungan`, hanya mode Google Sheets)
@@ -117,6 +117,7 @@
 - WhatsApp `WA_PROVIDER=woowa` + `WA_DEVICE_ID` diisi (WooWa CRM): POST JSON `{ deviceId, number: "62…", message }` ke `WA_API_URL` = `https://crm.woo-wa.com/send/message-text`; `WA_API_TOKEN` tidak diperlukan. `WA_PROVIDER=woowa` tanpa `WA_DEVICE_ID` (WooWa Eco lama): POST JSON `{ key: WA_API_TOKEN, phone_no: "62…", message }` ke `WA_API_URL` (mis. `http://<ip-server-woowa>/api/send_message`); keduanya berhasil hanya bila jawaban berisi `Success` (atau JSON `status: success` / `success: true`). Untuk provider selain `woowa`, `WA_DEVICE_ID` dikirim sebagai header `x-device-id` dan field `device_id`. `generic`: header `Authorization: <token>`, body `{ target, message }`. `bearer`: `Authorization: Bearer <token>`.
 - `POST { action: "delete_record", token, id }` (hak `hapus_rm`) → hapus data rekam medis berdasarkan ID.
 - `POST { action: "update_patient", token, id, data }` → perbarui data pasien (`no_rm`, `id`, `created_at` tetap); `nama` & `no_wa` baru ikut disalin ke `nama_pasien` & `no_wa` semua rekam medis pasien tersebut. Respons: `{ ok, data, recordsUpdated }`.
+- `POST { action: "delete_patient", token, id }` (hak `hapus_pasien`) → hapus pasien. Ditolak (`code: "DIPAKAI"`) bila masih punya rekam medis, kunjungan di antrean, atau booking aktif. `create_record` menolak `patient_id` yang sudah dihapus (mode Sheets).
 - `POST { action: "update_record", token, id, data }` → perbarui rekam medis (`id`, `created_at`, `wa_terkirim` tetap). ID tidak ditemukan → `{ ok: false, error: "Data tidak ditemukan." }`.
 
 ## 5. Keamanan & Batasan

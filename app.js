@@ -118,6 +118,7 @@ const HAK = {
   lihat_pasien: 'Lihat data pasien',
   pasien: 'Daftar dan edit pasien',
   import_pasien: 'Import pasien dari Excel',
+  hapus_pasien: 'Hapus data pasien',
   lihat_rm: 'Lihat riwayat RM dan cetak',
   rm_awal: 'Isi data awal RM',
   rm_tcm: 'Isi Pemeriksaan TCM',
@@ -136,7 +137,7 @@ const HAK = {
 const HAK_SYARAT = {
   antrean: ['lihat_antrean', 'lihat_pasien'], selesai: ['lihat_antrean'], mundur_antrean: ['lihat_antrean'],
   hapus_antrean: ['lihat_antrean'], steril: ['lihat_antrean'], steril_lain: ['steril', 'lihat_antrean'],
-  pasien: ['lihat_pasien'], import_pasien: ['lihat_pasien'],
+  pasien: ['lihat_pasien'], import_pasien: ['lihat_pasien'], hapus_pasien: ['lihat_pasien'],
   rm_awal: ['lihat_rm', 'lihat_pasien'], rm_tcm: ['lihat_rm'], rm_tindakan: ['lihat_rm'],
   kirim_wa: ['lihat_rm'], hapus_rm: ['lihat_rm'],
   booking: ['lihat_booking', 'lihat_pasien'], atur_kerja: ['lihat_kerja'], atur_klinik: ['lihat_booking'],
@@ -152,7 +153,7 @@ const HAK_BAWAAN = {
 // Pembagian di menu Hak Akses
 const HAK_GRUP = [
   ['Dashboard', ['lihat_antrean', 'antrean', 'selesai', 'mundur_antrean', 'hapus_antrean', 'steril', 'steril_lain']],
-  ['Pasien', ['lihat_pasien', 'pasien', 'import_pasien']],
+  ['Pasien', ['lihat_pasien', 'pasien', 'import_pasien', 'hapus_pasien']],
   ['Rekam medis', ['lihat_rm', 'rm_awal', 'rm_tcm', 'rm_tindakan', 'kirim_wa', 'hapus_rm']],
   ['Jadwal', ['lihat_booking', 'booking', 'lihat_kerja', 'atur_kerja', 'atur_klinik']],
   ['Laporan', ['lihat_laporan', 'unduh_laporan']]
@@ -1371,7 +1372,8 @@ function renderPatients() {
         ${p.tindakan_diinginkan ? `<p class="text-xs text-slate-600 mt-0.5 break-words">Tindakan diinginkan: ${escapeHtml(p.tindakan_diinginkan)}</p>` : ''}
         ${p.riwayat_alergi ? `<p class="text-xs font-semibold text-nbc-red bg-red-50 border border-red-200 rounded px-2 py-1 mt-2">Alergi: ${escapeHtml(p.riwayat_alergi)}</p>` : ''}
       </div>
-      <div class="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+      <div class="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-slate-100">
+        ${can('hapus_pasien') ? `<button type="button" data-action="delete-patient" data-id="${escapeHtml(p.id)}" class="px-3 py-1.5 rounded-lg border border-red-200 text-nbc-red text-xs font-semibold hover:bg-red-50 transition">Hapus</button>` : ''}
         <button type="button" data-action="print-ldp" data-id="${escapeHtml(p.id)}" class="px-3 py-1.5 rounded-lg border border-slate-300 text-slate-600 text-xs font-semibold hover:bg-slate-50 transition">Cetak LDP</button>
         ${can('pasien') ? `<button type="button" data-action="edit-patient" data-id="${escapeHtml(p.id)}" class="px-3 py-1.5 rounded-lg border border-nbc-green text-nbc-green text-xs font-semibold hover:bg-green-50 transition">Edit</button>` : ''}
         ${can('rm_awal') ? `<button type="button" data-action="new-rm-for-patient" data-id="${escapeHtml(p.id)}" class="px-3 py-1.5 rounded-lg bg-nbc-green text-white text-xs font-bold hover:bg-nbc-dark transition">Buat RM</button>` : ''}
@@ -4032,6 +4034,22 @@ async function handleDeleteRecord(recId) {
   }
 }
 
+async function handleDeletePatient(id, btn) {
+  const p = state.patients.find(x => String(x.id) === String(id));
+  if (!p || !confirm(`Hapus pasien ${p.nama} (No. RM ${p.no_rm})?\n\nData yang dihapus tidak bisa dikembalikan.`)) return;
+  setLoadingButton(btn, true, 'Menghapus...');
+  try {
+    const res = await apiPost({ action: 'delete_patient', id: p.id });
+    if (!res.ok) throw new Error(res.error || 'Gagal menghapus pasien.');
+    showToast(`Pasien ${p.nama} dihapus.`);
+    await refreshAll($('search-records').value.trim(), $('search-patients').value.trim());
+  } catch (err) {
+    showToast(err.message, 'error');
+  } finally {
+    setLoadingButton(btn, false);
+  }
+}
+
 async function handleTestPing() {
   const url = $('set-api-url').value.trim();
   const box = $('ping-result');
@@ -4344,6 +4362,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (action === 'delete-record') handleDeleteRecord(id);
     if (action === 'edit-record') startEditRecord(id);
     if (action === 'edit-patient') startEditPatient(id);
+    if (action === 'delete-patient') handleDeletePatient(id, btn);
     if (action === 'print-ldp') openLdp(id, '', btn);
     if (action === 'visit-ldp') openLdp('', id, btn);
     if (action === 'laporan-periode') setLaporanPeriode(id);

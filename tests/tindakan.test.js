@@ -8,7 +8,7 @@ const vm = require('node:vm');
 const { loadGas } = require('./gas-harness');
 const { userRow, withUsers, login, rowObj } = require('./user-helpers');
 
-const REC = { patient_id: 'p1', no_rm: '000001', nama_pasien: 'Siti', no_wa: '0811111111', keluhan_utama: 'Pegal', terapis: 'Ani' };
+const REC = { no_rm: '000001', nama_pasien: 'Siti', no_wa: '0811111111', keluhan_utama: 'Pegal', terapis: 'Ani' };
 const T = (layanan, t1 = '', t2 = '') => ({ ...REC, layanan, terapis_tindakan_1: t1, terapis_tindakan_2: t2 });
 const rows = (gas, name) => gas.sheet(name).slice(1).map(r => rowObj(gas.sheet(name)[0], r));
 const create = (gas, data, extra = {}) => gas.post({ action: 'create_record', token: 't', data, ...extra });

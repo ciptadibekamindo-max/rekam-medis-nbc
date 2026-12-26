@@ -63,6 +63,7 @@ const HAK = {
   lihat_pasien: 'Lihat data pasien',
   pasien: 'Daftar dan edit pasien',
   import_pasien: 'Import pasien dari Excel',
+  hapus_pasien: 'Hapus data pasien',
   lihat_rm: 'Lihat riwayat RM dan cetak',
   rm_awal: 'Isi data awal RM',
   rm_tcm: 'Isi Pemeriksaan TCM',
@@ -81,7 +82,7 @@ const HAK = {
 const HAK_SYARAT = {
   antrean: ['lihat_antrean', 'lihat_pasien'], selesai: ['lihat_antrean'], mundur_antrean: ['lihat_antrean'],
   hapus_antrean: ['lihat_antrean'], steril: ['lihat_antrean'], steril_lain: ['steril', 'lihat_antrean'],
-  pasien: ['lihat_pasien'], import_pasien: ['lihat_pasien'],
+  pasien: ['lihat_pasien'], import_pasien: ['lihat_pasien'], hapus_pasien: ['lihat_pasien'],
   rm_awal: ['lihat_rm', 'lihat_pasien'], rm_tcm: ['lihat_rm'], rm_tindakan: ['lihat_rm'],
   kirim_wa: ['lihat_rm'], hapus_rm: ['lihat_rm'],
   booking: ['lihat_booking', 'lihat_pasien'], atur_kerja: ['lihat_kerja'], atur_klinik: ['lihat_booking'],
@@ -96,7 +97,7 @@ const HAK_BAWAAN = {
 };
 // Hak yang wajib dimiliki per aksi POST. RM, move_visit, dan set_libur diperiksa di handler-nya.
 const ACTION_HAK = {
-  create_patient: 'pasien', update_patient: 'pasien', import_patients: 'import_pasien',
+  create_patient: 'pasien', update_patient: 'pasien', import_patients: 'import_pasien', delete_patient: 'hapus_pasien',
   create_visit: 'antrean', delete_visit: 'hapus_antrean', save_steril: 'steril',
   save_booking: 'booking', set_booking_status: 'booking', save_jadwal: 'atur_klinik',
   save_pola_kerja: 'atur_kerja', save_hari_kerja: 'atur_kerja',
@@ -673,6 +674,39 @@ function manualRmError_(rm, mode) {
     ? (supabaseRequest_(`patients?select=nama&no_rm=eq.${encodeURIComponent(rm)}&limit=1`, 'GET') || [])[0]
     : sheetToObjects_('Pasien', PATIENT_HEADERS).find(p => normRm_(p.no_rm) === rm);
   return owner ? `Nomor RM ${rm} sudah dipakai pasien ${owner.nama}.` : '';
+}
+
+// Hanya pasien tanpa RM, antrean, dan booking aktif (salah daftar / ganda) yang boleh dihapus,
+// supaya riwayat medis tidak hilang atau kehilangan pemiliknya.
+function handleDeletePatient_(body, mode) {
+  if (!body.id) return jsonResponse_({ ok: false, error: 'Parameter id wajib diisi.' });
+  const enc = encodeURIComponent(body.id);
+  const patient = mode === 'supabase'
+    ? (supabaseRequest_(`patients?select=id,nama,no_rm&id=eq.${enc}&limit=1`, 'GET') || [])[0]
+    : sheetToObjects_('Pasien', PATIENT_HEADERS).find(p => String(p.id) === String(body.id));
+  if (!patient) return jsonResponse_({ ok: false, error: 'Data pasien tidak ditemukan. Mungkin sudah dihapus.' });
+
+  const rm = normRm_(patient.no_rm);
+  // RM lama bisa tanpa patient_id: dikenali dari nomor RM-nya
+  const milik = r => r.patient_id ? String(r.patient_id) === String(patient.id) : !!rm && normRm_(r.no_rm) === rm;
+  const sisa = [];
+  const catat = (jumlah, nama) => { if (jumlah) sisa.push(`${jumlah} ${nama}`); };
+  if (mode === 'supabase') {
+    const cari = [`patient_id=eq.${enc}`].concat(rm ? `patient_id=is.null&no_rm=eq.${encodeURIComponent(rm)}` : []);
+    catat(cari.reduce((n, q) => n + (supabaseRequest_(`medical_records?select=id&${q}`, 'GET') || []).length, 0), 'rekam medis');
+  } else {
+    catat(sheetToObjects_('RekamMedis', RECORD_HEADERS).filter(milik).length, 'rekam medis');
+    catat(listVisitsRaw_().filter(milik).length, 'kunjungan di antrean');
+    catat(listBookingsRaw_().filter(b => milik(b) &&
+      (BOOKING_MENUNGGU.indexOf(b.status) >= 0 || (b.status === 'Ubah Jadwal' && !b.pindah_ke))).length, 'booking aktif');
+  }
+  if (sisa.length) {
+    return jsonResponse_({ ok: false, code: 'DIPAKAI', error: `${patient.nama} belum bisa dihapus karena masih punya ${sisa.join(', ')}.` });
+  }
+
+  if (mode === 'supabase') supabaseRequest_(`patients?id=eq.${enc}`, 'DELETE');
+  else deleteSheetRowById_('Pasien', PATIENT_HEADERS, patient.id);
+  return jsonResponse_({ ok: true, id: patient.id });
 }
 
 // Kunci pasien ganda tanpa No RM: nama (tanpa beda huruf/spasi) + WA
@@ -2562,6 +2596,8 @@ function doPost(e) {
       return jsonResponse_({ ok: true, data: row });
     }
 
+    if (action === 'delete_patient') return handleDeletePatient_(body, mode);
+
     if (action === 'create_record') {
       const d = body.data || {};
       if (!d.nama_pasien || !d.keluhan_utama) {
@@ -2570,6 +2606,11 @@ function doPost(e) {
       if (!String(d.terapis || '').trim()) return jsonResponse_({ ok: false, error: 'Pilih terapis konsultasi.' });
       const programError = programError_(d);
       if (programError) return jsonResponse_({ ok: false, error: programError });
+      // Pasiennya dihapus petugas lain selagi formulir diisi
+      if (d.patient_id && mode === 'sheets' &&
+        !sheetToObjects_('Pasien', PATIENT_HEADERS).some(p => String(p.id) === String(d.patient_id))) {
+        return jsonResponse_({ ok: false, error: 'Data pasien ini sudah dihapus. Daftarkan ulang pasiennya, lalu pilih lagi.' });
+      }
       if (body.visit_id && mode === 'sheets') {
         // Dua petugas mengisi pasien yang sama: RM kedua tidak boleh menggantikan yang pertama
         const visit = listVisitsRaw_().find(v => String(v.id) === String(body.visit_id));

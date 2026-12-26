@@ -254,7 +254,7 @@ test('RM tanggal lampau atau tanpa pasien terdaftar tidak menyentuh antrean', ()
   const before = JSON.stringify(gas.sheet('Kunjungan'));
   assert.equal(rm(gas, { tanggal_kunjungan: '2026-01-05' }).antrean, '');
   assert.equal(rm(gas, { patient_id: null }).antrean, '');
-  assert.equal(rm(gas, { patient_id: 'tidak-ada' }).antrean, '');
+  assert.match(gas.post({ action: 'create_record', token: 't', data: { patient_id: 'tidak-ada', nama_pasien: 'X', keluhan_utama: 'Pegal', terapis: 'Ani' } }).error, /sudah dihapus/);
   assert.equal(JSON.stringify(gas.sheet('Kunjungan')), before);
 });
 

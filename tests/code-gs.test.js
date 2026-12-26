@@ -36,7 +36,7 @@ function rowObj(headers, row) {
 }
 
 const editData = (overrides = {}) => ({
-  patient_id: 'pat-1', no_rm: 'NBC-20261201-AAAA', nama_pasien: 'Siti', no_wa: '62811',
+  no_rm: 'NBC-20261201-AAAA', nama_pasien: 'Siti', no_wa: '62811',
   tanggal_kunjungan: '2026-12-02', terapis: 'Budi', keluhan_utama: 'baru', ...overrides
 });
 
