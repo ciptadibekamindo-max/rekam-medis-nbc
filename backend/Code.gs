@@ -137,9 +137,10 @@ const STERIL_TEMPAT = 'Sudah dibersihkan';
 // Booking terapi: satu baris per booking; pindah waktu = baris baru, baris lama menjadi "Ubah Jadwal"
 const BOOKING_HEADERS = [
   'id', 'created_at', 'tanggal', 'jam', 'patient_id', 'no_rm', 'nama_pasien', 'no_wa', 'terapis', 'tindakan',
-  'catatan', 'status', 'visit_id', 'pindah_dari', 'pindah_ke', 'dibuat_oleh', 'diubah_oleh', 'jam_diubah', 'riwayat'
+  'catatan', 'status', 'visit_id', 'pindah_dari', 'pindah_ke', 'dibuat_oleh', 'diubah_oleh', 'jam_diubah', 'riwayat',
+  'keluhan_utama'
 ];
-const BOOKING_TEXT_COLS = ['tanggal', 'jam', 'no_rm', 'no_wa', 'catatan', 'riwayat'];
+const BOOKING_TEXT_COLS = ['tanggal', 'jam', 'no_rm', 'no_wa', 'catatan', 'riwayat', 'keluhan_utama'];
 // Hari libur: terapis kosong = klinik tutup sehari penuh
 const LIBUR_HEADERS = ['id', 'created_at', 'tanggal', 'terapis', 'keterangan', 'dibuat_oleh'];
 const BOOKING_MENUNGGU = ['Terjadwal', 'Terkonfirmasi'];
@@ -1383,7 +1384,7 @@ function jadwalHarian_(tanggal) {
   };
 }
 
-// Tiga pemakaian: booking baru; `id` = ubah terapis/tindakan/catatan; `from_id` = pindah waktu
+// Tiga pemakaian: booking baru; `id` = ubah keluhan/terapis/tindakan/catatan; `from_id` = pindah waktu
 function handleSaveBooking_(body, user) {
   const d = body.data || {};
   const bookings = listBookingsRaw_();
@@ -1392,6 +1393,8 @@ function handleSaveBooking_(body, user) {
   const refId = body.id || body.from_id;
   const old = refId ? bookings.find(b => String(b.id) === String(refId)) : null;
   if (refId && !old) return jsonResponse_({ ok: false, error: 'Booking tidak ditemukan.' });
+  // Halaman yang belum dimuat ulang tidak mengirim keluhan: pertahankan yang tersimpan
+  isi.keluhan_utama = text(d.keluhan_utama === undefined && old ? old.keluhan_utama : d.keluhan_utama, 500);
   if (isi.terapis && !(old && old.terapis === isi.terapis) && terapisNames_().indexOf(isi.terapis) < 0) {
     return jsonResponse_({ ok: false, error: 'Terapis tidak ada di daftar terapis aktif.' });
   }

@@ -2665,6 +2665,7 @@ function renderBookingCard(b, day, withDate = false) {
         <span class="shrink-0 px-2 py-0.5 rounded-full border text-[11px] font-semibold ${BOOKING_BADGE[b.status] || ''}">${escapeHtml(b.status)}</span>
       </div>
       <p class="text-[11px] text-slate-500">${escapeHtml(detail)}</p>
+      ${b.keluhan_utama ? `<p class="text-[11px] text-slate-600 break-words">Keluhan: ${escapeHtml(b.keluhan_utama)}</p>` : ''}
       <p class="text-[11px] text-slate-600">Terapis: ${escapeHtml(b.terapis || 'belum ditentukan')}${off ? ` <span class="font-semibold text-nbc-red">(${escapeHtml(off)})</span>` : ''}</p>
       ${b.catatan ? `<p class="text-[11px] text-slate-600 break-words">Catatan: ${escapeHtml(b.catatan)}</p>` : ''}
       ${buttons.length ? `<div class="flex flex-wrap gap-1">${buttons.join('')}</div>` : ''}
@@ -2802,6 +2803,7 @@ function openBookingForm({ mode = 'baru', booking = null, patient = null, tangga
   $('booking-tindakan').innerHTML = '<option value="">-- Belum ditentukan --</option>' +
     jenis.map(o => `<option value="${escapeHtml(o)}">${escapeHtml(o)}</option>`).join('');
   $('booking-tindakan').value = b.tindakan || '';
+  $('booking-keluhan').value = b.keluhan_utama || '';
   $('booking-catatan').value = b.catatan || '';
   $('btn-booking-later').classList.toggle('hidden', !(mode === 'pindah' && BOOKING_MENUNGGU.includes(booking.status)));
   renderBookingPatient();
@@ -2909,6 +2911,7 @@ function bookingValues() {
   return {
     tanggal: $('booking-tanggal').value,
     jam: $('booking-jam').value,
+    keluhan_utama: $('booking-keluhan').value.trim(),
     terapis: $('booking-terapis').value,
     tindakan: $('booking-tindakan').value,
     catatan: $('booking-catatan').value.trim()

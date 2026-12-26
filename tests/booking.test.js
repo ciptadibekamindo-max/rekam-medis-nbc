@@ -168,6 +168,28 @@ test('ubah terapis/tindakan tanpa mengganti waktu', () => {
   assert.deepEqual([r.terapis, r.tindakan, r.tanggal, r.jam], ['Budi', 'Gurah', SENIN, '09:00']);
 });
 
+test('keluhan utama tersimpan, ikut saat diubah/dipindah, dan tidak hilang oleh halaman versi lama', () => {
+  const { gas, depan, p } = setup();
+  const post = (data, ref = {}) => gas.post({ action: 'save_booking', token: depan, data, ...ref });
+  // Sheet Booking yang sudah ada sebelum kolom ini dibuat
+  post({ patient_id: p[1].id, tanggal: SENIN, jam: '10:00' });
+  const sheet = gas.sheet('Booking');
+  assert.equal(sheet[0].pop(), 'keluhan_utama');
+  sheet[1].pop();
+  const b = post({ patient_id: p[0].id, tanggal: SENIN, jam: '09:00', keluhan_utama: ' Nyeri pinggang ' }).data;
+  assert.equal(gas.sheet('Booking')[0].slice(-1)[0], 'keluhan_utama');
+  const get = id => rows(gas, 'Booking').find(r => r.id === id).keluhan_utama;
+  assert.equal(get(b.id), 'Nyeri pinggang');
+  assert.equal(post({ tindakan: 'Gurah' }, { id: b.id }).ok, true);
+  assert.equal(get(b.id), 'Nyeri pinggang');
+  assert.equal(post({ keluhan_utama: 'Pusing' }, { id: b.id }).ok, true);
+  assert.equal(get(b.id), 'Pusing');
+  const baru = post({ tanggal: SENIN, jam: '11:00' }, { from_id: b.id }).data;
+  assert.equal(get(baru.id), 'Pusing');
+  assert.equal(post({ keluhan_utama: '' }, { id: baru.id }).ok, true);
+  assert.equal(get(baru.id), '');
+});
+
 test('libur terapis & klinik', () => {
   const { gas, own, depan, book, day } = setup();
   book(0, SENIN, '09:00', 'Ani');
