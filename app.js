@@ -53,6 +53,11 @@ const state = {
   levels: [],               // level akun beserta haknya (Administrator)
   accessLevelId: 'admin',   // level yang dipilih di menu Hak Akses
   accessDraft: null,        // centang yang belum disimpan
+  laporan: null,            // jawaban action laporan
+  laporanPeriode: 'bulan',  // tombol periode yang dipilih; '' = tanggal bebas
+  laporanBagian: 'ringkasan', // bagian yang tampil, atau 'semua'
+  laporanSeq: 0,
+  laporanBusy: false,
   recordVisit: null,        // kunjungan antrean yang sedang dibuatkan RM
   visitAfterPatient: false, // pasien baru dari "Pasien Datang" langsung masuk antrean
   arrivePatients: [],
@@ -122,7 +127,9 @@ const HAK = {
   booking: 'Atur booking dan libur terapis',
   lihat_kerja: 'Lihat jadwal kerja',
   atur_kerja: 'Atur jadwal kerja',
-  atur_klinik: 'Atur jam buka, ruangan, dan libur klinik'
+  atur_klinik: 'Atur jam buka, ruangan, dan libur klinik',
+  lihat_laporan: 'Lihat dan cetak laporan',
+  unduh_laporan: 'Unduh laporan ke Excel'
 };
 // Hak yang ikut dibutuhkan (sudah termasuk syarat dari syaratnya)
 const HAK_SYARAT = {
@@ -131,7 +138,8 @@ const HAK_SYARAT = {
   pasien: ['lihat_pasien'], import_pasien: ['lihat_pasien'],
   rm_awal: ['lihat_rm', 'lihat_pasien'], rm_tcm: ['lihat_rm'], rm_tindakan: ['lihat_rm'],
   kirim_wa: ['lihat_rm'], hapus_rm: ['lihat_rm'],
-  booking: ['lihat_booking', 'lihat_pasien'], atur_kerja: ['lihat_kerja'], atur_klinik: ['lihat_booking']
+  booking: ['lihat_booking', 'lihat_pasien'], atur_kerja: ['lihat_kerja'], atur_klinik: ['lihat_booking'],
+  unduh_laporan: ['lihat_laporan']
 };
 // Isi awal level bawaan
 const HAK_BAWAAN = {
@@ -145,7 +153,8 @@ const HAK_GRUP = [
   ['Dashboard', ['lihat_antrean', 'antrean', 'selesai', 'mundur_antrean', 'hapus_antrean', 'steril', 'steril_lain']],
   ['Pasien', ['lihat_pasien', 'pasien', 'import_pasien']],
   ['Rekam medis', ['lihat_rm', 'rm_awal', 'rm_tcm', 'rm_tindakan', 'kirim_wa', 'hapus_rm']],
-  ['Jadwal', ['lihat_booking', 'booking', 'lihat_kerja', 'atur_kerja', 'atur_klinik']]
+  ['Jadwal', ['lihat_booking', 'booking', 'lihat_kerja', 'atur_kerja', 'atur_klinik']],
+  ['Laporan', ['lihat_laporan', 'unduh_laporan']]
 ];
 const KELOMPOK_LABEL = { admin: 'Kelompok Admin', terapis: 'Kelompok Terapis', '': 'Tidak dijadwalkan' };
 
@@ -175,7 +184,7 @@ function can(hak) {
 }
 
 // Menu yang boleh dibuka akun ini. Pengguna & Hak Akses khusus Administrator.
-const TAB_HAK = { dashboard: ['lihat_antrean'], input: ['rm_awal'], jadwal: ['lihat_booking', 'lihat_kerja'], riwayat: ['lihat_rm'], pasien: ['lihat_pasien'] };
+const TAB_HAK = { dashboard: ['lihat_antrean'], input: ['rm_awal'], jadwal: ['lihat_booking', 'lihat_kerja'], riwayat: ['lihat_rm'], pasien: ['lihat_pasien'], laporan: ['lihat_laporan'] };
 
 function tabAllowed(tab) {
   if (tab === 'pengguna' || tab === 'hak') return isAdministrator();
@@ -185,7 +194,7 @@ function tabAllowed(tab) {
 
 // Menu pertama yang boleh dibuka; 'kosong' bila tidak ada sama sekali
 function firstTab() {
-  return ['dashboard', 'jadwal', 'pasien', 'riwayat', 'input'].find(tabAllowed) || 'kosong';
+  return ['dashboard', 'jadwal', 'pasien', 'riwayat', 'input', 'laporan'].find(tabAllowed) || 'kosong';
 }
 
 function canClinical() {
@@ -287,6 +296,7 @@ function wipeUserData() {
   renderRecords();
   renderUsers();
   renderAccess();
+  resetLaporan();
   $('search-records').value = '';
   $('search-patients').value = '';
   switchTab('dashboard');
@@ -819,7 +829,7 @@ async function apiPost(payload) {
 
 // ---------------- Navigasi & Modal ----------------
 const TAB_TITLES = {
-  kosong: 'Belum ada akses', dashboard: 'Dashboard', input: 'Input Rekam Medis', jadwal: 'Jadwal', riwayat: 'Riwayat Rekam Medis', pasien: 'Data Pasien', pengguna: 'Pengguna', hak: 'Hak Akses'
+  kosong: 'Belum ada akses', dashboard: 'Dashboard', input: 'Input Rekam Medis', jadwal: 'Jadwal', riwayat: 'Riwayat Rekam Medis', pasien: 'Data Pasien', laporan: 'Laporan', pengguna: 'Pengguna', hak: 'Hak Akses'
 };
 
 // Sidebar lebar / ringkas (laptop & tablet); pilihan diingat di perangkat ini
@@ -855,6 +865,10 @@ function switchTab(tabName) {
   if ((tabName === 'pengguna' || tabName === 'hak') && isAdministrator()) loadUsers();
   if (tabName === 'dashboard' && state.user) loadVisits({ silent: true });
   if (tabName === 'jadwal' && state.user) loadJadwalView({ silent: true });
+  if (tabName === 'laporan' && state.user && !state.laporan && !state.laporanBusy) {
+    if (state.laporanPeriode) setLaporanPeriode(state.laporanPeriode);
+    else loadLaporan();
+  }
 }
 
 function openModal(id) {
@@ -3111,6 +3125,207 @@ function printKerja() {
   openModal('print-area');
 }
 
+// ---------------- Menu Laporan ----------------
+// Server mengirim tabel siap tampil; layar, cetak, dan Excel memakai tabel yang sama.
+const LAPORAN_PERIODE = [['hari', 'Hari ini'], ['minggu', 'Minggu ini'], ['bulan', 'Bulan ini'], ['bulan-lalu', 'Bulan lalu'], ['tahun', 'Tahun ini']];
+
+function laporanRange(periode, today) {
+  if (periode === 'minggu') return [addDays(today, -((weekday(today) + 6) % 7)), today];
+  if (periode === 'bulan') return [`${today.slice(0, 8)}01`, today];
+  if (periode === 'bulan-lalu') {
+    const akhir = addDays(`${today.slice(0, 8)}01`, -1);
+    return [`${akhir.slice(0, 8)}01`, akhir];
+  }
+  if (periode === 'tahun') return [`${today.slice(0, 4)}-01-01`, today];
+  return [today, today];
+}
+
+function laporanRangeText(mulai, akhir) {
+  return mulai === akhir ? formatDateId(mulai) : `${formatDateId(mulai)} – ${formatDateId(akhir)}`;
+}
+
+function laporanCell(v, tipe) {
+  if (v === null || v === undefined || v === '') return '-';
+  if (tipe === 'angka') return Number(v).toLocaleString('id-ID');
+  if (tipe === 'tanggal') return `${HARI[weekday(v)]}, ${formatDateId(v)}`;
+  if (tipe === 'bulan') return new Date(`${v}-01T00:00:00`).toLocaleDateString('id-ID', { month: 'long', year: 'numeric' });
+  return String(v);
+}
+
+// Perbandingan dengan periode sebelumnya, mis. "sebelumnya 8 (+25%)"
+function laporanBanding(k) {
+  if (k.sebelumnya === null) return 'sebelumnya tidak ada data';
+  const teks = `sebelumnya ${laporanCell(k.sebelumnya, 'angka')}${k.satuan}`;
+  if (k.nilai === null || k.satuan === '%' || !k.sebelumnya) return teks;
+  const beda = Math.round((k.nilai - k.sebelumnya) * 100 / k.sebelumnya);
+  return `${teks} (${beda > 0 ? '+' : ''}${beda}%)`;
+}
+
+// Tabel satu bagian untuk cetak & Excel; kartu Ringkasan ikut dijadikan tabel
+function laporanTables(b, lap) {
+  if (!b.kartu) return b.tabel;
+  return [{
+    judul: 'Ringkasan',
+    kolom: [['Keterangan', 'teks'], ['Periode ini', 'angka'], [`Sebelumnya (${laporanRangeText(lap.lalu.mulai, lap.lalu.akhir)})`, 'angka']],
+    baris: b.kartu.map(k => [`${k.label}${k.satuan ? ` (${k.satuan})` : ''}`, k.nilai, k.sebelumnya])
+  }];
+}
+
+function laporanShown() {
+  if (!state.laporan) return [];
+  return state.laporan.bagian.filter(b => state.laporanBagian === 'semua' || b.id === state.laporanBagian);
+}
+
+function renderLaporanTable(t) {
+  const max = t.batang === undefined ? 0 : Math.max(0, ...t.baris.map(r => Number(r[t.batang]) || 0));
+  const align = tipe => (tipe === 'angka' ? 'text-right tabular-nums' : 'text-left');
+  const lebar = t.kolom.length > 4 || t.baris.length > 12;
+  // Batang ditaruh tepat setelah kolom angka yang diwakilinya
+  const batang = (i, html) => (max && i === t.batang ? html : '');
+  const th = ([nama, tipe], i) => `<th scope="col" class="px-2 py-2 font-semibold ${align(tipe)}">${escapeHtml(nama)}</th>${batang(i, '<td class="w-1/3"></td>')}`;
+  const td = (v, i) => `<td class="px-2 py-1.5 ${align(t.kolom[i][1])} ${i ? '' : 'font-medium text-slate-900'}">${escapeHtml(laporanCell(v, t.kolom[i][1]))}</td>${
+    batang(i, `<td class="py-1.5 align-middle" aria-hidden="true"><div class="h-2.5 rounded-r bg-nbc-green" style="width:${Math.round((Number(v) || 0) * 100 / max)}%"></div></td>`)}`;
+  const isi = t.baris.length ? `
+    <div class="overflow-x-auto"><table class="w-full text-xs">
+      <thead><tr class="text-slate-500 border-b border-slate-200">${t.kolom.map(th).join('')}</tr></thead>
+      <tbody>${t.baris.map(r => `<tr class="border-b border-slate-100 last:border-0">${r.map(td).join('')}</tr>`).join('')}</tbody>
+    </table></div>` : '<p class="text-xs text-slate-500 py-3">Tidak ada data pada periode ini.</p>';
+  return `<div class="bg-white rounded-xl border border-slate-200 p-4 min-w-0 ${lebar ? 'lg:col-span-2' : ''}">
+    <h4 class="text-sm font-bold text-slate-900 mb-2">${escapeHtml(t.judul)}</h4>${isi}${t.catatan ? `<p class="text-[11px] text-slate-500 mt-2">${escapeHtml(t.catatan)}</p>` : ''}</div>`;
+}
+
+function renderLaporanBagian(b) {
+  const isi = b.kartu
+    ? `<div class="grid grid-cols-2 lg:grid-cols-4 gap-3">${b.kartu.map(k => `
+        <div class="bg-white rounded-xl border border-slate-200 p-4">
+          <p class="text-xs text-slate-500">${escapeHtml(k.label)}</p>
+          <p class="text-2xl font-bold text-slate-900 mt-1">${escapeHtml(laporanCell(k.nilai, 'angka'))}${k.nilai === null ? '' : escapeHtml(k.satuan)}</p>
+          <p class="text-[11px] text-slate-500 mt-1">${escapeHtml(laporanBanding(k))}</p>
+        </div>`).join('')}</div>`
+    : `<div class="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">${b.tabel.map(renderLaporanTable).join('')}</div>`;
+  return `<section class="space-y-3"><h3 class="font-bold text-base text-slate-900">${escapeHtml(b.judul)}</h3>${isi}
+    ${b.catatan.map(c => `<p class="text-xs text-slate-500">${escapeHtml(c)}</p>`).join('')}</section>`;
+}
+
+function renderLaporan() {
+  const lap = state.laporan;
+  const pil = on => `px-3 py-2 rounded-lg text-xs font-bold transition whitespace-nowrap ${on ? 'bg-nbc-green text-white' : 'text-slate-600 hover:bg-slate-50 border border-slate-200'}`;
+  $('laporan-periode').innerHTML = LAPORAN_PERIODE.map(([id, label]) =>
+    `<button type="button" data-action="laporan-periode" data-id="${id}" aria-pressed="${state.laporanPeriode === id}" class="${pil(state.laporanPeriode === id)}">${label}</button>`).join('');
+  const siap = !!lap && !state.laporanBusy;
+  $('btn-laporan-print').disabled = !siap;
+  $('btn-laporan-excel').disabled = !siap;
+  $('laporan-info').textContent = lap
+    ? `${laporanRangeText(lap.mulai, lap.akhir)}. Dibandingkan dengan ${laporanRangeText(lap.lalu.mulai, lap.lalu.akhir)}. Data diambil pukul ${formatTimeId(lap.dibuat)}.` : '';
+  $('laporan-bagian').innerHTML = !lap ? '' : [...lap.bagian, { id: 'semua', judul: 'Semua' }].map(b =>
+    `<button type="button" data-action="laporan-bagian" data-id="${escapeHtml(b.id)}" aria-pressed="${state.laporanBagian === b.id}" class="${pil(state.laporanBagian === b.id)}">${escapeHtml(b.judul)}</button>`).join('');
+  $('laporan-isi').innerHTML = lap ? laporanShown().map(renderLaporanBagian).join('')
+    : `<p class="text-xs text-slate-500 text-center py-8">${escapeHtml(state.laporanBusy ? 'Menyusun laporan...' : 'Pilih periode lalu tekan Tampilkan.')}</p>`;
+}
+
+async function loadLaporan() {
+  if (!state.user || !isConfigured() || !can('lihat_laporan')) return;
+  const mulai = $('laporan-mulai').value;
+  const akhir = $('laporan-akhir').value;
+  if (!mulai || !akhir) return showToast('Isi tanggal mulai dan akhir.', 'warning');
+  if (akhir < mulai) return showToast('Tanggal akhir harus sama atau setelah tanggal mulai.', 'warning');
+  const seq = ++state.laporanSeq;
+  const btn = $('btn-laporan-show');
+  if (!state.laporanBusy) setLoadingButton(btn, true, 'Memuat...'); // ganti periode saat masih memuat
+  state.laporan = null;
+  state.laporanBusy = true;
+  renderLaporan();
+  try {
+    const res = await apiGet({ action: 'laporan', mulai, akhir });
+    if (seq !== state.laporanSeq || !state.user) return;
+    if (!res.ok) throw new Error(res.error || 'Gagal memuat laporan.');
+    state.laporan = res.data;
+  } catch (err) {
+    if (seq === state.laporanSeq) showToast(err.message, 'error');
+  } finally {
+    if (seq === state.laporanSeq) {
+      state.laporanBusy = false;
+      setLoadingButton(btn, false);
+      renderLaporan();
+    }
+  }
+}
+
+function setLaporanPeriode(id) {
+  state.laporanPeriode = id;
+  [$('laporan-mulai').value, $('laporan-akhir').value] = laporanRange(id, todayISO());
+  return loadLaporan();
+}
+
+function resetLaporan() {
+  state.laporan = null;
+  state.laporanSeq += 1; // jawaban yang masih di jalan diabaikan
+  state.laporanBusy = false;
+  state.laporanPeriode = 'bulan';
+  state.laporanBagian = 'ringkasan';
+  setLoadingButton($('btn-laporan-show'), false);
+  renderLaporan();
+}
+
+// ---- Cetak A4, hitam-putih ----
+function laporanPrintHtml(lap, list) {
+  const td = 'border:1px solid #000; padding:3px 5px; font-size:10.5px;';
+  const align = tipe => (tipe === 'angka' ? 'text-align:right;' : 'text-align:left;');
+  const tabel = t => `<h4 style="font-size:12px; font-weight:700; margin:10px 0 4px; break-after:avoid;">${escapeHtml(t.judul)}</h4>${t.baris.length ? `
+    <table style="width:100%; border-collapse:collapse;"><thead><tr>${t.kolom.map(([nama, tipe]) => `<th style="${td}${align(tipe)}">${escapeHtml(nama)}</th>`).join('')}</tr></thead>
+      <tbody>${t.baris.map(r => `<tr style="break-inside:avoid;">${r.map((v, i) => `<td style="${td}${align(t.kolom[i][1])}">${escapeHtml(laporanCell(v, t.kolom[i][1]))}</td>`).join('')}</tr>`).join('')}</tbody></table>`
+    : '<p style="font-size:11px; margin:0;">Tidak ada data pada periode ini.</p>'}${t.catatan ? `<p style="font-size:10px; margin:3px 0 0;">${escapeHtml(t.catatan)}</p>` : ''}`;
+  return `<style>@media print { #print-area > div { max-width: none !important; margin: 0 !important; padding: 0 !important; border: none !important; box-shadow: none !important; } }</style>
+    <div style="border-bottom:2px solid #000; padding-bottom:8px; margin-bottom:12px;">
+      <h2 style="font-size:18px; font-weight:700; margin:0;">RUMAH SEHAT NBC</h2>
+      <p style="font-size:12px; margin:2px 0 0;"><strong>Laporan</strong>, ${escapeHtml(laporanRangeText(lap.mulai, lap.akhir))}</p>
+    </div>
+    ${list.map(b => `<div style="margin-bottom:16px;"><h3 style="font-size:14px; font-weight:700; margin:0; break-after:avoid;">${escapeHtml(b.judul)}</h3>
+      ${laporanTables(b, lap).map(tabel).join('')}${b.catatan.map(c => `<p style="font-size:10px; margin:4px 0 0;">${escapeHtml(c)}</p>`).join('')}</div>`).join('')}`;
+}
+
+function printLaporan() {
+  if (!state.laporan) return;
+  $('print-title').textContent = 'Cetak Laporan';
+  $('print-content').innerHTML = laporanPrintHtml(state.laporan, laporanShown());
+  openModal('print-area');
+}
+
+// Isi satu lembar Excel per bagian; angka tetap angka supaya bisa dijumlahkan
+function laporanSheetRows(b, lap) {
+  const rows = [[`Laporan ${b.judul}`], [laporanRangeText(lap.mulai, lap.akhir)], []];
+  laporanTables(b, lap).forEach(t => {
+    rows.push([t.judul], t.kolom.map(k => k[0]));
+    t.baris.forEach(r => rows.push(r.map((v, i) => (t.kolom[i][1] === 'angka' ? v : laporanCell(v, t.kolom[i][1])))));
+    if (!t.baris.length) rows.push(['Tidak ada data']);
+    if (t.catatan) rows.push([t.catatan]);
+    rows.push([]);
+  });
+  b.catatan.forEach(c => rows.push([c]));
+  return rows;
+}
+
+async function downloadLaporan(btn) {
+  const lap = state.laporan;
+  if (!lap || !can('unduh_laporan')) return;
+  const list = laporanShown();
+  setLoadingButton(btn, true, 'Menyiapkan...');
+  try {
+    const XLSX = await loadSheetJs();
+    const wb = XLSX.utils.book_new();
+    list.forEach(b => {
+      const ws = XLSX.utils.aoa_to_sheet(laporanSheetRows(b, lap));
+      ws['!cols'] = [34, ...Array(12).fill(16)].map(wch => ({ wch }));
+      XLSX.utils.book_append_sheet(wb, ws, b.judul);
+    });
+    XLSX.writeFile(wb, `laporan-${state.laporanBagian}-${lap.mulai}-sd-${lap.akhir}.xlsx`);
+  } catch (err) {
+    showToast(err.message, 'error');
+  } finally {
+    setLoadingButton(btn, false);
+  }
+}
+
 // ---------------- Import Pasien (tampilan) ----------------
 // Pembaca Excel (SheetJS) dimuat hanya saat jendela import dibuka
 const SHEETJS_URL = 'https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js';
@@ -3609,7 +3824,17 @@ document.addEventListener('DOMContentLoaded', () => {
     if (state.editingRecordId || state.recordVisit) resetRecordForm();
     switchTab('input');
   });
-  $('btn-refresh').addEventListener('click', () => refreshAll($('search-records').value.trim(), $('search-patients').value.trim()));
+  $('btn-refresh').addEventListener('click', () => {
+    refreshAll($('search-records').value.trim(), $('search-patients').value.trim());
+    if (currentTab() === 'laporan') loadLaporan();
+  });
+  $('form-laporan').addEventListener('submit', e => {
+    e.preventDefault();
+    state.laporanPeriode = '';
+    loadLaporan();
+  });
+  $('btn-laporan-print').addEventListener('click', printLaporan);
+  $('btn-laporan-excel').addEventListener('click', e => downloadLaporan(e.currentTarget));
   $('btn-print-now').addEventListener('click', () => window.print());
   $('btn-close-print').addEventListener('click', () => closeModal('print-area'));
   $('btn-test-ping').addEventListener('click', handleTestPing);
@@ -3843,6 +4068,11 @@ document.addEventListener('DOMContentLoaded', () => {
     if (action === 'delete-record') handleDeleteRecord(id);
     if (action === 'edit-record') startEditRecord(id);
     if (action === 'edit-patient') startEditPatient(id);
+    if (action === 'laporan-periode') setLaporanPeriode(id);
+    if (action === 'laporan-bagian') {
+      state.laporanBagian = id;
+      renderLaporan();
+    }
     if (action === 'edit-user') openUserModal(id);
     if (action === 'user-access') {
       if (pickLevel(id)) switchTab('hak');

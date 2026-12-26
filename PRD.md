@@ -33,8 +33,8 @@
 ### Level akun (Sheet: `Level`)
 `id` (`admin`/`terapis`/`lv_<uuid>`), `created_at`, `nama`, `hak` (`v1:` + daftar hak dipisah koma), `kelompok` (`admin`/`terapis`/kosong = bagian di jadwal kerja), `diubah_oleh`, `jam_diubah`.
 - Baris `admin`/`terapis` baru ada setelah haknya diubah; sebelum itu memakai isi awal `HAK_BAWAAN`. Nama & kelompok level bawaan tetap. Level tambahan hanya bisa dihapus bila tanpa anggota. Akun yang levelnya hilang dari sheet tidak punya hak.
-- Daftar hak (sama di `Code.gs` dan `app.js`, dijaga `tests/access.test.js`): `lihat_antrean`, `antrean`, `selesai`, `mundur_antrean`, `hapus_antrean`, `steril`, `steril_lain`, `lihat_pasien`, `pasien`, `import_pasien`, `lihat_rm`, `rm_awal`, `rm_tcm`, `rm_tindakan`, `kirim_wa`, `hapus_rm`, `lihat_booking`, `booking`, `lihat_kerja`, `atur_kerja`, `atur_klinik`. Hak mengubah otomatis menyertakan hak melihatnya (`HAK_SYARAT`).
-- Isi awal: Admin tanpa `selesai`, `mundur_antrean`, `rm_tcm`, `rm_tindakan`; Terapis tanpa `hapus_antrean`, `import_pasien`, `hapus_rm`, `atur_kerja`; keduanya tanpa `steril_lain` dan `atur_klinik`.
+- Daftar hak (sama di `Code.gs` dan `app.js`, dijaga `tests/access.test.js`): `lihat_antrean`, `antrean`, `selesai`, `mundur_antrean`, `hapus_antrean`, `steril`, `steril_lain`, `lihat_pasien`, `pasien`, `import_pasien`, `lihat_rm`, `rm_awal`, `rm_tcm`, `rm_tindakan`, `kirim_wa`, `hapus_rm`, `lihat_booking`, `booking`, `lihat_kerja`, `atur_kerja`, `atur_klinik`, `lihat_laporan`, `unduh_laporan`. Hak mengubah otomatis menyertakan hak melihatnya (`HAK_SYARAT`).
+- Isi awal: Admin tanpa `selesai`, `mundur_antrean`, `rm_tcm`, `rm_tindakan`; Terapis tanpa `hapus_antrean`, `import_pasien`, `hapus_rm`, `atur_kerja`; keduanya tanpa `steril_lain`, `atur_klinik`, `lihat_laporan`, dan `unduh_laporan`.
 - Server menolak membuka data tanpa hak melihatnya; menu yang tidak boleh dilihat disembunyikan.
 
 ### Antrean kunjungan (Sheet: `Kunjungan`, hanya mode Google Sheets)
@@ -64,6 +64,12 @@
 - Pola berlaku sejak `berlaku_mulai` (paling awal hari ini) dan seterusnya; jadwal yang sudah lewat tidak berubah. Urutan yang berlaku: libur klinik → `Libur` terapis → `UbahKerja` → pola → belum diisi.
 - Booking dengan terapis hanya boleh bila sesi 60 menitnya masuk jam kerja. Terapis tanpa jadwal tetap bisa dibooking sepanjang jam buka. Antrean tidak dibatasi. Booking lama yang jadi bentrok tidak dibatalkan, hanya ditampilkan.
 
+### Laporan (tanpa sheet sendiri; hanya mode Google Sheets)
+- Hanya membaca data yang sudah ada, tanpa keuangan (aplikasi belum mencatat tarif/pembayaran). Bagian: Ringkasan, Kunjungan, Pasien, Tindakan, Kinerja Staf, Booking, Sterilisasi, Kehadiran Staf (menurut Jadwal Kerja, bukan absensi).
+- Satu kunjungan = satu baris `Kunjungan`, atau satu RM yang tidak punya antrean. RM tanpa tautan milik pasien yang hari itu ada di antrean tanpa RM dianggap kunjungan yang sama.
+- Staf dikenali dari nama yang tercatat saat itu. Data kosong ditulis "Tidak tercatat". Isi RM (keluhan, diagnosa) tidak pernah dikirim; nama pasien hanya untuk yang berhak `lihat_pasien`.
+- Cetak A4 dan Excel memakai tabel yang sama dengan layar. `unduh_laporan` hanya mengatur tombol Excel, karena datanya sama dengan yang tampil bagi `lihat_laporan`.
+
 ## 4. Kontrak Endpoint REST API (`Code.gs`)
 - Semua aksi selain `ping` dan `login` wajib mengirim `token` sesi. Token tidak valid/kedaluwarsa → `{ ok: false, code: "AUTH" }`; aksi tanpa hak akses → `{ ok: false, code: "FORBIDDEN" }`. Kolom RM di bagian yang tidak berhak diabaikan saat simpan (nilai lama tidak berubah).
 - `POST { action: "login", username, pin }` → `{ ok, data: { token, expiresAt, user } }` (sesi 7 hari; tiap 5x PIN salah berturut-turut → dikunci bertahap 15 menit, 1 jam, lalu 24 jam; reset PIN oleh admin membuka kunci).
@@ -91,6 +97,7 @@
 - `POST { action: "save_jadwal", token, data: { jam: { 0..6: [buka, tutup] | null }, ruangan } }` (hak `atur_klinik`).
 - `GET ?action=list_jadwal_kerja&tanggal=...&token=...` (hak `lihat_kerja`, mode Sheets) → jadwal kerja Senin–Ahad yang memuat tanggal itu: `{ mulai, hariIni, hari, mingguan, staf, bentrok }`.
 - `POST { action: "save_pola_kerja", token, user_id, mulai, hari: { 0..6: kode } }` dan `POST { action: "save_hari_kerja", token, user_id, tanggal, kode, catatan? }` (hak `atur_kerja`; `kode` kosong = kembali ke pola). `terdampak` = jumlah booking staf itu yang kini di luar jam kerja.
+- `GET ?action=laporan&mulai=...&akhir=...&token=...` (hak `lihat_laporan`, mode Sheets, maks 366 hari) → `{ mulai, akhir, lalu, dibuat, bagian: [{ id, judul, catatan, kartu? | tabel: [{ judul, kolom: [[nama, tipe]], baris, batang?, catatan? }] }] }`. `lalu` = periode pembanding (tanggal yang sama bulan/tahun lalu, atau sepanjang yang sama tepat sebelumnya).
 - `POST { action: "delete_visit", token, id }` (hak `hapus_antrean`) → hapus kunjungan dari antrean (mis. pasien batal).
 - Frontend menyegarkan antrean otomatis tiap 30 detik selama tab Dashboard terbuka dan halaman terlihat.
 - `POST { action: "notify_wa", token, target, message, recordId }` → kirim notifikasi/pengingat kontrol via API WhatsApp. Gagal → `{ ok: false, status, error }` berisi kode HTTP & isi jawaban gateway (maks 200 karakter, token disamarkan). Gateway tak terjangkau tidak menggagalkan penyimpanan RM.

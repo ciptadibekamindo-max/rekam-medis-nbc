@@ -38,7 +38,7 @@ test('admin lama menjadi Administrator; akun Admin baru tetap Admin; terapis lam
   const s = setup();
   const me = (t) => s.gas.get({ action: 'me', token: t }).data;
   assert.equal(me(s.own).role, 'administrator');
-  assert.equal(me(s.own).hak.length, 21);
+  assert.equal(me(s.own).hak.length, 23);
   assert.equal(me(s.adm).role, 'admin');
   assert.deepEqual([...me(s.adm).hak].sort(), HAK_ADMIN);
   assert.deepEqual([...me(s.ter).hak].sort(), HAK_TERAPIS);
@@ -162,7 +162,7 @@ test('ganti level mengikuti hak level barunya; hak khusus per akun yang lama tid
   assert.match(s.gas.post({ action: 'update_user', token: s.own, id: 'u-ter', data: { hak: ['pasien'] } }).error, /per level/);
   assert.deepEqual([...moveTo(s, 'u-ter', 'admin').data.hak].sort(), HAK_ADMIN);
   assert.equal(moveTo(s, 'u-ter', 'raja').ok, false);
-  assert.equal(moveTo(s, 'u-ter', 'administrator').data.hak.length, 21);
+  assert.equal(moveTo(s, 'u-ter', 'administrator').data.hak.length, 23);
 });
 
 test('jadwal: atur booking, jam klinik, dan jadwal kerja mengikuti hak; nama pasien bentrok hanya untuk yang boleh melihat booking', () => {

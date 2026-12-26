@@ -71,7 +71,9 @@ const HAK = {
   booking: 'Atur booking dan libur terapis',
   lihat_kerja: 'Lihat jadwal kerja',
   atur_kerja: 'Atur jadwal kerja',
-  atur_klinik: 'Atur jam buka, ruangan, dan libur klinik'
+  atur_klinik: 'Atur jam buka, ruangan, dan libur klinik',
+  lihat_laporan: 'Lihat dan cetak laporan',
+  unduh_laporan: 'Unduh laporan ke Excel'
 };
 // Hak yang ikut dibutuhkan (sudah termasuk syarat dari syaratnya)
 const HAK_SYARAT = {
@@ -80,7 +82,8 @@ const HAK_SYARAT = {
   pasien: ['lihat_pasien'], import_pasien: ['lihat_pasien'],
   rm_awal: ['lihat_rm', 'lihat_pasien'], rm_tcm: ['lihat_rm'], rm_tindakan: ['lihat_rm'],
   kirim_wa: ['lihat_rm'], hapus_rm: ['lihat_rm'],
-  booking: ['lihat_booking', 'lihat_pasien'], atur_kerja: ['lihat_kerja'], atur_klinik: ['lihat_booking']
+  booking: ['lihat_booking', 'lihat_pasien'], atur_kerja: ['lihat_kerja'], atur_klinik: ['lihat_booking'],
+  unduh_laporan: ['lihat_laporan']
 };
 // Isi awal level bawaan
 const HAK_BAWAAN = {
@@ -106,7 +109,8 @@ const RM_SECTIONS = {
 // Hak yang wajib dimiliki per aksi GET
 const GET_HAK = {
   list_patients: 'lihat_pasien', list_records: 'lihat_rm', list_visits: 'lihat_antrean',
-  list_bookings: 'lihat_booking', list_jadwal_kerja: 'lihat_kerja'
+  list_bookings: 'lihat_booking', list_jadwal_kerja: 'lihat_kerja',
+  laporan: 'lihat_laporan'
 };
 const SESSION_DAYS = 7;
 
@@ -1493,6 +1497,423 @@ function handleSaveJadwal_(body) {
   return jsonResponse_({ ok: true, data: cfg });
 }
 
+// ---------------- Laporan ----------------
+// Hanya membaca. Setiap bagian berisi tabel siap tampil: { judul, kolom: [[nama, tipe]], baris, batang?, catatan? }
+// tipe: 'teks' | 'angka' | 'tanggal' | 'bulan'. Nilai null = tidak ada data.
+const LAPORAN_MAKS_HARI = 366;
+const TIDAK_TERCATAT = 'Tidak tercatat';
+
+// Waktu tersimpan (ISO) sebagai 'yyyy-MM-dd HH:mm' WIB, atau ''. Dihitung sendiri karena
+// Utilities.formatDate terlalu lambat untuk ribuan baris.
+function wibText_(v) {
+  const s = String(v === undefined || v === null ? '' : v).trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+  const t = s ? Date.parse(s) : NaN;
+  return isNaN(t) ? '' : new Date(t + 7 * 60 * 60 * 1000).toISOString().slice(0, 16).replace('T', ' ');
+}
+
+function persen_(a, b) {
+  return b ? Math.round(a * 100 / b) : null;
+}
+
+function hitung_(list, fn) {
+  const out = new Map();
+  list.forEach(x => { const k = fn(x); out.set(k, (out.get(k) || 0) + 1); });
+  return out;
+}
+
+// Satu baris per kedatangan: kunjungan antrean beserta RM-nya, ditambah RM yang dibuat tanpa antrean
+// (termasuk RM sebelum fitur antrean ada). RM tanpa tautan milik pasien yang hari itu ada di antrean
+// tanpa RM dianggap kedatangan yang sama.
+function gabungKunjungan_(rm, visits) {
+  const byId = new Map(rm.map(r => [String(r.id), r]));
+  const dipakai = new Set();
+  const kunci = x => String(x.patient_id || '') || `rm:${normRm_(x.no_rm)}|${x.nama_pasien}`;
+  const baris = (x, tanggal, visit, rec) => ({
+    pasien: kunci(x), tanggal: tanggal, nama: String(x.nama_pasien || ''), no_rm: normRm_(x.no_rm), visit: visit, rec: rec
+  });
+  const out = visits.map(v => {
+    const rec = (v.record_id && byId.get(String(v.record_id))) || null;
+    if (rec) dipakai.add(String(rec.id));
+    return baris(v, v.tanggal, v, rec);
+  });
+  const tanpaRm = new Map(out.filter(k => !k.rec).map(k => [`${k.pasien}|${k.tanggal}`, k]));
+  rm.forEach(r => {
+    if (dipakai.has(String(r.id))) return;
+    const tanggal = wibText_(r.tanggal_kunjungan).slice(0, 10);
+    const k = tanpaRm.get(`${kunci(r)}|${tanggal}`);
+    if (k && !k.rec) k.rec = r;
+    else out.push(baris(r, tanggal, null, r));
+  });
+  return out.filter(k => k.tanggal);
+}
+
+function laporanData_() {
+  const kerja = kerjaData_();
+  const kunjungan = gabungKunjungan_(sheetToObjects_('RekamMedis', RECORD_HEADERS), listVisitsRaw_());
+  const pertama = new Map();
+  kunjungan.forEach(k => { if (!pertama.has(k.pasien) || k.tanggal < pertama.get(k.pasien)) pertama.set(k.pasien, k.tanggal); });
+  const steril = new Map();
+  const sterilRows = listSteril_();
+  sterilRows.forEach(s => steril.set(`${s.visit_id}|${s.tindakan}`, s));
+  return {
+    kerja: kerja,
+    users: listUsersRaw_(),
+    pasien: sheetToObjects_('Pasien', PATIENT_HEADERS),
+    kunjungan: kunjungan,
+    pertama: pertama,
+    bookings: listBookingsRaw_(),
+    steril: steril,
+    sterilRows: sterilRows
+  };
+}
+
+// Data satu periode; dipakai untuk periode laporan dan periode sebelumnya
+function laporanPeriode_(d, mulai, akhir) {
+  const dalam = t => t >= mulai && t <= akhir;
+  const kunjungan = d.kunjungan.filter(k => dalam(k.tanggal));
+  const tindakan = [];
+  kunjungan.forEach(k => visitTindakan_(k.rec).forEach(t => tindakan.push({
+    k: k, jenis: t.jenis, terapis: t.terapis,
+    wajib: !!k.visit && k.visit.status === 'selesai' && k.visit.wajib_steril === 'ya',
+    steril: (k.visit && d.steril.get(`${k.visit.id}|${t.jenis}`)) || null
+  })));
+  const pasien = new Set(kunjungan.map(k => k.pasien));
+  // Booking yang dipindah waktu sudah diwakili baris barunya
+  const semuaBooking = d.bookings.filter(b => dalam(b.tanggal));
+  const bookings = semuaBooking.filter(b => !b.pindah_ke);
+  const status = s => bookings.filter(b => b.status === s).length;
+  return {
+    kunjungan: kunjungan, tindakan: tindakan, pasien: pasien, bookings: bookings, dipindah: semuaBooking.length - bookings.length,
+    pertama: Array.from(pasien).filter(p => dalam(d.pertama.get(p))).length,
+    daftar: d.pasien.filter(p => dalam(wibText_(p.created_at).slice(0, 10))).length,
+    status: status,
+    hadir: persen_(status('Datang'), status('Datang') + status('Tidak datang')),
+    sterilBelum: tindakan.filter(t => t.wajib && !t.steril)
+  };
+}
+
+// Pembanding: sejak tanggal 1 → tanggal yang sama bulan lalu (sebulan penuh → sebulan penuh);
+// sejak 1 Januari → tanggal yang sama tahun lalu; selain itu → sepanjang yang sama tepat sebelumnya
+function periodeLalu_(mulai, akhir) {
+  const geser = (iso, bulan) => { // tanggal yang tidak ada (mis. 31) memakai hari terakhir bulan itu
+    const y = Number(iso.slice(0, 4));
+    const m = Number(iso.slice(5, 7)) - 1 - bulan;
+    const terakhir = new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
+    return new Date(Date.UTC(y, m, Math.min(Number(iso.slice(8)), terakhir))).toISOString().slice(0, 10);
+  };
+  if (mulai.slice(8) === '01' && mulai.slice(0, 7) === akhir.slice(0, 7)) {
+    const penuh = addDays_(akhir, 1).slice(8) === '01';
+    return { mulai: geser(mulai, 1), akhir: penuh ? addDays_(mulai, -1) : geser(akhir, 1) };
+  }
+  if (mulai.slice(5) === '01-01' && mulai.slice(0, 4) === akhir.slice(0, 4)) return { mulai: geser(mulai, 12), akhir: geser(akhir, 12) };
+  const panjang = Math.round((Date.parse(akhir) - Date.parse(mulai)) / 864e5) + 1;
+  return { mulai: addDays_(mulai, -panjang), akhir: addDays_(mulai, -1) };
+}
+
+function laporan_(mulai, akhir, user) {
+  const d = laporanData_();
+  const today = todayWib_();
+  const lalu = periodeLalu_(mulai, akhir);
+  const p = laporanPeriode_(d, mulai, akhir);
+  const q = laporanPeriode_(d, lalu.mulai, lalu.akhir);
+  const kartu = (label, a, b, satuan) => ({ label: label, nilai: a, sebelumnya: b, satuan: satuan || '' });
+  const bagian = [
+    {
+      id: 'ringkasan', judul: 'Ringkasan',
+      catatan: ['Kunjungan pertama = kedatangan pertama yang tercatat di aplikasi, jadi pasien lama hasil import bisa ikut terhitung.'],
+      kartu: [
+        kartu('Kunjungan', p.kunjungan.length, q.kunjungan.length),
+        kartu('Pasien yang datang', p.pasien.size, q.pasien.size),
+        kartu('Kunjungan pertama', p.pertama, q.pertama),
+        kartu('Pasien lama', p.pasien.size - p.pertama, q.pasien.size - q.pertama),
+        kartu('Pasien baru didaftarkan', p.daftar, q.daftar),
+        kartu('Tindakan', p.tindakan.length, q.tindakan.length),
+        kartu('Kehadiran booking', p.hadir, q.hadir, '%'),
+        kartu('Sterilisasi belum diisi', p.sterilBelum.length, q.sterilBelum.length)
+      ]
+    },
+    laporanKunjungan_(d, p, mulai, akhir < today ? akhir : today),
+    laporanPasien_(d, p, akhir < today ? akhir : today, hasHak_(user, 'lihat_pasien')),
+    laporanTindakan_(p),
+    laporanStaf_(d, p, mulai, akhir),
+    laporanBooking_(p, today),
+    laporanSteril_(d, p, mulai, akhir, hasHak_(user, 'lihat_pasien')),
+    laporanHadir_(d, mulai, akhir)
+  ];
+  // Fitur yang baru dipakai setelah awal periode
+  const sejak = (id, nama, tanggals) => {
+    const awal = tanggals.filter(Boolean).sort()[0];
+    const b = bagian.find(x => x.id === id);
+    if (!awal) b.catatan.push(`${nama} belum pernah tercatat.`);
+    else if (awal > mulai) b.catatan.push(`${nama} baru tercatat sejak ${jamTanggal_(awal)}.`);
+  };
+  const antrean = d.kunjungan.filter(k => k.visit).map(k => k.tanggal);
+  sejak('kunjungan', 'Antrean (jam datang dan lama tiap tahap)', antrean);
+  sejak('booking', 'Booking', d.bookings.map(b => b.tanggal));
+  sejak('steril', 'Sterilisasi', d.sterilRows.map(s => visitDate_(s.tanggal)));
+  return { mulai: mulai, akhir: akhir, lalu: lalu, dibuat: new Date().toISOString(), bagian: bagian };
+}
+
+function jamTanggal_(iso) {
+  return iso.split('-').reverse().join('/');
+}
+
+function namaHari_(h) {
+  return HARI_KERJA[h].replace(/^./, c => c.toUpperCase());
+}
+
+function laporanKunjungan_(d, p, mulai, sampai) {
+  const hari = [];
+  for (let t = mulai; t <= sampai; t = addDays_(t, 1)) hari.push(t);
+  const bulanan = hari.length > 62;
+  const potong = t => (bulanan ? t.slice(0, 7) : t);
+  const jumlah = hitung_(p.kunjungan, k => potong(k.tanggal));
+  const tindakan = hitung_(p.tindakan, t => potong(t.k.tanggal));
+  const waktu = Array.from(new Set(hari.map(potong)));
+
+  // Rata-rata per hari dihitung sejak data pertama ada, supaya tidak terlalu kecil
+  const awal = d.kunjungan.reduce((a, k) => (k.tanggal < a ? k.tanggal : a), sampai);
+  const perHari = hitung_(p.kunjungan, k => weekdayOf_(k.tanggal));
+  const banyakHari = hitung_(hari.filter(t => t >= awal), weekdayOf_);
+
+  const visits = p.kunjungan.filter(k => k.visit).map(k => k.visit);
+  const perJam = hitung_(visits.filter(v => wibText_(v.jam_registrasi).length > 10), v => Number(wibText_(v.jam_registrasi).slice(11, 13)));
+  const jam = Array.from(perJam.keys()).sort((a, b) => a - b);
+  const jamRows = [];
+  for (let h = jam[0]; h <= jam[jam.length - 1]; h++) {
+    jamRows.push([`${String(h).padStart(2, '0')}.00–${String(h).padStart(2, '0')}.59`, perJam.get(h) || 0]);
+  }
+
+  // RM yang disimpan langsung dari Registrasi mengisi jam konsultasi & terapi bersamaan: tahapnya tidak bisa dipisah
+  const terpisah = v => v.jam_konsultasi && String(v.jam_konsultasi) !== String(v.jam_terapi);
+  const lama = (judul, a, b, boleh) => {
+    const menit = visits.filter(v => v[a] && v[b] && (!boleh || boleh(v)))
+      .map(v => (Date.parse(v[b]) - Date.parse(v[a])) / 60000).filter(m => m >= 0 && m <= 720);
+    if (!menit.length) return [judul, null, null, null, 0];
+    return [judul, Math.round(menit.reduce((x, y) => x + y, 0) / menit.length),
+      Math.round(Math.min.apply(null, menit)), Math.round(Math.max.apply(null, menit)), menit.length];
+  };
+  return {
+    id: 'kunjungan', judul: 'Kunjungan', catatan: [],
+    tabel: [
+      {
+        judul: bulanan ? 'Kunjungan per bulan' : 'Kunjungan per hari', batang: 1,
+        kolom: [bulanan ? ['Bulan', 'bulan'] : ['Tanggal', 'tanggal'], ['Kunjungan', 'angka'], ['Tindakan', 'angka']],
+        baris: waktu.map(t => [t, jumlah.get(t) || 0, tindakan.get(t) || 0])
+      },
+      {
+        judul: 'Hari tersibuk', batang: 2, kolom: [['Hari', 'teks'], ['Kunjungan', 'angka'], ['Rata-rata per hari', 'angka']],
+        baris: [1, 2, 3, 4, 5, 6, 0].filter(h => banyakHari.get(h) || perHari.get(h))
+          .map(h => [namaHari_(h), perHari.get(h) || 0, banyakHari.get(h) ? Math.round((perHari.get(h) || 0) * 10 / banyakHari.get(h)) / 10 : null])
+      },
+      { judul: 'Jam kedatangan', batang: 1, kolom: [['Jam', 'teks'], ['Pasien datang', 'angka']], baris: jamRows },
+      {
+        judul: 'Lama tiap tahap (menit)',
+        catatan: 'Menurut jam tombol ditekan di antrean. Selisih lebih dari 12 jam tidak dihitung. Menunggu dan Konsultasi hanya dihitung bila tahap Konsultasi ditekan terpisah.',
+        kolom: [['Tahap', 'teks'], ['Rata-rata', 'angka'], ['Tercepat', 'angka'], ['Terlama', 'angka'], ['Jumlah kunjungan', 'angka']],
+        baris: [
+          lama('Menunggu (datang sampai konsultasi)', 'jam_registrasi', 'jam_konsultasi', terpisah),
+          lama('Konsultasi', 'jam_konsultasi', 'jam_terapi', terpisah),
+          lama('Tindakan terapi', 'jam_terapi', 'jam_selesai'),
+          lama('Seluruhnya (datang sampai selesai)', 'jam_registrasi', 'jam_selesai')
+        ]
+      }
+    ]
+  };
+}
+
+const KELOMPOK_UMUR = [[5, '0–5 tahun'], [11, '6–11 tahun'], [17, '12–17 tahun'], [25, '18–25 tahun'], [35, '26–35 tahun'],
+  [45, '36–45 tahun'], [55, '46–55 tahun'], [65, '56–65 tahun'], [999, 'Di atas 65 tahun']];
+
+function kelompokUmur_(lahir, pada) {
+  const tgl = wibText_(lahir).slice(0, 10);
+  if (!tgl || tgl > pada) return TIDAK_TERCATAT;
+  const umur = Number(pada.slice(0, 4)) - Number(tgl.slice(0, 4)) - (pada.slice(5) < tgl.slice(5) ? 1 : 0);
+  return KELOMPOK_UMUR.find(u => umur <= u[0])[1];
+}
+
+function laporanPasien_(d, p, pada, lihatNama) {
+  const byId = new Map(d.pasien.map(x => [String(x.id), x]));
+  const orang = Array.from(p.pasien).map(id => {
+    const milik = p.kunjungan.filter(k => k.pasien === id).sort((a, b) => a.tanggal.localeCompare(b.tanggal));
+    const kategori = milik.filter(k => k.rec && k.rec.kategori_pasien).map(k => k.rec.kategori_pasien).pop();
+    const akhir = milik[milik.length - 1];
+    return { data: byId.get(id) || {}, nama: akhir.nama, no_rm: akhir.no_rm, terakhir: akhir.tanggal, jumlah: milik.length, kategori: kategori };
+  });
+  const tabel = (judul, kolom, urut, fn) => {
+    const n = hitung_(orang, fn);
+    return {
+      judul: judul, batang: 1, kolom: [[kolom, 'teks'], ['Pasien', 'angka'], ['Persen', 'angka']],
+      baris: urut.concat(TIDAK_TERCATAT).filter(u => n.get(u)).map(u => [u, n.get(u), persen_(n.get(u), orang.length)])
+    };
+  };
+  return {
+    id: 'pasien', judul: 'Pasien', catatan: ['Setiap pasien dihitung satu kali walau datang beberapa kali.'],
+    tabel: [
+      tabel('Jenis kelamin', 'Jenis kelamin', ['Laki-laki', 'Perempuan'],
+        o => ({ L: 'Laki-laki', P: 'Perempuan' })[cleanJk_(o.data.jenis_kelamin)] || TIDAK_TERCATAT),
+      tabel('Kategori pasien', 'Kategori', ['Perawatan', 'Pengobatan'],
+        o => ({ perawatan: 'Perawatan', pengobatan: 'Pengobatan' })[o.kategori] || TIDAK_TERCATAT),
+      tabel('Kelompok umur', 'Umur', KELOMPOK_UMUR.map(u => u[1]), o => kelompokUmur_(o.data.tgl_lahir, pada)),
+      {
+        judul: 'Pasien paling sering datang (20 teratas)',
+        kolom: [['No RM', 'teks']].concat(lihatNama ? [['Nama', 'teks']] : [], [['Kunjungan', 'angka'], ['Terakhir datang', 'tanggal']]),
+        baris: orang.filter(o => o.jumlah > 1).sort((a, b) => b.jumlah - a.jumlah || b.terakhir.localeCompare(a.terakhir)).slice(0, 20)
+          .map(o => [o.no_rm].concat(lihatNama ? [o.nama] : [], [o.jumlah, o.terakhir]))
+      }
+    ]
+  };
+}
+
+function urutJumlah_(map) {
+  return Array.from(map.entries()).sort((a, b) => b[1] - a[1] || String(a[0]).localeCompare(String(b[0])));
+}
+
+function laporanTindakan_(p) {
+  return {
+    id: 'tindakan', judul: 'Tindakan', catatan: ['Satu kunjungan bisa berisi dua tindakan.'],
+    tabel: [{
+      judul: 'Tindakan per jenis', batang: 1, kolom: [['Jenis tindakan', 'teks'], ['Jumlah', 'angka'], ['Persen', 'angka']],
+      baris: urutJumlah_(hitung_(p.tindakan, t => t.jenis)).map(x => [x[0], x[1], persen_(x[1], p.tindakan.length)])
+    }]
+  };
+}
+
+// Riwayat menyimpan nama petugas saat itu, jadi nomor ID dicocokkan lewat nama
+function noIdOf_(users, nama) {
+  return users.filter(u => String(u.nama || '') === nama && u.no_id).map(u => u.no_id).join(' / ') || '-';
+}
+
+function laporanStaf_(d, p, mulai, akhir) {
+  const kolom = ['registrasi', 'konsultasi', 'tindakan', 'selesai', 'steril'];
+  const staf = new Map(stafKerja_(d.kerja).map(u => [u.nama, {}]));
+  const tambah = (nama, apa) => {
+    const n = String(nama || '').trim() || TIDAK_TERCATAT;
+    if (!staf.has(n)) staf.set(n, {});
+    staf.get(n)[apa] = (staf.get(n)[apa] || 0) + 1;
+  };
+  p.kunjungan.forEach(k => {
+    if (k.visit) tambah(k.visit.oleh_registrasi, 'registrasi');
+    if (k.visit && k.visit.status === 'selesai') tambah(k.visit.oleh_selesai, 'selesai');
+    if (k.rec) tambah(k.rec.terapis, 'konsultasi');
+  });
+  p.tindakan.forEach(t => tambah(t.terapis, 'tindakan'));
+  d.sterilRows.filter(s => visitDate_(s.tanggal) >= mulai && visitDate_(s.tanggal) <= akhir).forEach(s => tambah(s.petugas, 'steril'));
+  const akhiri = (a, b) => (a === TIDAK_TERCATAT) - (b === TIDAK_TERCATAT);
+  const jenis = urutJumlah_(hitung_(p.tindakan, t => t.jenis)).map(x => x[0]);
+  const per = hitung_(p.tindakan, t => `${t.terapis || TIDAK_TERCATAT}|${t.jenis}`);
+  const total = hitung_(p.tindakan, t => t.terapis || TIDAK_TERCATAT);
+  return {
+    id: 'staf', judul: 'Kinerja Staf', catatan: ['Nama mengikuti yang tercatat saat itu. Bila nama akun pernah diganti, staf itu tampil sebagai dua baris.'],
+    tabel: [
+      {
+        judul: 'Pekerjaan per staf',
+        kolom: [['Nama', 'teks'], ['No. ID', 'teks'], ['Registrasi', 'angka'], ['Konsultasi', 'angka'], ['Tindakan', 'angka'], ['Tekan Selesai', 'angka'], ['Isi sterilisasi', 'angka']],
+        baris: Array.from(staf.keys()).sort(akhiri).map(n => [n, noIdOf_(d.users, n)].concat(kolom.map(c => staf.get(n)[c] || 0)))
+      },
+      {
+        judul: 'Tindakan per terapis',
+        kolom: [['Nama', 'teks']].concat(jenis.map(j => [j, 'angka']), [['Jumlah', 'angka']]),
+        baris: urutJumlah_(total).sort((a, b) => akhiri(a[0], b[0])).map(x => [x[0]].concat(jenis.map(j => per.get(`${x[0]}|${j}`) || 0), [x[1]]))
+      }
+    ]
+  };
+}
+
+function laporanBooking_(p, today) {
+  const menunggu = b => BOOKING_MENUNGGU.indexOf(b.status) >= 0;
+  const nama = b => (menunggu(b) && b.tanggal < today ? 'Lewat, status belum diperbarui' : b.status);
+  const n = hitung_(p.bookings, nama);
+  const urut = ['Terjadwal', 'Terkonfirmasi', 'Datang', 'Tidak datang', 'Batal', 'Ubah Jadwal', 'Lewat, status belum diperbarui'];
+  const terapis = urutJumlah_(hitung_(p.bookings, b => b.terapis || 'Belum ditentukan'));
+  const status = (t, s) => p.bookings.filter(b => (b.terapis || 'Belum ditentukan') === t && b.status === s).length;
+  return {
+    id: 'booking', judul: 'Booking',
+    catatan: ['Persentase kehadiran = Datang dibagi (Datang + Tidak datang).',
+      `Booking yang dipindah waktu: ${p.dipindah}. Yang dihitung di tabel hanya jadwal barunya. "Ubah Jadwal" berarti belum dapat jadwal baru.`],
+    tabel: [
+      {
+        judul: 'Booking per status', batang: 1, kolom: [['Status', 'teks'], ['Jumlah', 'angka'], ['Persen', 'angka']],
+        baris: urut.filter(s => n.get(s)).map(s => [s, n.get(s), persen_(n.get(s), p.bookings.length)])
+      },
+      {
+        judul: 'Booking per terapis',
+        kolom: [['Terapis', 'teks'], ['Booking', 'angka'], ['Datang', 'angka'], ['Tidak datang', 'angka'], ['Batal', 'angka'], ['Kehadiran (%)', 'angka']],
+        baris: terapis.map(x => {
+          const datang = status(x[0], 'Datang');
+          const tidak = status(x[0], 'Tidak datang');
+          return [x[0], x[1], datang, tidak, status(x[0], 'Batal'), persen_(datang, datang + tidak)];
+        })
+      }
+    ]
+  };
+}
+
+function laporanSteril_(d, p, mulai, akhir, lihatNama) {
+  const wajib = p.tindakan.filter(t => t.wajib);
+  const isi = d.sterilRows.filter(s => visitDate_(s.tanggal) >= mulai && visitDate_(s.tanggal) <= akhir);
+  const sudah = wajib.length - p.sterilBelum.length;
+  return {
+    id: 'steril', judul: 'Sterilisasi', catatan: ['Yang wajib diisi: tindakan pada kunjungan yang sudah ditekan Selesai.'],
+    tabel: [
+      {
+        judul: 'Kelengkapan', batang: 1, kolom: [['Keterangan', 'teks'], ['Tindakan', 'angka'], ['Persen', 'angka']],
+        baris: wajib.length ? [['Sudah diisi', sudah, persen_(sudah, wajib.length)], ['Belum diisi', p.sterilBelum.length, persen_(p.sterilBelum.length, wajib.length)]] : []
+      },
+      {
+        judul: 'Keterangan alat', batang: 1, kolom: [['Alat', 'teks'], ['Jumlah', 'angka']],
+        baris: urutJumlah_(hitung_(isi, s => String(s.alat || TIDAK_TERCATAT)))
+      },
+      {
+        judul: 'Petugas yang mengisi', batang: 2, kolom: [['Nama', 'teks'], ['No. ID', 'teks'], ['Jumlah', 'angka']],
+        baris: urutJumlah_(hitung_(isi, s => String(s.petugas || TIDAK_TERCATAT))).map(x => [x[0], noIdOf_(d.users, x[0]), x[1]])
+      },
+      {
+        judul: 'Daftar yang belum diisi',
+        kolom: [['Tanggal', 'tanggal'], ['No RM', 'teks']].concat(lihatNama ? [['Pasien', 'teks']] : [], [['Tindakan', 'teks'], ['Terapis', 'teks']]),
+        baris: p.sterilBelum.slice().sort((a, b) => a.k.tanggal.localeCompare(b.k.tanggal))
+          .map(t => [t.k.tanggal, t.k.no_rm].concat(lihatNama ? [t.k.nama] : [], [t.jenis, t.terapis || TIDAK_TERCATAT]))
+      }
+    ]
+  };
+}
+
+function laporanHadir_(d, mulai, akhir) {
+  const kode = ['s1', 's2', 's3', 'masuk', 'libur', 'izin', 'sakit', ''];
+  const hari = [];
+  for (let t = mulai; t <= akhir; t = addDays_(t, 1)) if (bukaKlinik_(d.kerja, t)) hari.push(t);
+  return {
+    id: 'hadir', judul: 'Kehadiran Staf',
+    catatan: ['Menurut Jadwal Kerja, bukan absensi. Izin dan sakit hanya terhitung bila dicatat di Jadwal Kerja.', `Hari klinik buka pada periode ini: ${hari.length}.`],
+    tabel: [{
+      judul: 'Jadwal kerja per staf (hari)',
+      kolom: [['Nama', 'teks'], ['No. ID', 'teks'], ['Bagian', 'teks'], ['Shift 1', 'angka'], ['Shift 2', 'angka'], ['Shift 3', 'angka'], ['Masuk', 'angka'],
+        ['Libur', 'angka'], ['Izin', 'angka'], ['Sakit', 'angka'], ['Belum diisi', 'angka'], ['Total jam', 'angka']],
+      baris: stafKerja_(d.kerja).map(u => {
+        // Hanya perubahan milik staf ini, supaya pencarian per tanggal tetap cepat
+        const milik = Object.assign({}, d.kerja, {
+          pola: d.kerja.pola.filter(x => String(x.user_id) === String(u.id)), ubah: d.kerja.ubah.filter(x => String(x.user_id) === String(u.id))
+        });
+        const jadwal = hari.map(t => kerjaStaf_(milik, u, t));
+        const n = hitung_(jadwal, x => x.kode);
+        const menit = jadwal.reduce((a, x) => a + (x.jam ? toMinutes_(x.jam[1]) - toMinutes_(x.jam[0]) : 0), 0);
+        return [u.nama, u.no_id || '-', LEVEL_BAWAAN[u.kelompok].nama].concat(kode.map(c => n.get(c) || 0), [Math.round(menit / 6) / 10]);
+      })
+    }]
+  };
+}
+
+function handleLaporan_(p, user) {
+  if (getDbMode_() !== 'sheets') return jsonResponse_({ ok: false, error: 'Laporan hanya tersedia untuk mode Google Sheets.' });
+  const mulai = String(p.mulai || '');
+  const akhir = String(p.akhir || '');
+  if (!isIsoDate_(mulai) || !isIsoDate_(akhir)) return jsonResponse_({ ok: false, error: 'Tanggal laporan tidak valid.' });
+  if (akhir < mulai) return jsonResponse_({ ok: false, error: 'Tanggal akhir harus sama atau setelah tanggal mulai.' });
+  if (addDays_(mulai, LAPORAN_MAKS_HARI - 1) < akhir) return jsonResponse_({ ok: false, error: `Periode laporan maksimal ${LAPORAN_MAKS_HARI} hari.` });
+  return jsonResponse_({ ok: true, data: laporan_(mulai, akhir, user) });
+}
+
 // ---------------- Adapter Google Sheets ----------------
 function getSpreadsheet_() {
   const id = getProp_('SPREADSHEET_ID');
@@ -1988,6 +2409,8 @@ function doGet(e) {
       if (getDbMode_() !== 'sheets') return visitsOnlySheetsError_();
       return jsonResponse_({ ok: true, data: jadwalKerja_(p.tanggal || '', user) });
     }
+
+    if (action === 'laporan') return handleLaporan_(p, user);
 
     return jsonResponse_({ ok: false, error: `Action GET tidak dikenali: ${action}` });
   } catch (err) {
