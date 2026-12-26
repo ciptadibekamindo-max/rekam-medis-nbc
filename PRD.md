@@ -78,6 +78,11 @@
 - Staf dikenali dari nama yang tercatat saat itu. Data kosong ditulis "Tidak tercatat". Isi RM (keluhan, diagnosa) tidak pernah dikirim; nama pasien hanya untuk yang berhak `lihat_pasien`.
 - Cetak A4 dan Excel memakai tabel yang sama dengan layar. `unduh_laporan` hanya mengatur tombol Excel, karena datanya sama dengan yang tampil bagi `lihat_laporan`.
 
+### Lembar Data Pasien (LDP)
+- LDP = versi kertas RM, satu lembar A5 bolak-balik per kunjungan, hitam-putih. Depan: identitas, pemeriksaan awal, TCM. Belakang: tindakan, titik terapi, herbal, anjuran, paraf. Isi dan urutannya mengikuti formulir RM.
+- Dicetak dari kartu antrean atau kartu pasien (identitas terisi; No. Urut = urutan datang hari itu), atau **LDP Kosong** di menu Pasien. Keluhan dan tindakan yang diinginkan dari registrasi hanya tercetak pada kunjungan pertama; bila RM kunjungan itu sudah ada, keluhannya dari RM.
+- Tahap berikutnya (belum dibuat): upload scan LDP oleh admin setelah Selesai, disimpan di Google Drive klinik yang tidak dibagikan, dengan pengingat sampai diupload.
+
 ## 4. Kontrak Endpoint REST API (`Code.gs`)
 - Semua aksi selain `ping` dan `login` wajib mengirim `token` sesi. Token tidak valid/kedaluwarsa → `{ ok: false, code: "AUTH" }`; aksi tanpa hak akses → `{ ok: false, code: "FORBIDDEN" }`. Kolom RM di bagian yang tidak berhak diabaikan saat simpan (nilai lama tidak berubah).
 - `POST { action: "login", username, pin }` → `{ ok, data: { token, expiresAt, user } }` (sesi 7 hari; tiap 5x PIN salah berturut-turut → dikunci bertahap 15 menit, 1 jam, lalu 24 jam; reset PIN oleh admin membuka kunci).

@@ -1372,6 +1372,7 @@ function renderPatients() {
         ${p.riwayat_alergi ? `<p class="text-xs font-semibold text-nbc-red bg-red-50 border border-red-200 rounded px-2 py-1 mt-2">Alergi: ${escapeHtml(p.riwayat_alergi)}</p>` : ''}
       </div>
       <div class="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+        <button type="button" data-action="print-ldp" data-id="${escapeHtml(p.id)}" class="px-3 py-1.5 rounded-lg border border-slate-300 text-slate-600 text-xs font-semibold hover:bg-slate-50 transition">Cetak LDP</button>
         ${can('pasien') ? `<button type="button" data-action="edit-patient" data-id="${escapeHtml(p.id)}" class="px-3 py-1.5 rounded-lg border border-nbc-green text-nbc-green text-xs font-semibold hover:bg-green-50 transition">Edit</button>` : ''}
         ${can('rm_awal') ? `<button type="button" data-action="new-rm-for-patient" data-id="${escapeHtml(p.id)}" class="px-3 py-1.5 rounded-lg bg-nbc-green text-white text-xs font-bold hover:bg-nbc-dark transition">Buat RM</button>` : ''}
       </div>
@@ -1516,6 +1517,136 @@ function openRecordPrint(recId) {
   $('print-title').textContent = 'Detail & Cetak Resume Medis';
   $('print-content').innerHTML = html;
   openModal('print-area');
+}
+
+// ---------------- Lembar Data Pasien (LDP): versi kertas RM, A5 bolak-balik ----------------
+// Isi & urutannya mengikuti formulir RM. Mizaj dan prognosis harus sama dengan index.html (dijaga tests/ldp.test.js).
+const LDP_MIZAJ = ['Panas - Kering', 'Panas - Lembap', 'Dingin - Lembap', 'Dingin - Kering', 'Seimbang'];
+const LDP_PROGNOSIS = ['Baik', 'Cenderung Baik', 'Meragukan', 'Cenderung Buruk'];
+
+function umurTahun(lahir, pada) {
+  const a = toInputDate(lahir);
+  const b = pada || todayISO();
+  if (!a || a > b) return '';
+  return String(Number(b.slice(0, 4)) - Number(a.slice(0, 4)) - (b.slice(5) < a.slice(5) ? 1 : 0));
+}
+
+// d = {} → lembar kosong untuk cadangan
+function ldpHtml(d = {}) {
+  const isi = (label, nilai, grow = 1) => `<div class="f" style="flex:${grow}"><b>${label}</b><span class="g">${escapeHtml(nilai || '')}</span></div>`;
+  const baris = (...x) => `<div class="r">${x.join('')}</div>`;
+  const kotak = list => list.map(x => `<span class="k"><i></i>${escapeHtml(x)}</span>`).join('');
+  // Ruang tulis tangan: isi cetakan (bila ada) lalu garis-garis kosong
+  const tulis = (label, garis, nilai = '') => `<div class="t" style="flex:${garis} 1 auto"><b>${label}</b>${nilai ? `<p>${escapeHtml(nilai)}</p>` : ''}${'<div class="l"></div>'.repeat(garis)}</div>`;
+  const tanggal = d.tanggal ? formatDateId(d.tanggal) : '';
+  const jk = d.jk === 'L' ? 'Laki-laki' : d.jk === 'P' ? 'Perempuan' : '';
+  return `<style>
+    .ldp { margin:0 !important; overflow-x:auto; color:#000; font-size:8.5pt; line-height:1.25; }
+    .ldp .hal { width:132mm; height:192mm; margin:0 auto 6mm; display:flex; flex-direction:column; gap:1.6mm; }
+    .ldp .kop { display:flex; justify-content:space-between; align-items:flex-end; border-bottom:.5mm solid #000; padding-bottom:1mm; }
+    .ldp .kop h2 { font-size:12pt; font-weight:700; margin:0; } .ldp .kop p { font-size:7pt; margin:0; }
+    .ldp .r { display:flex; gap:3mm; } .ldp .f { display:flex; gap:1.5mm; align-items:flex-end; min-height:5.6mm; min-width:0; }
+    .ldp .f b { white-space:nowrap; } .ldp .g { flex:1; min-width:0; min-height:4mm; border-bottom:.2mm solid #000; overflow-wrap:anywhere; font-size:var(--isi, 8.5pt); }
+    .ldp .s { font-size:8pt; font-weight:700; text-transform:uppercase; border-top:.3mm solid #000; padding-top:1mm; }
+    .ldp .t { display:flex; flex-direction:column; } .ldp .t p { margin:0; font-size:var(--isi, 8pt); overflow-wrap:anywhere; }
+    .ldp .l { flex:1 1 0; min-height:4.5mm; border-bottom:.2mm dotted #000; }
+    .ldp .p { display:flex; flex-wrap:wrap; gap:1.2mm 2.6mm; align-items:center; font-size:8pt; } .ldp .k { white-space:nowrap; }
+    .ldp .k i { display:inline-block; width:3mm; height:3mm; border:.3mm solid #000; margin-right:1.2mm; vertical-align:-.4mm; }
+    .ldp .tin { display:grid; grid-template-columns:repeat(3, auto); gap:2mm 3mm; }
+    .ldp table { width:100%; border-collapse:collapse; table-layout:fixed; font-size:7.5pt; text-align:center; } .ldp td { border:.3mm solid #000; padding:.6mm; } .ldp .paraf td { height:15mm; }
+    @media print { @page { size:A5 portrait; margin:8mm; }
+      #print-area > div { max-width:none !important; margin:0 !important; padding:0 !important; border:none !important; box-shadow:none !important; border-radius:0 !important; }
+      .ldp { overflow:visible; } .ldp .hal { margin:0; break-inside:avoid; } .ldp .hal + .hal { break-before:page; } }
+  </style>
+  <div class="ldp">
+    <div class="hal">
+      <div class="kop"><div><h2>RUMAH SEHAT NBC</h2><p>Jl. Raya Serang Cibarusah, Serang Baru, Bekasi</p></div><strong>LEMBAR DATA PASIEN (LDP)</strong></div>
+      ${baris(isi('No. RM', d.no_rm, 1.2), isi('Tanggal', tanggal, 1.4), isi('No. Urut', d.urut))}
+      ${isi('Nama', d.nama, 'none')}
+      ${baris(jk ? isi('JK', jk, 1.2) : `<div class="f" style="flex:1.2"><b>JK</b><span>L / P</span></div>`, isi('Umur', d.umur ? `${d.umur} tahun` : ''), isi('WA', d.no_wa, 1.8))}
+      ${isi('Alergi / Kontraindikasi', d.alergi, 'none')}
+      <div class="p"><b>Kategori</b>${kotak(['Perawatan', 'Pengobatan'])}<span>Sesi ke ______ dari ______</span></div>
+      ${isi('Tindakan yang diinginkan', d.tindakan, 'none')}
+      <div class="s">Pemeriksaan Awal</div>
+      ${baris(isi('Tensi', ''), isi('Nadi', ''), isi('Hb', ''))}
+      ${baris(isi('Gula', ''), '<span style="align-self:flex-end">Sewaktu / Puasa / 2 jam PP</span>', isi('As. Urat', ''), isi('Kolest.', ''))}
+      ${isi('Diagnosa dokter', '', 'none')}
+      ${tulis('Keluhan utama &amp; lama keluhan', d.keluhan ? 1 : 2, d.keluhan)}
+      <div class="s">Pemeriksaan TCM</div>
+      ${tulis('Wang (lidah &amp; raut muka)', 2)}
+      ${tulis('Wen (suara &amp; aroma)', 1)}
+      ${tulis('Wen (anamnesis: panas/dingin, tidur, BAB/BAK)', 2)}
+      ${tulis('Qie (nadi &amp; palpasi)', 1)}
+      ${tulis('Diferensiasi sindrom', 1)}
+      <div class="p"><b>Mizaj</b>${kotak(LDP_MIZAJ)}</div>
+      <div class="p"><b>Prognosis</b>${kotak(LDP_PROGNOSIS)}</div>
+    </div>
+    <div class="hal">
+      ${baris(isi('No. RM', d.no_rm), isi('Nama', d.nama, 2.6), isi('Tanggal', tanggal, 1.1))}
+      <div class="s">Tindakan Terapi (maksimal 2)</div>
+      <div class="tin">${kotak(LAYANAN)}</div>
+      ${tulis('Titik terapi (tulis kodenya)', 5)}
+      ${tulis('Resep herbal / Thibun Nabawi', 5)}
+      ${tulis('Anjuran pola makan, istirahat &amp; edukasi', 4)}
+      ${isi('Kontrol berikutnya', '', 'none')}
+      <table>
+        <tr><td rowspan="2">Paraf Terapis Konsultasi</td><td colspan="2">Paraf Terapis Tindakan</td><td rowspan="2">Steril</td><td colspan="2">Paraf Admin</td></tr>
+        <tr><td>1</td><td>2</td><td>Daftar</td><td>Selesai</td></tr>
+        <tr class="paraf">${'<td></td>'.repeat(6)}</tr>
+      </table>
+    </div>
+  </div>`;
+}
+
+// Data yang dicetak di LDP. records = semua RM pasien, atau null bila akun tidak boleh melihat RM.
+// Keluhan & tindakan dari registrasi hanya untuk kunjungan pertama; sesudah itu sudah tidak berlaku.
+function ldpData(p, visit, urut, records) {
+  const rec = records && visit && visit.record_id ? records.find(r => String(r.id) === String(visit.record_id)) : null;
+  const pertama = !!records && !records.some(r => r !== rec);
+  const tanggal = visit ? visit.tanggal : '';
+  return {
+    no_rm: p.no_rm, nama: p.nama, jk: p.jenis_kelamin, umur: umurTahun(p.tgl_lahir, tanggal), no_wa: p.no_wa,
+    alergi: p.riwayat_alergi, tanggal, urut: urut ? String(urut) : '',
+    keluhan: (rec && rec.keluhan_utama) || (pertama ? p.keluhan_utama : ''),
+    tindakan: pertama ? p.tindakan_diinginkan : ''
+  };
+}
+
+function showLdp(data) {
+  $('print-title').textContent = 'Cetak LDP (A5 bolak-balik)';
+  $('print-content').innerHTML = ldpHtml(data);
+  openModal('print-area');
+  // Isian sangat panjang (alergi, keluhan): hurufnya dikecilkan sampai muat, tidak pernah dipotong
+  $('print-content').querySelectorAll('.hal').forEach(hal => {
+    for (let pt = 8; pt >= 5 && hal.scrollHeight > hal.clientHeight; pt -= 0.5) hal.style.setProperty('--isi', `${pt}pt`);
+  });
+}
+
+// Dari kartu antrean (visitId) atau kartu pasien; kartu pasien memakai kunjungan hari ini bila ada
+async function openLdp(patientId, visitId, btn) {
+  const user = state.user;
+  const visit = visitId ? findVisit(visitId)
+    : state.visits.filter(v => String(v.patient_id) === String(patientId) && v.tanggal === todayISO()).pop();
+  // Dihitung sekarang: papan dimuat ulang berkala, daftarnya bisa berganti selama menunggu
+  const urut = Math.max(state.visits.indexOf(visit), state.visitHistory.indexOf(visit)) + 1;
+  const pid = String(visit ? visit.patient_id : patientId);
+  setLoadingButton(btn, true, 'Membuka...');
+  try {
+    let p = state.patients.find(x => String(x.id) === pid);
+    const [recRes, patRes] = await Promise.all([
+      can('lihat_rm') ? apiGet({ action: 'list_records', patient_id: pid }) : null,
+      p ? null : apiGet({ action: 'list_patients', q: visit ? visit.no_rm : '' })
+    ]);
+    if (state.user !== user) return; // sudah keluar / ganti akun
+    [recRes, patRes].forEach(r => { if (r && !r.ok) throw new Error(r.error || 'Gagal memuat data pasien.'); });
+    if (!p) p = (patRes.data || []).find(x => String(x.id) === pid);
+    if (!p) throw new Error('Data pasien tidak ditemukan.');
+    showLdp(ldpData(p, visit, urut, recRes && recRes.data));
+  } catch (err) {
+    showToast(err.message, 'error');
+  } finally {
+    setLoadingButton(btn, false);
+  }
 }
 
 // ---------------- Mode Edit Rekam Medis ----------------
@@ -2092,6 +2223,7 @@ function renderVisitCard(v) {
   } else if (v.status !== 'selesai') {
     buttons.push(isiRmButton(v));
   }
+  if (v.status !== 'selesai' && can('lihat_pasien')) buttons.push(`<button type="button" data-action="visit-ldp" data-id="${id}" class="${btnBase} border border-slate-300 text-slate-600 hover:bg-slate-50">Cetak LDP</button>`);
   buttons.push(sterilButton(v));
   if (can('hapus_antrean')) buttons.push(`<button type="button" data-action="visit-delete" data-id="${id}" class="${btnBase} text-nbc-red hover:bg-red-50">Hapus</button>`);
   return `
@@ -3977,6 +4109,7 @@ document.addEventListener('DOMContentLoaded', () => {
   $('btn-laporan-print').addEventListener('click', printLaporan);
   $('btn-laporan-excel').addEventListener('click', e => downloadLaporan(e.currentTarget));
   $('btn-print-now').addEventListener('click', () => window.print());
+  $('btn-ldp-kosong').addEventListener('click', () => showLdp({}));
   $('btn-close-print').addEventListener('click', () => closeModal('print-area'));
   $('btn-test-ping').addEventListener('click', handleTestPing);
   $('btn-cancel-edit-record').addEventListener('click', () => {
@@ -4211,6 +4344,8 @@ document.addEventListener('DOMContentLoaded', () => {
     if (action === 'delete-record') handleDeleteRecord(id);
     if (action === 'edit-record') startEditRecord(id);
     if (action === 'edit-patient') startEditPatient(id);
+    if (action === 'print-ldp') openLdp(id, '', btn);
+    if (action === 'visit-ldp') openLdp('', id, btn);
     if (action === 'laporan-periode') setLaporanPeriode(id);
     if (action === 'laporan-bagian') {
       state.laporanBagian = id;
