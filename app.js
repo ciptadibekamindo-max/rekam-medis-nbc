@@ -1621,6 +1621,7 @@ function renderUsers() {
             <h3 class="font-bold text-slate-900 text-sm">${escapeHtml(u.nama)}${isSelf ? ' <span class="text-xs font-normal text-slate-500">(Anda)</span>' : ''}</h3>
             <div class="flex gap-1.5">${roleBadge}${statusBadge}</div>
           </div>
+          ${u.role === 'administrator' ? '' : `<p class="text-xs text-slate-700 mt-1">No. ID: ${u.no_id ? `<span class="font-semibold">${escapeHtml(u.no_id)}</span>` : '<span class="text-slate-400">belum diisi</span>'}</p>`}
           <p class="text-xs text-slate-500 mt-1">@${escapeHtml(u.username)} • ${u.jenis === 'freelance' ? 'Freelance' : 'Tetap'}${u.no_wa ? ` • WA: ${escapeHtml(u.no_wa)}` : ''}</p>
           <p class="text-xs text-slate-500 mt-0.5">${u.tampil_terapis ? 'Muncul di daftar terapis' : 'Tidak muncul di daftar terapis'}</p>
         </div>
@@ -1803,6 +1804,11 @@ function applyOwnProfile(profile) {
   return !isAdministrator();
 }
 
+// Administrator tidak memakai nomor ID
+function syncUserNoId() {
+  $('user-noid-wrap').classList.toggle('hidden', $('user-role').value === 'administrator');
+}
+
 function openUserModal(userId = null) {
   const u = userId ? state.users.find(x => String(x.id) === String(userId)) : null;
   $('form-user').reset();
@@ -1818,6 +1824,8 @@ function openUserModal(userId = null) {
   $('user-username').value = u ? u.username : '';
   $('user-role').innerHTML = levelOptions(u ? u.role : 'terapis');
   $('user-role').value = u ? u.role : 'terapis';
+  $('user-noid').value = u ? u.no_id || '' : '';
+  syncUserNoId();
   $('user-jenis').value = u ? (u.jenis === 'freelance' ? 'freelance' : 'tetap') : 'tetap';
   $('user-wa').value = u ? u.no_wa : '';
   $('user-tampil').checked = u ? !!u.tampil_terapis : true;
@@ -1833,6 +1841,7 @@ async function handleUserSubmit(e) {
       nama: $('user-nama').value.trim(),
       username: $('user-username').value.trim().toLowerCase(),
       role: $('user-role').value,
+      no_id: $('user-role').value === 'administrator' ? '' : $('user-noid').value.trim(),
       jenis: $('user-jenis').value,
       no_wa: $('user-wa').value.trim(),
       tampil_terapis: $('user-tampil').checked
@@ -3734,6 +3743,7 @@ document.addEventListener('DOMContentLoaded', () => {
   $('btn-level-delete').addEventListener('click', handleLevelDelete);
   $('btn-level-add-user').addEventListener('click', handleLevelAddUser);
   $('user-role').addEventListener('change', () => {
+    syncUserNoId();
     const l = state.levels.find(x => x.id === $('user-role').value);
     if (!state.editingUserId) $('user-tampil').checked = !!l && l.kelompok === 'terapis';
   });

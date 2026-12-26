@@ -34,7 +34,9 @@ const LAB_GULA_JENIS = ['sewaktu', 'puasa', '2jpp'];
 
 const USER_HEADERS = [
   'id', 'created_at', 'nama', 'username', 'pin_salt', 'pin_hash',
-  'role', 'jenis', 'no_wa', 'tampil_terapis', 'aktif', 'hak_akses'
+  'role', 'jenis', 'no_wa', 'tampil_terapis', 'aktif', 'hak_akses',
+  // Nomor ID staf (opsional, unik); Administrator tidak memakainya
+  'no_id'
 ];
 
 // Level akun & hak akses. Hak diatur per level (sheet Level); daftar hak ini harus sama dengan
@@ -192,6 +194,10 @@ function normUsername_(u) {
   return String(u === undefined || u === null ? '' : u).trim().toLowerCase();
 }
 
+function normNoId_(v) {
+  return String(v === undefined || v === null ? '' : v).trim();
+}
+
 // PIN tidak pernah disimpan apa adanya: SHA-256 dari "salt:pin", diberi awalan
 // "sha256:" agar Sheets tidak menafsirkan hasilnya sebagai angka.
 function hashPin_(pin, salt) {
@@ -203,6 +209,7 @@ function hashPin_(pin, salt) {
 function listUsersRaw_() {
   return sheetToObjects_('Pengguna', USER_HEADERS).map(u => Object.assign(u, {
     username: normUsername_(u.username),
+    no_id: normNoId_(u.no_id),
     role: storedRole_(u),
     tampil_terapis: toBool_(u.tampil_terapis),
     aktif: toBool_(u.aktif)
@@ -281,6 +288,7 @@ function publicUser_(u) {
     id: u.id,
     nama: String(u.nama || ''),
     username: u.username,
+    no_id: normNoId_(u.no_id),
     role: u.role,
     level_nama: levelOf_(u.role).nama,
     hak: levelOf_(u.role).hak,
@@ -363,6 +371,7 @@ function forbiddenError_() {
 const USERNAME_RE = /^[a-z][a-z0-9._]{2,29}$/;
 const USERNAME_ERROR = 'Nama pengguna 3–30 karakter, diawali huruf: huruf kecil, angka, titik, atau garis bawah.';
 const PIN_RE = /^\d{6}$/;
+const NO_ID_RE = /^[A-Za-z0-9][A-Za-z0-9.\/-]{0,19}$/;
 // Saat masuk cukup batasi panjang & karakter (akun lama berupa angka tetap bisa masuk)
 const LOGIN_NAME_RE = /^[a-z0-9._]{1,30}$/;
 
@@ -373,15 +382,19 @@ function validateUser_(u, users) {
   if (users.some(x => x.username === u.username && String(x.id) !== String(u.id))) {
     return 'Nama pengguna sudah dipakai.';
   }
+  if (u.no_id) {
+    if (!NO_ID_RE.test(u.no_id)) return 'Nomor ID maksimal 20 karakter: huruf, angka, titik, garis miring, atau tanda hubung.';
+    const owner = users.find(x => x.no_id.toLowerCase() === u.no_id.toLowerCase() && String(x.id) !== String(u.id));
+    if (owner) return `Nomor ID ${u.no_id} sudah dipakai ${owner.nama}.`;
+  }
   return '';
 }
 
-// Kolom username dipaksa format teks agar Sheets tidak menafsirkannya
+// Kolom username & no_id dipaksa format teks agar Sheets tidak menafsirkannya (mis. "007" → 7)
 function formatUserSheet_() {
   const sheet = getOrCreateSheet_('Pengguna', USER_HEADERS);
   const head = ensureHeaders_(sheet, USER_HEADERS);
-  const col = head.indexOf('username') + 1;
-  if (col > 0) sheet.getRange(1, col, sheet.getMaxRows(), 1).setNumberFormat('@');
+  ['username', 'no_id'].forEach(h => sheet.getRange(1, head.indexOf(h) + 1, sheet.getMaxRows(), 1).setNumberFormat('@'));
 }
 
 // Catatan gagal masuk disimpan di Script Properties (tahan lama, tidak hilang seperti cache)
@@ -474,6 +487,7 @@ function handleCreateUser_(body) {
     created_at: new Date().toISOString(),
     nama: String(d.nama || '').trim(),
     username: normUsername_(d.username),
+    no_id: role === 'administrator' ? '' : normNoId_(d.no_id),
     role: role,
     jenis: d.jenis === 'freelance' ? 'freelance' : 'tetap',
     no_wa: normalizePhone_(d.no_wa),
@@ -488,7 +502,7 @@ function handleCreateUser_(body) {
   u.pin_salt = Utilities.getUuid();
   u.pin_hash = hashPin_(pin, u.pin_salt);
   formatUserSheet_();
-  appendObjectToSheet_('Pengguna', USER_HEADERS, u);
+  appendObjectsToSheet_('Pengguna', USER_HEADERS, [u], ['username', 'no_id']);
   return jsonResponse_({ ok: true, data: publicUser_(u) });
 }
 
@@ -509,6 +523,8 @@ function handleUpdateUser_(body) {
     merged.role = d.role;
   }
   merged.hak_akses = hakAksesText_(merged.role);
+  if (d.no_id !== undefined) merged.no_id = normNoId_(d.no_id);
+  if (merged.role === 'administrator') merged.no_id = '';
   if (d.jenis !== undefined) merged.jenis = d.jenis === 'freelance' ? 'freelance' : 'tetap';
   if (d.no_wa !== undefined) merged.no_wa = normalizePhone_(d.no_wa);
   if (d.tampil_terapis !== undefined) merged.tampil_terapis = toBool_(d.tampil_terapis);
@@ -524,6 +540,7 @@ function handleUpdateUser_(body) {
   updateSheetRowById_('Pengguna', USER_HEADERS, merged.id, {
     nama: merged.nama,
     username: merged.username,
+    no_id: merged.no_id,
     role: merged.role,
     jenis: merged.jenis,
     no_wa: merged.no_wa,

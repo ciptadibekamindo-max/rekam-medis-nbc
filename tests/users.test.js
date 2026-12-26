@@ -168,3 +168,37 @@ test('kolom username di sheet Pengguna diformat teks', () => {
   gas.post({ action: 'create_user', token: admin, data: newUser() });
   assert.ok(gas.formats.some(f => f.sheet === 'Pengguna' && f.col === USER_HEADERS.indexOf('username') + 1 && f.format === '@'));
 });
+
+test('nomor ID: tersimpan sebagai teks, unik, opsional, kosong untuk Administrator', () => {
+  const { gas, admin } = setup();
+  const create = d => gas.post({ action: 'create_user', token: admin, data: newUser(d) });
+  const update = (id, data) => gas.post({ action: 'update_user', token: admin, id, data });
+  const res = create({ no_id: ' 007 ' });
+  assert.equal(res.data.no_id, '007');
+  const sheet = gas.sheet('Pengguna');
+  assert.equal(sheet[0].at(-1), 'no_id');
+  assert.equal(sheet.at(-1).at(-1), '007');
+
+  assert.equal(update('u-ter', { no_id: '007' }).error, 'Nomor ID 007 sudah dipakai Budi Freelance.');
+  assert.match(update('u-ter', { no_id: '<b>' }).error, /Nomor ID maksimal 20/);
+  assert.match(update('u-ter', { no_id: '1'.repeat(21) }).error, /Nomor ID maksimal 20/);
+  assert.equal(update('u-ter', { no_id: 'NBC-01' }).data.no_id, 'NBC-01');
+  assert.match(create({ username: 'cici', no_id: 'nbc-01' }).error, /sudah dipakai/);
+  // Tidak dikirim = tetap; menyimpan nomornya sendiri boleh; kosong boleh lebih dari satu
+  assert.equal(update('u-ter', { nama: 'Ani S.' }).data.no_id, 'NBC-01');
+  assert.equal(update('u-ter', { no_id: 'NBC-01' }).ok, true);
+  assert.equal(create({ username: 'dedi' }).data.no_id, '');
+  assert.equal(create({ username: 'eko', no_id: '' }).ok, true);
+
+  assert.equal(update('u-adm', { no_id: '99' }).data.no_id, '');
+  assert.equal(create({ username: 'own2', role: 'administrator', no_id: '99' }).data.no_id, '');
+  assert.equal(update('u-ter', { role: 'administrator' }).data.no_id, '');
+});
+
+test('nomor ID yang terbaca sebagai angka dari Sheets tetap dikenali ganda', () => {
+  const { gas, admin } = setup();
+  const post = (id, no_id) => gas.post({ action: 'update_user', token: admin, id, data: { no_id } });
+  post('u-ter', '12');
+  gas.sheet('Pengguna')[2][gas.sheet('Pengguna')[0].indexOf('no_id')] = 12;
+  assert.match(gas.post({ action: 'create_user', token: admin, data: newUser({ no_id: '12' }) }).error, /sudah dipakai/);
+});

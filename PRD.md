@@ -28,7 +28,7 @@
 - Kolom cek darah (`lab_*`) opsional, diisi bila ada indikasi. Di Google Sheets ditambahkan otomatis di ujung kanan oleh `ensureHeaders_()`.
 
 ### Tabel pengguna (Sheet: `Pengguna`)
-`id`, `created_at`, `nama`, `username` (unik, huruf kecil), `pin_salt`, `pin_hash` (`sha256:<hex>`, PIN asli tidak disimpan), `role` (id level: `administrator`/`admin`/`terapis`/`lv_…`), `jenis` (`tetap`/`freelance`), `no_wa`, `tampil_terapis` (muncul di dropdown terapis), `aktif`, `hak_akses` (salinan hak level saat akun disimpan, **tidak dipakai** untuk menentukan hak; hanya penanda akun Admin baru). Baris lama `role=admin` dengan `hak_akses` kosong dibaca sebagai Administrator.
+`id`, `created_at`, `nama`, `username` (unik, huruf kecil), `pin_salt`, `pin_hash` (`sha256:<hex>`, PIN asli tidak disimpan), `role` (id level: `administrator`/`admin`/`terapis`/`lv_…`), `jenis` (`tetap`/`freelance`), `no_wa`, `tampil_terapis` (muncul di dropdown terapis), `aktif`, `hak_akses` (salinan hak level saat akun disimpan, **tidak dipakai** untuk menentukan hak; hanya penanda akun Admin baru), `no_id` (nomor ID staf, teks, opsional, unik tanpa beda huruf besar/kecil, maks 20 karakter; selalu kosong untuk Administrator). Baris lama `role=admin` dengan `hak_akses` kosong dibaca sebagai Administrator.
 
 ### Level akun (Sheet: `Level`)
 `id` (`admin`/`terapis`/`lv_<uuid>`), `created_at`, `nama`, `hak` (`v1:` + daftar hak dipisah koma), `kelompok` (`admin`/`terapis`/kosong = bagian di jadwal kerja), `diubah_oleh`, `jam_diubah`.
@@ -71,7 +71,7 @@
 - `GET ?action=me&token=...` → profil pengguna yang masuk.
 - `GET ?action=list_terapis&token=...` → `[{ id, nama, jenis }]` pengguna aktif dengan `tampil_terapis`.
 - `GET ?action=list_users&token=...` (Administrator) → `data`: daftar pengguna tanpa data PIN; `levels`: `[{ id, nama, kelompok, bawaan, hak }]`.
-- `POST { action: "create_user" | "update_user" | "reset_pin", token, ... }` (Administrator) → kelola akun; `data.role` = id level; `data.hak` ditolak (hak kini per level); tidak ada hapus akun; minimal satu Administrator aktif. Nama pengguna diawali huruf. Token lama `APP_API_TOKEN` **tidak** boleh mengelola pengguna.
+- `POST { action: "create_user" | "update_user" | "reset_pin", token, ... }` (Administrator) → kelola akun; `data.role` = id level; `data.no_id` opsional (tidak dikirim = tidak diubah); `data.hak` ditolak (hak kini per level); tidak ada hapus akun; minimal satu Administrator aktif. Nama pengguna diawali huruf. Token lama `APP_API_TOKEN` **tidak** boleh mengelola pengguna.
 - `POST { action: "create_level" | "update_level" | "delete_level", token, id?, data: { nama, kelompok, hak: [] } }` (Administrator) → kelola level. Minimal satu hak.
 - `GET ?action=ping` → `{ ok: true, service, dbMode, timestamp }` (publik untuk health check).
 - `GET ?action=dashboard&token=...` → ringkasan total pasien, kunjungan, kunjungan bulan ini.
