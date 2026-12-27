@@ -176,8 +176,8 @@ test('nomor ID: tersimpan sebagai teks, unik, opsional, kosong untuk Administrat
   const res = create({ no_id: ' 007 ' });
   assert.equal(res.data.no_id, '007');
   const sheet = gas.sheet('Pengguna');
-  assert.equal(sheet[0].at(-1), 'no_id');
-  assert.equal(sheet.at(-1).at(-1), '007');
+  assert.deepEqual(Array.from(sheet[0].slice(-2)), ['no_id', 'freelance_sejak']);
+  assert.equal(sheet.at(-1)[sheet[0].indexOf('no_id')], '007');
 
   assert.equal(update('u-ter', { no_id: '007' }).error, 'Nomor ID 007 sudah dipakai Budi Freelance.');
   assert.match(update('u-ter', { no_id: '<b>' }).error, /Nomor ID maksimal 20/);

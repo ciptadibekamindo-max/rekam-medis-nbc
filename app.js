@@ -59,6 +59,9 @@ const state = {
   laporanBagian: 'ringkasan', // bagian yang tampil, atau 'semua'
   laporanSeq: 0,
   laporanBusy: false,
+  upah: null,               // jawaban action upah
+  upahSeq: 0,
+  upahForm: null,           // terapis yang sedang dibayar
   recordVisit: null,        // kunjungan antrean yang sedang dibuatkan RM
   visitAfterPatient: false, // pasien baru dari "Pasien Datang" langsung masuk antrean
   arrivePatients: [],
@@ -131,7 +134,9 @@ const HAK = {
   atur_kerja: 'Atur jadwal kerja',
   atur_klinik: 'Atur jam buka, ruangan, dan libur klinik',
   lihat_laporan: 'Lihat dan cetak laporan',
-  unduh_laporan: 'Unduh laporan ke Excel'
+  unduh_laporan: 'Unduh laporan ke Excel',
+  upah: 'Lihat dan bayar upah terapis',
+  atur_tarif: 'Atur tarif upah terapis'
 };
 // Hak yang ikut dibutuhkan (sudah termasuk syarat dari syaratnya)
 const HAK_SYARAT = {
@@ -141,7 +146,7 @@ const HAK_SYARAT = {
   rm_awal: ['lihat_rm', 'lihat_pasien'], rm_tcm: ['lihat_rm'], rm_tindakan: ['lihat_rm'],
   kirim_wa: ['lihat_rm'], hapus_rm: ['lihat_rm'],
   booking: ['lihat_booking', 'lihat_pasien'], atur_kerja: ['lihat_kerja'], atur_klinik: ['lihat_booking'],
-  unduh_laporan: ['lihat_laporan']
+  unduh_laporan: ['lihat_laporan'], atur_tarif: ['upah']
 };
 // Isi awal level bawaan
 const HAK_BAWAAN = {
@@ -156,7 +161,8 @@ const HAK_GRUP = [
   ['Pasien', ['lihat_pasien', 'pasien', 'import_pasien', 'hapus_pasien']],
   ['Rekam medis', ['lihat_rm', 'rm_awal', 'rm_tcm', 'rm_tindakan', 'kirim_wa', 'hapus_rm']],
   ['Jadwal', ['lihat_booking', 'booking', 'lihat_kerja', 'atur_kerja', 'atur_klinik']],
-  ['Laporan', ['lihat_laporan', 'unduh_laporan']]
+  ['Laporan', ['lihat_laporan', 'unduh_laporan']],
+  ['Upah terapis', ['upah', 'atur_tarif']]
 ];
 const KELOMPOK_LABEL = { admin: 'Kelompok Admin', terapis: 'Kelompok Terapis', '': 'Tidak dijadwalkan' };
 
@@ -186,7 +192,7 @@ function can(hak) {
 }
 
 // Menu yang boleh dibuka akun ini. Pengguna & Hak Akses khusus Administrator.
-const TAB_HAK = { dashboard: ['lihat_antrean'], input: ['rm_awal'], jadwal: ['lihat_booking', 'lihat_kerja'], riwayat: ['lihat_rm'], pasien: ['lihat_pasien'], laporan: ['lihat_laporan'] };
+const TAB_HAK = { dashboard: ['lihat_antrean'], input: ['rm_awal'], jadwal: ['lihat_booking', 'lihat_kerja'], riwayat: ['lihat_rm'], pasien: ['lihat_pasien'], laporan: ['lihat_laporan'], upah: ['upah'] };
 
 function tabAllowed(tab) {
   if (tab === 'pengguna' || tab === 'hak') return isAdministrator();
@@ -196,7 +202,7 @@ function tabAllowed(tab) {
 
 // Menu pertama yang boleh dibuka; 'kosong' bila tidak ada sama sekali
 function firstTab() {
-  return ['dashboard', 'jadwal', 'pasien', 'riwayat', 'input', 'laporan'].find(tabAllowed) || 'kosong';
+  return ['dashboard', 'jadwal', 'pasien', 'riwayat', 'input', 'laporan', 'upah'].find(tabAllowed) || 'kosong';
 }
 
 function canClinical() {
@@ -255,7 +261,7 @@ function applyRecordAccess() {
 // agar tidak terlihat atau ikut tercetak oleh pengguna berikutnya di perangkat yang sama.
 function wipeUserData() {
   ['modal-settings', 'modal-patient', 'modal-user', 'modal-import', 'print-area', 'modal-visit-arrive', 'modal-visit-terapis', 'modal-steril', 'modal-steril-list', 'modal-visit-late',
-    'modal-booking', 'modal-jadwal', 'modal-kerja-hari', 'modal-kerja-pola', 'modal-level'].forEach(closeModal);
+    'modal-booking', 'modal-jadwal', 'modal-kerja-hari', 'modal-kerja-pola', 'modal-level', 'modal-upah', 'modal-tarif'].forEach(closeModal);
   resetImportModal();
   $('print-content').innerHTML = '';
   state.patients = [];
@@ -304,6 +310,11 @@ function wipeUserData() {
   renderUsers();
   renderAccess();
   resetLaporan();
+  state.upah = null;
+  state.upahSeq += 1;
+  state.upahForm = null;
+  $('tarif-isi').innerHTML = '';
+  renderUpah();
   $('search-records').value = '';
   $('search-patients').value = '';
   switchTab('dashboard');
@@ -860,7 +871,7 @@ async function apiPost(payload) {
 
 // ---------------- Navigasi & Modal ----------------
 const TAB_TITLES = {
-  kosong: 'Belum ada akses', dashboard: 'Dashboard', input: 'Input Rekam Medis', jadwal: 'Jadwal', riwayat: 'Riwayat Rekam Medis', pasien: 'Data Pasien', laporan: 'Laporan', pengguna: 'Pengguna', hak: 'Hak Akses'
+  kosong: 'Belum ada akses', dashboard: 'Dashboard', input: 'Input Rekam Medis', jadwal: 'Jadwal', riwayat: 'Riwayat Rekam Medis', pasien: 'Data Pasien', laporan: 'Laporan', upah: 'Upah Terapis', pengguna: 'Pengguna', hak: 'Hak Akses'
 };
 
 // Sidebar lebar / ringkas (laptop & tablet); pilihan diingat di perangkat ini
@@ -900,6 +911,7 @@ function switchTab(tabName) {
     if (state.laporanPeriode) setLaporanPeriode(state.laporanPeriode);
     else loadLaporan();
   }
+  if (tabName === 'upah' && state.user) loadUpah();
 }
 
 function openModal(id) {
@@ -2017,6 +2029,11 @@ function syncUserNoId() {
   $('user-noid-wrap').classList.toggle('hidden', $('user-role').value === 'administrator');
 }
 
+// Tanggal mulai dihitung upahnya, hanya untuk freelance
+function syncUserSejak() {
+  $('user-sejak-wrap').classList.toggle('hidden', $('user-jenis').value !== 'freelance');
+}
+
 function openUserModal(userId = null) {
   const u = userId ? state.users.find(x => String(x.id) === String(userId)) : null;
   $('form-user').reset();
@@ -2035,6 +2052,8 @@ function openUserModal(userId = null) {
   $('user-noid').value = u ? u.no_id || '' : '';
   syncUserNoId();
   $('user-jenis').value = u ? (u.jenis === 'freelance' ? 'freelance' : 'tetap') : 'tetap';
+  $('user-sejak').value = u ? toInputDate(u.freelance_sejak) : '';
+  syncUserSejak();
   $('user-wa').value = u ? u.no_wa : '';
   $('user-tampil').checked = u ? !!u.tampil_terapis : true;
   openModal('modal-user');
@@ -2051,6 +2070,7 @@ async function handleUserSubmit(e) {
       role: $('user-role').value,
       no_id: $('user-role').value === 'administrator' ? '' : $('user-noid').value.trim(),
       jenis: $('user-jenis').value,
+      freelance_sejak: $('user-jenis').value === 'freelance' ? $('user-sejak').value : '',
       no_wa: $('user-wa').value.trim(),
       tampil_terapis: $('user-tampil').checked
     };
@@ -3384,6 +3404,250 @@ function printKerja() {
   openModal('print-area');
 }
 
+// ---------------- Menu Upah Terapis ----------------
+// Hitungan dilakukan server; tampilan tidak pernah menghitung upah sendiri.
+function rupiah(n) {
+  if (n === null || n === undefined) return 'Tarif belum diisi';
+  return `${n < 0 ? '-' : ''}Rp ${Math.abs(n).toLocaleString('id-ID')}`;
+}
+
+function hariTanggal(iso) {
+  return `${HARI[weekday(iso)]}, ${formatDateId(iso)}`;
+}
+
+async function loadUpah(tanggal = state.upah ? state.upah.bayar : '', btn = null) {
+  if (!state.user || !isConfigured() || !can('upah')) return;
+  const seq = ++state.upahSeq;
+  setLoadingButton(btn, true, 'Memuat...');
+  if (!state.upah) renderUpah('Memuat upah...');
+  try {
+    const res = await apiGet({ action: 'upah', tanggal });
+    if (seq !== state.upahSeq || !state.user) return;
+    if (!res.ok) throw new Error(res.error || 'Gagal memuat upah.');
+    state.upah = res.data;
+    renderUpah();
+  } catch (err) {
+    if (seq !== state.upahSeq) return;
+    if (!state.upah) renderUpah('Upah belum bisa dimuat. Buka menu ini lagi untuk mencoba ulang.');
+    showToast(err.message, 'error');
+  } finally {
+    if (btn && btn.isConnected) setLoadingButton(btn, false);
+  }
+}
+
+function upahRincian(items) {
+  return `<details class="mt-2"><summary class="cursor-pointer text-xs font-semibold text-nbc-green">Rincian ${items.length} tindakan</summary>
+    <div class="overflow-x-auto"><table class="w-full mt-2 text-xs"><thead><tr class="text-left text-slate-500 border-b border-slate-200">
+      <th class="py-1 pr-2 font-semibold">Tanggal</th><th class="py-1 pr-2 font-semibold">No. RM</th><th class="py-1 pr-2 font-semibold">Tindakan</th><th class="py-1 font-semibold text-right">Upah</th></tr></thead>
+      <tbody>${items.map(i => `<tr class="border-b border-slate-100"><td class="py-1 pr-2 whitespace-nowrap">${escapeHtml(formatDateId(i.tanggal))}${i.susulan ? ' <span class="text-amber-800 font-semibold">susulan</span>' : ''}</td>
+        <td class="py-1 pr-2">${escapeHtml(i.no_rm)}</td><td class="py-1 pr-2">${escapeHtml(i.jenis)}</td>
+        <td class="py-1 text-right whitespace-nowrap ${i.nominal === null ? 'text-nbc-red font-semibold' : ''}">${rupiah(i.nominal)}</td></tr>`).join('')}</tbody></table></div></details>`;
+}
+
+function upahWarning(judul, baris, saran) {
+  return !baris.length ? '' : `<details class="rounded-xl border border-yellow-300 bg-yellow-50 px-4 py-2.5 text-xs text-yellow-900">
+    <summary class="cursor-pointer font-semibold">${escapeHtml(judul)}</summary><p class="mt-1">${escapeHtml(saran)}</p>
+    <ul class="mt-1 list-disc pl-5 space-y-0.5">${baris.map(b => `<li>${escapeHtml(b)}</li>`).join('')}</ul></details>`;
+}
+
+function renderUpah(pesan = '') {
+  const u = state.upah;
+  $('upah-jadwal').innerHTML = !u ? '' : `
+    <div>
+      <p class="font-bold text-slate-900">Bayar ${escapeHtml(hariTanggal(u.bayar))}</p>
+      <p class="text-xs text-slate-500 mt-0.5">Untuk terapi ${escapeHtml(hariTanggal(u.mulai))} sampai ${escapeHtml(hariTanggal(u.akhir))}</p>
+    </div>
+    <div class="flex gap-2">${[[u.sebelum, 'Sebelumnya'], [u.sesudah, 'Berikutnya']].map(([t, label]) =>
+    `<button type="button" data-action="upah-tanggal" data-id="${escapeHtml(t)}" ${t ? '' : 'disabled'} class="px-3 py-1.5 rounded-lg border border-slate-300 text-xs font-semibold hover:bg-slate-50 disabled:opacity-40">${label}</button>`).join('')}</div>`;
+  if (!u) {
+    $('upah-peringatan').innerHTML = '';
+    $('upah-isi').innerHTML = `<p class="text-xs text-slate-500 text-center py-8">${escapeHtml(pesan)}</p>`;
+    return;
+  }
+  const baris = t => `${t.nama}: ${t.jenis}, ${formatDateId(t.tanggal)}, RM ${t.no_rm}`;
+  const lewat = u.lewat.filter(t => t !== u.bayar);
+  $('upah-peringatan').innerHTML = [
+    lewat.length ? `<div class="rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-xs text-nbc-red font-semibold flex flex-wrap items-center gap-2">Upah yang lewat jadwal belum dibayar:
+      ${lewat.map(t => `<button type="button" data-action="upah-tanggal" data-id="${escapeHtml(t)}" class="underline">${escapeHtml(hariTanggal(t))}</button>`).join(' ')}</div>` : '',
+    upahWarning(`${u.belumSelesai.length} tindakan belum dihitung`, u.belumSelesai.map(t => `${baris(t)}. ${t.alasan}`),
+      'Hanya tindakan yang antreannya sudah ditekan Selesai yang dihitung. RM yang tidak lewat antrean dibayar lewat Tambahan.'),
+    upahWarning(`${u.berubah.length} tindakan berubah setelah dibayar`, u.berubah.map(t => `${baris(t)}, ${rupiah(t.nominal)}`),
+      'RM atau antreannya diubah setelah upahnya dibayar. Bila perlu, perbaiki lewat Tambahan atau Potongan di pembayaran berikutnya.'),
+    upahWarning('Ada nama terapis yang tidak bisa dicocokkan dengan satu akun', u.namaAsing.map(([n, j]) => `${n}: ${j} tindakan`),
+      'Nama di RM tidak sama dengan akun mana pun, atau dipakai lebih dari satu akun. Tindakannya tidak dihitung.')
+  ].join('');
+
+  const kartu = (x, status, kanan, bawah) => `<div class="bg-white rounded-xl border border-slate-200 p-4">
+      <div class="flex items-start justify-between gap-3">
+        <div class="min-w-0"><h3 class="font-bold text-sm text-slate-900 break-words">${escapeHtml(x.nama)}</h3>
+          <p class="text-xs text-slate-500 mt-0.5">${x.no_id ? `No. ID ${escapeHtml(x.no_id)} • ` : ''}${x.item.length} tindakan</p></div>
+        <div class="text-right shrink-0"><p class="font-bold text-slate-900">${kanan}</p>${status}</div>
+      </div>${upahRincian(x.item)}${bawah}</div>`;
+  const label = (teks, warna) => `<span class="inline-block mt-1 text-[11px] font-semibold rounded px-2 py-0.5 border ${warna}">${teks}</span>`;
+  const belum = u.belum.map(x => {
+    const kurang = x.item.some(i => i.nominal === null);
+    const tombol = !u.bisaBayar ? `<p class="text-xs text-slate-500 mt-3">Bisa dibayar mulai ${escapeHtml(hariTanggal(u.bayar))}.</p>`
+      : kurang ? '<p class="text-xs text-nbc-red font-semibold mt-3">Lengkapi tarifnya dulu sebelum membayar.</p>'
+        : `<div class="flex justify-end mt-3"><button type="button" data-action="upah-bayar" data-id="${escapeHtml(x.user_id)}" class="px-4 py-2 rounded-lg bg-nbc-green hover:bg-nbc-dark text-white text-xs font-bold">Bayar</button></div>`;
+    return kartu(x, label('Belum dibayar', 'bg-yellow-50 text-amber-800 border-yellow-300'), rupiah(x.subtotal), tombol);
+  });
+  const dibayar = u.dibayar.map(b => kartu(b, label('Sudah dibayar', 'bg-green-50 text-nbc-green border-green-200'), rupiah(b.total), `
+      ${b.penyesuaian ? `<p class="text-xs text-slate-600 mt-2 break-words">${b.penyesuaian > 0 ? 'Tambahan' : 'Potongan'} ${rupiah(Math.abs(b.penyesuaian))}: ${escapeHtml(b.keterangan)}</p>` : ''}
+      <p class="text-xs text-slate-500 mt-2">${escapeHtml(b.cara)}, ${escapeHtml(formatDateId(b.jam_bayar))} oleh ${escapeHtml(b.dibayar_oleh)}</p>
+      <div class="flex justify-end gap-2 mt-3">
+        <button type="button" data-action="upah-batal" data-id="${escapeHtml(b.id)}" class="px-3 py-1.5 rounded-lg border border-red-200 text-nbc-red text-xs font-semibold hover:bg-red-50">Batalkan</button>
+        <button type="button" data-action="upah-slip" data-id="${escapeHtml(b.id)}" class="px-3 py-1.5 rounded-lg border border-nbc-green text-nbc-green text-xs font-semibold hover:bg-green-50">Cetak slip</button>
+      </div>`));
+  $('upah-isi').innerHTML = belum.concat(dibayar).length
+    ? `<div class="grid grid-cols-1 lg:grid-cols-2 gap-3 items-start">${belum.concat(dibayar).join('')}</div>`
+    : `<p class="text-xs text-slate-500 text-center py-8">${u.freelance.length ? 'Belum ada tindakan terapis freelance pada periode ini.' : 'Belum ada akun berjenis Freelance. Ubah di menu Pengguna.'}</p>`;
+}
+
+function openBayarUpah(userId) {
+  const x = state.upah && state.upah.belum.find(b => String(b.user_id) === String(userId));
+  if (!x) return;
+  $('form-upah').reset();
+  state.upahForm = { user_id: x.user_id, bayar: state.upah.bayar, jumlah: x.item.length, subtotal: x.subtotal };
+  $('upah-nama').textContent = x.nama;
+  $('upah-ringkas').textContent = `${x.item.length} tindakan, ${rupiah(x.subtotal)}`;
+  renderUpahTotal();
+  openModal('modal-upah');
+}
+
+function upahPenyesuaian() {
+  const arah = Number($('upah-arah').value);
+  return arah ? arah * Number($('upah-nominal').value || 0) : 0;
+}
+
+function renderUpahTotal() {
+  const ada = $('upah-arah').value !== '0';
+  $('upah-sesuai').classList.toggle('hidden', !ada);
+  $('upah-nominal').required = ada;
+  $('upah-keterangan').required = ada;
+  $('upah-total').textContent = rupiah((state.upahForm ? state.upahForm.subtotal : 0) + upahPenyesuaian());
+}
+
+async function handleBayarUpah(e) {
+  e.preventDefault();
+  if (!state.upahForm) return;
+  const btn = $('btn-upah-bayar');
+  setLoadingButton(btn, true, 'Menyimpan...');
+  try {
+    const res = await apiPost({ action: 'bayar_upah', ...state.upahForm, penyesuaian: upahPenyesuaian(),
+      keterangan: $('upah-arah').value === '0' ? '' : $('upah-keterangan').value.trim(), cara: $('upah-cara').value });
+    if (!res.ok) {
+      if (res.code === 'CONFLICT') {
+        closeModal('modal-upah');
+        loadUpah();
+      }
+      throw new Error(res.error || 'Gagal menyimpan pembayaran.');
+    }
+    closeModal('modal-upah');
+    state.upahForm = null;
+    showToast(`Pembayaran ${$('upah-nama').textContent} sebesar ${rupiah(res.data.total)} tercatat.`);
+    await loadUpah();
+  } catch (err) {
+    showToast(err.message, 'error');
+  } finally {
+    setLoadingButton(btn, false);
+  }
+}
+
+async function handleBatalUpah(id, btn) {
+  const b = state.upah && state.upah.dibayar.find(x => String(x.id) === String(id));
+  if (!b) return;
+  const alasan = prompt(`Batalkan pembayaran ${b.nama} sebesar ${rupiah(b.total)}?\nTindakannya kembali menjadi belum dibayar.\n\nAlasan:`);
+  if (alasan === null) return;
+  if (!alasan.trim()) {
+    showToast('Isi alasan pembatalan.', 'warning');
+    return;
+  }
+  setLoadingButton(btn, true, 'Membatalkan...');
+  try {
+    const res = await apiPost({ action: 'batal_upah', id, alasan });
+    if (!res.ok && res.code !== 'CONFLICT') throw new Error(res.error || 'Gagal membatalkan pembayaran.');
+    showToast(res.ok ? 'Pembayaran dibatalkan.' : res.error, res.ok ? 'success' : 'warning');
+    await loadUpah();
+  } catch (err) {
+    showToast(err.message, 'error');
+  } finally {
+    setLoadingButton(btn, false);
+  }
+}
+
+// Jenis di pilihan RM, ditambah jenis lain yang masih muncul di data atau sudah bertarif
+function tarifJenis() {
+  const u = state.upah;
+  return [...new Set([...LAYANAN, ...Object.keys(u.tarif.umum), ...Object.values(u.tarif.khusus).flatMap(t => Object.keys(t)),
+    ...u.belum.flatMap(b => b.item.map(i => i.jenis))])];
+}
+
+function openTarif() {
+  if (!state.upah) return;
+  $('tarif-untuk').innerHTML = '<option value="">Tarif umum (semua terapis freelance)</option>' +
+    state.upah.freelance.map(f => `<option value="${escapeHtml(f.id)}">Khusus ${escapeHtml(f.nama)}</option>`).join('');
+  renderTarif();
+  openModal('modal-tarif');
+}
+
+function renderTarif() {
+  const id = $('tarif-untuk').value;
+  const { umum, khusus } = state.upah.tarif;
+  const isi = id ? khusus[id] || {} : umum;
+  $('tarif-catatan').textContent = id ? 'Kosongkan untuk mengikuti tarif umum.' : 'Isi 0 bila tindakan itu memang tidak diupah.';
+  $('tarif-isi').innerHTML = tarifJenis().map((j, i) => `<div class="flex items-center gap-3">
+    <label for="tarif-${i}" class="flex-1 text-sm text-slate-700">${escapeHtml(j)}</label>
+    <input id="tarif-${i}" type="number" inputmode="numeric" min="0" max="10000000" step="1" data-jenis="${escapeHtml(j)}" value="${isi[j] === undefined ? '' : escapeHtml(isi[j])}"
+      placeholder="${id && umum[j] !== undefined ? escapeHtml(umum[j]) : 'Rp'}" class="w-32 rounded-lg border border-slate-300 px-3 py-2 text-sm text-right focus:outline-none focus:ring-2 focus:ring-nbc-green"></div>`).join('');
+}
+
+async function handleTarifSubmit(e) {
+  e.preventDefault();
+  const btn = $('btn-tarif-save');
+  setLoadingButton(btn, true, 'Menyimpan...');
+  try {
+    const tarif = {};
+    $('tarif-isi').querySelectorAll('[data-jenis]').forEach(el => { tarif[el.dataset.jenis] = el.value === '' ? '' : Number(el.value); });
+    const res = await apiPost({ action: 'save_tarif', user_id: $('tarif-untuk').value, tarif });
+    if (!res.ok) throw new Error(res.error || 'Gagal menyimpan tarif.');
+    closeModal('modal-tarif');
+    showToast('Tarif tersimpan.');
+    await loadUpah();
+  } catch (err) {
+    showToast(err.message, 'error');
+  } finally {
+    setLoadingButton(btn, false);
+  }
+}
+
+// Slip A5 hitam-putih
+function slipUpahHtml(b) {
+  const td = 'padding:3px 4px; border-bottom:1px solid #999;';
+  const jumlah = (label, n, tebal) => `<tr><td colspan="3" style="padding:3px 4px; ${tebal ? 'font-weight:700; border-top:2px solid #000;' : ''}">${label}</td><td style="padding:3px 4px; text-align:right; white-space:nowrap; ${tebal ? 'font-weight:700; border-top:2px solid #000;' : ''}">${rupiah(n)}</td></tr>`;
+  return `<style>@media print { @page { size:A5 portrait; margin:10mm; } #print-area > div { max-width:none !important; margin:0 !important; padding:0 !important; border:none !important; box-shadow:none !important; } }</style>
+  <div style="color:#000; font-size:11px; line-height:1.4; margin:0;">
+    <div style="border-bottom:2px solid #000; padding-bottom:6px;"><h2 style="font-size:15px; font-weight:700; margin:0;">RUMAH SEHAT NBC</h2><p style="margin:0;">Slip Upah Terapis</p></div>
+    <p style="margin:8px 0;"><strong>Nama:</strong> ${escapeHtml(b.nama)}${b.no_id ? ` (No. ID ${escapeHtml(b.no_id)})` : ''}<br>
+      <strong>Periode terapi:</strong> ${escapeHtml(formatDateId(b.mulai))} sampai ${escapeHtml(formatDateId(b.akhir))}<br>
+      <strong>Jadwal bayar:</strong> ${escapeHtml(hariTanggal(b.bayar))}<br>
+      <strong>Dibayar:</strong> ${escapeHtml(formatDateId(b.jam_bayar))}, ${escapeHtml(b.cara)}</p>
+    <table style="width:100%; border-collapse:collapse;"><thead><tr>${['Tanggal', 'No. RM', 'Tindakan', 'Upah'].map((k, i) => `<th style="padding:3px 4px; border-bottom:2px solid #000; text-align:${i === 3 ? 'right' : 'left'};">${k}</th>`).join('')}</tr></thead>
+      <tbody>${b.item.map(i => `<tr style="break-inside:avoid;"><td style="${td}">${escapeHtml(formatDateId(i.tanggal))}</td><td style="${td}">${escapeHtml(i.no_rm)}</td><td style="${td}">${escapeHtml(i.jenis)}</td><td style="${td} text-align:right; white-space:nowrap;">${rupiah(i.nominal)}</td></tr>`).join('')}
+      ${b.penyesuaian ? jumlah('Jumlah upah', b.subtotal) + jumlah(`${b.penyesuaian > 0 ? 'Tambahan' : 'Potongan'}: ${escapeHtml(b.keterangan)}`, b.penyesuaian) : ''}${jumlah('Total diterima', b.total, true)}</tbody></table>
+    <div style="display:flex; justify-content:space-between; margin-top:24px; text-align:center; break-inside:avoid;">
+      ${[['Dibayar oleh', b.dibayar_oleh], ['Diterima oleh', b.nama]].map(([l, n]) => `<div style="width:45%;">${l}<div style="height:48px;"></div><div style="border-top:1px solid #000;">${escapeHtml(n)}</div></div>`).join('')}
+    </div>
+  </div>`;
+}
+
+function printSlipUpah(id) {
+  const b = state.upah && state.upah.dibayar.find(x => String(x.id) === String(id));
+  if (!b) return;
+  $('print-title').textContent = 'Cetak Slip Upah (A5)';
+  $('print-content').innerHTML = slipUpahHtml(b);
+  openModal('print-area');
+}
+
 // ---------------- Menu Laporan ----------------
 // Server mengirim tabel siap tampil; layar, cetak, dan Excel memakai tabel yang sama.
 const LAPORAN_PERIODE = [['hari', 'Hari ini'], ['minggu', 'Minggu ini'], ['bulan', 'Bulan ini'], ['bulan-lalu', 'Bulan lalu'], ['tahun', 'Tahun ini']];
@@ -4118,6 +4382,7 @@ document.addEventListener('DOMContentLoaded', () => {
   $('btn-refresh').addEventListener('click', () => {
     refreshAll($('search-records').value.trim(), $('search-patients').value.trim());
     if (currentTab() === 'laporan') loadLaporan();
+    if (currentTab() === 'upah') loadUpah();
   });
   $('form-laporan').addEventListener('submit', e => {
     e.preventDefault();
@@ -4261,6 +4526,19 @@ document.addEventListener('DOMContentLoaded', () => {
   $('form-level').addEventListener('submit', handleLevelSubmit);
   $('btn-level-delete').addEventListener('click', handleLevelDelete);
   $('btn-level-add-user').addEventListener('click', handleLevelAddUser);
+  $('user-jenis').addEventListener('change', () => {
+    const u = state.users.find(x => String(x.id) === String(state.editingUserId));
+    if ($('user-jenis').value === 'freelance' && u && u.jenis !== 'freelance' && !$('user-sejak').value) $('user-sejak').value = todayISO();
+    syncUserSejak();
+  });
+
+  // Upah terapis
+  $('btn-tarif').addEventListener('click', openTarif);
+  $('tarif-untuk').addEventListener('change', renderTarif);
+  $('form-tarif').addEventListener('submit', handleTarifSubmit);
+  $('form-upah').addEventListener('submit', handleBayarUpah);
+  $('form-upah').addEventListener('input', renderUpahTotal);
+
   $('user-role').addEventListener('change', () => {
     syncUserNoId();
     const l = state.levels.find(x => x.id === $('user-role').value);
@@ -4366,6 +4644,10 @@ document.addEventListener('DOMContentLoaded', () => {
     if (action === 'print-ldp') openLdp(id, '', btn);
     if (action === 'visit-ldp') openLdp('', id, btn);
     if (action === 'laporan-periode') setLaporanPeriode(id);
+    if (action === 'upah-tanggal') loadUpah(id, btn);
+    if (action === 'upah-bayar') openBayarUpah(id);
+    if (action === 'upah-slip') printSlipUpah(id);
+    if (action === 'upah-batal') handleBatalUpah(id, btn);
     if (action === 'laporan-bagian') {
       state.laporanBagian = id;
       renderLaporan();

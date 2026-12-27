@@ -131,6 +131,9 @@
       <button type="button" data-tab="laporan" data-hak="lihat_laporan" title="Laporan" class="tab-btn flex flex-col md:flex-row items-center justify-center md:justify-start gap-0.5 md:gap-3 px-1 md:px-3 py-1.5 md:py-2.5 rounded-lg text-[11px] leading-tight md:text-sm font-semibold text-slate-600 hover:bg-slate-100 transition">
         <svg class="h-5 w-5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h16M7 20v-7M12 20V5M17 20v-10"/></svg><span class="nav-label">Laporan</span>
       </button>
+      <button type="button" data-tab="upah" data-hak="upah" title="Upah" class="tab-btn flex flex-col md:flex-row items-center justify-center md:justify-start gap-0.5 md:gap-3 px-1 md:px-3 py-1.5 md:py-2.5 rounded-lg text-[11px] leading-tight md:text-sm font-semibold text-slate-600 hover:bg-slate-100 transition">
+        <svg class="h-5 w-5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18v12H3zM6 9v.01M18 15v.01"/><circle cx="12" cy="12" r="2.5"/></svg><span class="nav-label">Upah</span>
+      </button>
       <button type="button" data-tab="pengguna" title="Pengguna" class="tab-btn admin-only hidden flex flex-col md:flex-row items-center justify-center md:justify-start gap-0.5 md:gap-3 px-1 md:px-3 py-1.5 md:py-2.5 rounded-lg text-[11px] leading-tight md:text-sm font-semibold text-slate-600 hover:bg-slate-100 transition">
         <svg class="h-5 w-5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c0-3.5 2.9-5.5 6.5-5.5s6.5 2 6.5 5.5M16 5a3.5 3.5 0 0 1 0 6.5M18.5 14.8c1.9.8 3 2.5 3 5.2"/></svg><span class="nav-label">Pengguna</span>
       </button>
@@ -600,6 +603,16 @@
       <div id="laporan-isi" class="space-y-6"></div>
     </section>
 
+    <!-- TAB: UPAH TERAPIS FREELANCE -->
+    <section id="tab-upah" class="tab-panel hidden space-y-4">
+      <div class="bg-white rounded-xl border border-slate-200 p-4 flex flex-wrap items-center justify-between gap-3">
+        <div id="upah-jadwal" class="flex flex-wrap items-center gap-4"></div>
+        <button id="btn-tarif" type="button" data-hak="atur_tarif" class="px-4 py-2 rounded-lg border border-nbc-green text-nbc-green text-xs font-bold hover:bg-green-50">Atur tarif</button>
+      </div>
+      <div id="upah-peringatan" class="space-y-2"></div>
+      <div id="upah-isi"></div>
+    </section>
+
     <section id="tab-pengguna" class="tab-panel hidden space-y-4">
       <div class="bg-white rounded-xl border border-slate-200 p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div>
@@ -803,6 +816,43 @@
     </div>
   </div>
 
+  <!-- MODAL: BAYAR UPAH & TARIF -->
+  <div id="modal-upah" class="fixed inset-0 z-40 hidden bg-slate-900/50 p-4 items-center justify-center no-print">
+    <div class="bg-white rounded-2xl shadow-xl max-w-md w-full max-h-full overflow-y-auto">
+      <div class="px-5 py-3.5 bg-nbc-green text-white flex items-center justify-between">
+        <h3 class="font-bold text-sm sm:text-base">Bayar Upah</h3>
+        <button type="button" data-close-modal="modal-upah" aria-label="Tutup" class="text-white/80 hover:text-white text-xl leading-none">&times;</button>
+      </div>
+      <form id="form-upah" class="p-5 space-y-3">
+        <div><p id="upah-nama" class="font-bold text-slate-900"></p><p id="upah-ringkas" class="text-xs text-slate-500"></p></div>
+        <div><label for="upah-arah" class="block text-xs font-semibold text-slate-700 mb-1">Tambahan / potongan</label><select id="upah-arah" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-nbc-green"><option value="0">Tidak ada</option><option value="1">Tambahan</option><option value="-1">Potongan</option></select></div>
+        <div id="upah-sesuai" class="hidden space-y-3">
+          <div><label for="upah-nominal" class="block text-xs font-semibold text-slate-700 mb-1">Jumlah (Rp) *</label><input id="upah-nominal" type="number" inputmode="numeric" min="1" max="10000000" step="1" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-nbc-green"></div>
+          <div><label for="upah-keterangan" class="block text-xs font-semibold text-slate-700 mb-1">Keterangan *</label><input id="upah-keterangan" type="text" maxlength="200" placeholder="mis. Transport" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-nbc-green"></div>
+        </div>
+        <div><label for="upah-cara" class="block text-xs font-semibold text-slate-700 mb-1">Cara bayar</label><select id="upah-cara" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-nbc-green"><option>Tunai</option><option>Transfer</option></select></div>
+        <p class="flex justify-between text-sm font-bold text-slate-900"><span>Total dibayar</span><span id="upah-total"></span></p>
+        <div class="flex justify-end pt-2 border-t border-slate-100"><button type="submit" id="btn-upah-bayar" class="px-5 py-2 rounded-lg bg-nbc-green hover:bg-nbc-dark disabled:opacity-60 text-white text-xs font-bold">Catat pembayaran</button></div>
+      </form>
+    </div>
+  </div>
+
+  <div id="modal-tarif" class="fixed inset-0 z-40 hidden bg-slate-900/50 p-4 items-center justify-center no-print">
+    <div class="bg-white rounded-2xl shadow-xl max-w-md w-full max-h-full overflow-y-auto">
+      <div class="px-5 py-3.5 bg-nbc-green text-white flex items-center justify-between">
+        <h3 class="font-bold text-sm sm:text-base">Tarif Upah</h3>
+        <button type="button" data-close-modal="modal-tarif" aria-label="Tutup" class="text-white/80 hover:text-white text-xl leading-none">&times;</button>
+      </div>
+      <form id="form-tarif" class="p-5 space-y-3">
+        <div><label for="tarif-untuk" class="block text-xs font-semibold text-slate-700 mb-1">Tarif untuk</label><select id="tarif-untuk" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-nbc-green"></select></div>
+        <p id="tarif-catatan" class="text-xs text-slate-500"></p>
+        <div id="tarif-isi" class="space-y-2"></div>
+        <p class="text-xs text-slate-500">Tarif baru berlaku untuk semua tindakan yang belum dibayar. Yang sudah dibayar tidak berubah.</p>
+        <div class="flex justify-end pt-2 border-t border-slate-100"><button type="submit" id="btn-tarif-save" class="px-5 py-2 rounded-lg bg-nbc-green hover:bg-nbc-dark disabled:opacity-60 text-white text-xs font-bold">Simpan tarif</button></div>
+      </form>
+    </div>
+  </div>
+
   <!-- MODAL: LEVEL BARU -->
   <div id="modal-level" class="fixed inset-0 z-40 hidden bg-slate-900/50 p-4 items-center justify-center no-print">
     <div class="bg-white rounded-2xl shadow-xl max-w-md w-full overflow-hidden">
@@ -913,6 +963,11 @@
               <option value="freelance">Freelance</option>
             </select>
           </div>
+        </div>
+        <div id="user-sejak-wrap" class="hidden">
+          <label for="user-sejak" class="block text-xs font-semibold text-slate-700 mb-1">Freelance sejak</label>
+          <input id="user-sejak" type="date" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-nbc-green">
+          <p class="mt-1 text-[11px] text-slate-500">Upah dihitung mulai tanggal ini. Boleh dikosongkan bila sudah freelance sejak awal.</p>
         </div>
         <div id="user-noid-wrap">
           <label for="user-noid" class="block text-xs font-semibold text-slate-700 mb-1">Nomor ID</label>
@@ -1037,6 +1092,6 @@
   <!-- Toast -->
   <div id="toast" class="fixed top-16 right-4 z-50 hidden max-w-sm rounded-xl px-4 py-3 text-xs sm:text-sm font-semibold shadow-lg text-white no-print"></div>
 
-  <script src="./app.js?v=82a62e9a"></script>
+  <script src="./app.js?v=31a89dbe"></script>
 </body>
 </html>

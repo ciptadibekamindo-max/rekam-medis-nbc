@@ -38,7 +38,9 @@ const USER_HEADERS = [
   'id', 'created_at', 'nama', 'username', 'pin_salt', 'pin_hash',
   'role', 'jenis', 'no_wa', 'tampil_terapis', 'aktif', 'hak_akses',
   // Nomor ID staf (opsional, unik); Administrator tidak memakainya
-  'no_id'
+  'no_id',
+  // Tindakan sebelum tanggal ini tidak masuk upah freelance; kosong = sejak modul upah dipakai
+  'freelance_sejak'
 ];
 
 // Level akun & hak akses. Hak diatur per level (sheet Level); daftar hak ini harus sama dengan
@@ -76,7 +78,9 @@ const HAK = {
   atur_kerja: 'Atur jadwal kerja',
   atur_klinik: 'Atur jam buka, ruangan, dan libur klinik',
   lihat_laporan: 'Lihat dan cetak laporan',
-  unduh_laporan: 'Unduh laporan ke Excel'
+  unduh_laporan: 'Unduh laporan ke Excel',
+  upah: 'Lihat dan bayar upah terapis',
+  atur_tarif: 'Atur tarif upah terapis'
 };
 // Hak yang ikut dibutuhkan (sudah termasuk syarat dari syaratnya)
 const HAK_SYARAT = {
@@ -86,7 +90,7 @@ const HAK_SYARAT = {
   rm_awal: ['lihat_rm', 'lihat_pasien'], rm_tcm: ['lihat_rm'], rm_tindakan: ['lihat_rm'],
   kirim_wa: ['lihat_rm'], hapus_rm: ['lihat_rm'],
   booking: ['lihat_booking', 'lihat_pasien'], atur_kerja: ['lihat_kerja'], atur_klinik: ['lihat_booking'],
-  unduh_laporan: ['lihat_laporan']
+  unduh_laporan: ['lihat_laporan'], atur_tarif: ['upah']
 };
 // Isi awal level bawaan
 const HAK_BAWAAN = {
@@ -101,6 +105,7 @@ const ACTION_HAK = {
   create_visit: 'antrean', delete_visit: 'hapus_antrean', save_steril: 'steril',
   save_booking: 'booking', set_booking_status: 'booking', save_jadwal: 'atur_klinik',
   save_pola_kerja: 'atur_kerja', save_hari_kerja: 'atur_kerja',
+  save_tarif: 'atur_tarif', bayar_upah: 'upah', batal_upah: 'upah',
   create_record: 'rm_awal', delete_record: 'hapus_rm', notify_wa: 'kirim_wa'
 };
 // Kolom RM per bagian; kolom lain termasuk data awal
@@ -113,7 +118,7 @@ const RM_SECTIONS = {
 const GET_HAK = {
   list_patients: 'lihat_pasien', list_records: 'lihat_rm', list_visits: 'lihat_antrean',
   list_bookings: 'lihat_booking', list_jadwal_kerja: 'lihat_kerja',
-  laporan: 'lihat_laporan'
+  laporan: 'lihat_laporan', upah: 'upah'
 };
 const SESSION_DAYS = 7;
 
@@ -157,6 +162,17 @@ const BOOKING_NEXT = {
   'Tidak datang': ['Terjadwal'],
   'Datang': ['Terjadwal']
 };
+// Upah terapis freelance. Tindakan sebelum UPAH_MULAI sudah dibayar di luar aplikasi.
+const UPAH_MULAI = '2026-12-27';
+// user_id kosong = tarif umum; terisi = tarif khusus terapis itu
+const TARIF_HEADERS = ['id', 'created_at', 'user_id', 'jenis', 'nominal', 'diubah_oleh', 'jam_diubah'];
+// Satu baris per pembayaran. Yang dibatalkan tetap disimpan (jam_batal terisi).
+const UPAH_HEADERS = ['id', 'created_at', 'user_id', 'nama', 'no_id', 'bayar', 'mulai', 'akhir', 'jumlah', 'subtotal',
+  'penyesuaian', 'keterangan', 'total', 'cara', 'dibayar_oleh', 'jam_bayar', 'dibatalkan_oleh', 'jam_batal', 'alasan_batal'];
+// Tindakan yang dibayar beserta tarif saat itu
+const UPAH_RINCI_HEADERS = ['id', 'created_at', 'upah_id', 'terapis', 'visit_id', 'tanggal', 'no_rm', 'jenis', 'nominal'];
+const UPAH_CARA = ['Tunai', 'Transfer'];
+const UPAH_MAKS = 10000000;
 const SLOT_MENIT = 60;
 // Bawaan bila Administrator belum mengubah lewat menu Jadwal (0 = Ahad … 6 = Sabtu)
 const JADWAL_BAWAAN = {
@@ -220,6 +236,7 @@ function listUsersRaw_() {
   return sheetToObjects_('Pengguna', USER_HEADERS).map(u => Object.assign(u, {
     username: normUsername_(u.username),
     no_id: normNoId_(u.no_id),
+    freelance_sejak: visitDate_(u.freelance_sejak),
     role: storedRole_(u),
     tampil_terapis: toBool_(u.tampil_terapis),
     aktif: toBool_(u.aktif)
@@ -303,6 +320,7 @@ function publicUser_(u) {
     level_nama: levelOf_(u.role).nama,
     hak: levelOf_(u.role).hak,
     jenis: String(u.jenis || ''),
+    freelance_sejak: String(u.freelance_sejak || ''),
     no_wa: String(u.no_wa || ''),
     tampil_terapis: !!u.tampil_terapis,
     aktif: !!u.aktif
@@ -404,7 +422,7 @@ function validateUser_(u, users) {
 function formatUserSheet_() {
   const sheet = getOrCreateSheet_('Pengguna', USER_HEADERS);
   const head = ensureHeaders_(sheet, USER_HEADERS);
-  ['username', 'no_id'].forEach(h => sheet.getRange(1, head.indexOf(h) + 1, sheet.getMaxRows(), 1).setNumberFormat('@'));
+  ['username', 'no_id', 'freelance_sejak'].forEach(h => sheet.getRange(1, head.indexOf(h) + 1, sheet.getMaxRows(), 1).setNumberFormat('@'));
 }
 
 // Catatan gagal masuk disimpan di Script Properties (tahan lama, tidak hilang seperti cache)
@@ -500,6 +518,7 @@ function handleCreateUser_(body) {
     no_id: role === 'administrator' ? '' : normNoId_(d.no_id),
     role: role,
     jenis: d.jenis === 'freelance' ? 'freelance' : 'tetap',
+    freelance_sejak: d.jenis === 'freelance' ? visitDate_(d.freelance_sejak) : '',
     no_wa: normalizePhone_(d.no_wa),
     tampil_terapis: d.tampil_terapis === undefined ? levelOf_(role).kelompok === 'terapis' : toBool_(d.tampil_terapis),
     aktif: true,
@@ -512,7 +531,7 @@ function handleCreateUser_(body) {
   u.pin_salt = Utilities.getUuid();
   u.pin_hash = hashPin_(pin, u.pin_salt);
   formatUserSheet_();
-  appendObjectsToSheet_('Pengguna', USER_HEADERS, [u], ['username', 'no_id']);
+  appendObjectsToSheet_('Pengguna', USER_HEADERS, [u], ['username', 'no_id', 'freelance_sejak']);
   return jsonResponse_({ ok: true, data: publicUser_(u) });
 }
 
@@ -536,6 +555,10 @@ function handleUpdateUser_(body) {
   if (d.no_id !== undefined) merged.no_id = normNoId_(d.no_id);
   if (merged.role === 'administrator') merged.no_id = '';
   if (d.jenis !== undefined) merged.jenis = d.jenis === 'freelance' ? 'freelance' : 'tetap';
+  if (d.freelance_sejak !== undefined) merged.freelance_sejak = visitDate_(d.freelance_sejak);
+  // Tindakannya selama menjadi terapis tetap tidak ikut ditagihkan
+  if (current.jenis !== 'freelance' && merged.jenis === 'freelance' && !merged.freelance_sejak) merged.freelance_sejak = todayWib_();
+  if (merged.jenis !== 'freelance') merged.freelance_sejak = '';
   if (d.no_wa !== undefined) merged.no_wa = normalizePhone_(d.no_wa);
   if (d.tampil_terapis !== undefined) merged.tampil_terapis = toBool_(d.tampil_terapis);
   if (d.aktif !== undefined) merged.aktif = toBool_(d.aktif);
@@ -546,6 +569,12 @@ function handleUpdateUser_(body) {
   if (countActiveAdmins_(after) === 0) {
     return jsonResponse_({ ok: false, error: 'Harus ada minimal satu Administrator aktif.' });
   }
+  // Upah dicocokkan lewat nama di RM: ganti nama/jenis akan menghilangkan yang belum dibayar
+  if (current.jenis === 'freelance' && (merged.jenis !== 'freelance' || namaKey_(merged.nama) !== namaKey_(current.nama)) &&
+    getDbMode_() === 'sheets') {
+    const n = upahData_().belum.filter(t => String(t.user.id) === String(current.id)).length;
+    if (n) return jsonResponse_({ ok: false, error: `Upah ${current.nama} untuk ${n} tindakan belum dibayar. Bayar dulu sebelum mengganti nama atau jenisnya.` });
+  }
   formatUserSheet_();
   updateSheetRowById_('Pengguna', USER_HEADERS, merged.id, {
     nama: merged.nama,
@@ -553,6 +582,7 @@ function handleUpdateUser_(body) {
     no_id: merged.no_id,
     role: merged.role,
     jenis: merged.jenis,
+    freelance_sejak: merged.freelance_sejak,
     no_wa: merged.no_wa,
     tampil_terapis: merged.tampil_terapis,
     aktif: merged.aktif,
@@ -1596,6 +1626,242 @@ function handleSaveJadwal_(body) {
   return jsonResponse_({ ok: true, data: cfg });
 }
 
+// ---------------- Upah Terapis Freelance ----------------
+function namaKey_(nama) {
+  return String(nama || '').replace(/\s+/g, ' ').trim().toLowerCase();
+}
+
+// Hari bayar untuk terapi pada `tanggal`: Jumat–Senin → Selasa, Selasa–Kamis → Jumat
+function tglBayar_(tanggal) {
+  return addDays_(tanggal, [2, 1, 3, 2, 1, 4, 3][weekdayOf_(tanggal)]);
+}
+
+function isHariBayar_(tanggal) {
+  return isIsoDate_(tanggal) && [2, 5].indexOf(weekdayOf_(tanggal)) >= 0;
+}
+
+// Periode terapi yang dibayar pada hari bayar itu
+function periodeBayar_(bayar) {
+  return { mulai: addDays_(bayar, weekdayOf_(bayar) === 2 ? -4 : -3), akhir: addDays_(bayar, -1) };
+}
+
+// Semua tindakan sejak UPAH_MULAI beserta status bayarnya. Upah dihitung per tindakan pada kunjungan
+// yang sudah Selesai; satu tindakan (kunjungan + jenis) hanya bisa dibayar satu kali.
+function upahData_() {
+  const byName = new Map();
+  listUsersRaw_().forEach(u => byName.set(namaKey_(u.nama), (byName.get(namaKey_(u.nama)) || []).concat(u)));
+  const semuaVisit = listVisitsRaw_();
+  const visits = semuaVisit.filter(v => v.tanggal >= UPAH_MULAI);
+  const records = sheetToObjects_('RekamMedis', RECORD_HEADERS);
+  const recById = new Map(records.map(r => [String(r.id), r]));
+
+  const bayar = readSheetIfExists_('Upah', UPAH_HEADERS).filter(b => !b.jam_batal).map(b => Object.assign(b, {
+    bayar: visitDate_(b.bayar), mulai: visitDate_(b.mulai), akhir: visitDate_(b.akhir)
+  }));
+  const bayarById = new Map(bayar.map(b => [String(b.id), Object.assign(b, { item: [] })]));
+  // Rincian tanpa pembayaran yang sah (dibatalkan / gagal di tengah) diabaikan
+  const lunas = new Set();
+  readSheetIfExists_('UpahRinci', UPAH_RINCI_HEADERS).forEach(r => {
+    const b = bayarById.get(String(r.upah_id));
+    if (!b) return;
+    lunas.add(`${r.visit_id}|${r.jenis}`);
+    b.item.push({ visit_id: String(r.visit_id), terapis: String(r.terapis), tanggal: visitDate_(r.tanggal), no_rm: normRm_(r.no_rm), jenis: String(r.jenis), nominal: Number(r.nominal) });
+  });
+  const terakhir = new Map(); // hari bayar terakhir tiap terapis
+  bayar.forEach(b => { const k = String(b.user_id); if (!(terakhir.get(k) >= b.bayar)) terakhir.set(k, b.bayar); });
+
+  const umum = {};
+  const khusus = {};
+  readSheetIfExists_('TarifUpah', TARIF_HEADERS).forEach(t => {
+    const k = String(t.user_id || '');
+    const isi = k ? (khusus[k] = khusus[k] || {}) : umum;
+    isi[t.jenis] = Number(t.nominal);
+  });
+  const tarif = (userId, jenis) => {
+    const n = (khusus[userId] || {})[jenis];
+    return n !== undefined ? n : (umum[jenis] !== undefined ? umum[jenis] : null);
+  };
+
+  const belum = [];
+  const belumSelesai = [];
+  const namaAsing = new Map();
+  const periksa = (rec, tanggal, noRm, visit) => visitTindakan_(rec).forEach(t => {
+    if (visit && lunas.has(`${visit.id}|${t.jenis}`)) return;
+    const users = byName.get(namaKey_(t.terapis)) || [];
+    if (users.length !== 1) {
+      // Nama tidak dikenal, atau dipakai dua akun yang salah satunya freelance: tidak bisa dipastikan milik siapa
+      if (!users.length || users.some(u => u.jenis === 'freelance')) {
+        const n = t.terapis || TIDAK_TERCATAT;
+        namaAsing.set(n, (namaAsing.get(n) || 0) + 1);
+      }
+      return;
+    }
+    const user = users[0];
+    if (user.jenis !== 'freelance' || tanggal < user.freelance_sejak) return;
+    const item = { user: user, visit_id: visit ? String(visit.id) : '', terapis: t.terapis, tanggal: tanggal, no_rm: noRm, jenis: t.jenis, nominal: tarif(String(user.id), t.jenis) };
+    if (!visit || visit.status !== 'selesai') {
+      belumSelesai.push(Object.assign(item, { alasan: visit ? 'Antrean belum ditekan Selesai' : 'RM tidak lewat antrean' }));
+      return;
+    }
+    item.jadwal = tglBayar_(tanggal);
+    // Baru tercatat setelah hari bayarnya dibayar: masuk pembayaran berikutnya sebagai susulan
+    const akhir = terakhir.get(String(user.id));
+    item.bayar = akhir && akhir >= item.jadwal ? tglBayar_(akhir) : item.jadwal;
+    belum.push(item);
+  });
+  const tertaut = new Set(semuaVisit.map(v => String(v.record_id || '')));
+  visits.forEach(v => {
+    const rec = v.record_id ? recById.get(String(v.record_id)) : null;
+    if (rec) periksa(rec, v.tanggal, v.no_rm, v);
+  });
+  records.forEach(r => {
+    const tanggal = visitDate_(r.tanggal_kunjungan);
+    if (tanggal >= UPAH_MULAI && !tertaut.has(String(r.id))) periksa(r, tanggal, normRm_(r.no_rm), null);
+  });
+
+  // Tindakan yang sudah dibayar tetapi RM/antreannya kemudian berubah
+  const visitById = new Map(visits.map(v => [String(v.id), v]));
+  const berubah = [];
+  bayar.forEach(b => b.item.forEach(i => {
+    const v = visitById.get(i.visit_id);
+    const rec = v && v.status === 'selesai' && v.record_id ? recById.get(String(v.record_id)) : null;
+    if (!visitTindakan_(rec).some(t => t.jenis === i.jenis && namaKey_(t.terapis) === namaKey_(i.terapis))) {
+      berubah.push(Object.assign({ nama: String(b.nama), bayar: b.bayar }, i));
+    }
+  }));
+  return { belum: belum, belumSelesai: belumSelesai, berubah: berubah, namaAsing: namaAsing, dibayar: bayar, tarif: { umum: umum, khusus: khusus } };
+}
+
+// Tindakan seorang terapis yang dibayar pada hari bayar itu (termasuk susulan & yang terlewat)
+function upahItem_(d, userId, bayar) {
+  return d.belum.filter(t => String(t.user.id) === String(userId) && t.bayar <= bayar)
+    .sort((a, b) => `${a.tanggal} ${a.no_rm}`.localeCompare(`${b.tanggal} ${b.no_rm}`));
+}
+
+function jumlahUpah_(items) {
+  return items.reduce((a, t) => a + (t.nominal || 0), 0);
+}
+
+function handleUpah_(p) {
+  const d = upahData_();
+  const today = todayWib_();
+  const pertama = tglBayar_(UPAH_MULAI);
+  let batas = isHariBayar_(today) ? today : tglBayar_(today);
+  if (batas < pertama) batas = pertama;
+  const lewat = Array.from(new Set(d.belum.filter(t => t.bayar < today).map(t => t.bayar))).sort();
+  let bayar = String(p.tanggal || '');
+  if (!isHariBayar_(bayar) || bayar < pertama || bayar > batas) {
+    // Bawaan: hari bayar terakhir yang masih punya tunggakan, atau yang berikutnya
+    bayar = batas > today && lewat.length ? lewat[lewat.length - 1] : batas;
+  }
+  const periode = periodeBayar_(bayar);
+  const isi = t => ({ tanggal: t.tanggal, no_rm: t.no_rm, jenis: t.jenis, nominal: t.nominal });
+  const freelance = listUsersRaw_().filter(u => u.jenis === 'freelance').sort(urutNoId_);
+  const sebulan = addDays_(today, -30);
+  return jsonResponse_({ ok: true, data: {
+    bayar: bayar, mulai: periode.mulai < UPAH_MULAI ? UPAH_MULAI : periode.mulai, akhir: periode.akhir, hariIni: today,
+    sebelum: bayar > pertama ? addDays_(bayar, weekdayOf_(bayar) === 2 ? -4 : -3) : '',
+    sesudah: bayar < batas ? tglBayar_(bayar) : '',
+    bisaBayar: bayar <= today,
+    lewat: lewat,
+    belum: freelance.map(u => {
+      const items = upahItem_(d, u.id, bayar);
+      return {
+        user_id: u.id, nama: String(u.nama), no_id: u.no_id, subtotal: jumlahUpah_(items),
+        item: items.map(t => Object.assign(isi(t), { susulan: t.jadwal < bayar }))
+      };
+    }).filter(x => x.item.length),
+    dibayar: d.dibayar.filter(b => b.bayar === bayar).map(b => ({
+      id: b.id, nama: String(b.nama), no_id: String(b.no_id || ''), bayar: b.bayar, mulai: b.mulai, akhir: b.akhir, subtotal: Number(b.subtotal),
+      penyesuaian: Number(b.penyesuaian) || 0, keterangan: String(b.keterangan || ''), total: Number(b.total),
+      cara: String(b.cara), dibayar_oleh: String(b.dibayar_oleh), jam_bayar: String(b.jam_bayar), item: b.item.map(isi)
+    })),
+    // Yang hari ini masih berjalan tidak dianggap masalah
+    belumSelesai: d.belumSelesai.filter(t => t.tanggal <= periode.akhir && t.tanggal < today)
+      .map(t => Object.assign(isi(t), { nama: String(t.user.nama), alasan: t.alasan })),
+    berubah: d.berubah.filter(t => t.bayar >= sebulan).map(t => Object.assign(isi(t), { nama: t.nama, bayar: t.bayar })),
+    namaAsing: Array.from(d.namaAsing.entries()),
+    tarif: d.tarif,
+    freelance: freelance.filter(u => u.aktif).map(u => ({ id: u.id, nama: String(u.nama), no_id: u.no_id }))
+  } });
+}
+
+// Simpan tarif umum (user_id kosong) atau khusus seorang terapis. Nominal '' = hapus.
+function handleSaveTarif_(body, user) {
+  const userId = String(body.user_id || '');
+  if (userId && !listUsersRaw_().some(u => String(u.id) === userId && u.jenis === 'freelance')) {
+    return jsonResponse_({ ok: false, error: 'Terapis freelance tidak ditemukan.' });
+  }
+  const isi = body.tarif && typeof body.tarif === 'object' ? body.tarif : {};
+  const daftar = Object.keys(isi).map(j => ({ jenis: j.trim(), nominal: isi[j] === '' || isi[j] === null ? '' : Number(isi[j]) }));
+  if (!daftar.length || daftar.length > 30 || daftar.some(t => !t.jenis || t.jenis.length > 60)) return jsonResponse_({ ok: false, error: 'Jenis tindakan tidak valid.' });
+  const salah = daftar.find(t => t.nominal !== '' && !(Number.isInteger(t.nominal) && t.nominal >= 0 && t.nominal <= UPAH_MAKS));
+  if (salah) return jsonResponse_({ ok: false, error: `Tarif ${salah.jenis} harus angka bulat 0 sampai 10.000.000.` });
+  const lama = readSheetIfExists_('TarifUpah', TARIF_HEADERS).filter(t => String(t.user_id || '') === userId);
+  const now = new Date().toISOString();
+  const baru = [];
+  daftar.forEach(t => {
+    const old = lama.find(x => x.jenis === t.jenis);
+    if (t.nominal === '') {
+      if (old) deleteSheetRowById_('TarifUpah', TARIF_HEADERS, old.id);
+    } else if (!old) {
+      baru.push({ id: Utilities.getUuid(), created_at: now, user_id: userId, jenis: t.jenis, nominal: t.nominal, diubah_oleh: user.nama, jam_diubah: now });
+    } else if (Number(old.nominal) !== t.nominal) {
+      updateSheetRowById_('TarifUpah', TARIF_HEADERS, old.id, { nominal: t.nominal, diubah_oleh: user.nama, jam_diubah: now });
+    }
+  });
+  appendObjectsToSheet_('TarifUpah', TARIF_HEADERS, baru);
+  return jsonResponse_({ ok: true });
+}
+
+// Bayar semua tindakan seorang terapis sampai hari bayar itu. `jumlah` & `subtotal` = yang dilihat petugas;
+// bila hitungan server berbeda (ada RM/tarif baru, atau sudah dibayar petugas lain) pembayaran ditolak.
+function handleBayarUpah_(body, user) {
+  const bayar = String(body.bayar || '');
+  if (!isHariBayar_(bayar) || bayar > todayWib_()) return jsonResponse_({ ok: false, error: 'Upah dibayar pada hari Selasa atau Jumat, paling cepat pada hari bayarnya.' });
+  if (UPAH_CARA.indexOf(body.cara) < 0) return jsonResponse_({ ok: false, error: 'Pilih cara bayar.' });
+  const penyesuaian = Number(body.penyesuaian || 0);
+  const keterangan = String(body.keterangan || '').trim().slice(0, 200);
+  if (!Number.isInteger(penyesuaian) || Math.abs(penyesuaian) > UPAH_MAKS) return jsonResponse_({ ok: false, error: 'Tambahan/potongan harus angka bulat.' });
+  if (penyesuaian && !keterangan) return jsonResponse_({ ok: false, error: 'Isi keterangan tambahan/potongan.' });
+
+  const items = upahItem_(upahData_(), body.user_id, bayar);
+  const subtotal = jumlahUpah_(items);
+  if (!items.length || items.length !== Number(body.jumlah) || subtotal !== Number(body.subtotal)) {
+    return jsonResponse_({ ok: false, code: 'CONFLICT', error: 'Data upah baru saja berubah atau sudah dibayar. Daftar dimuat ulang, periksa lagi sebelum membayar.' });
+  }
+  const kosong = items.find(t => t.nominal === null);
+  if (kosong) return jsonResponse_({ ok: false, error: `Tarif ${kosong.jenis} belum diisi.` });
+  if (subtotal + penyesuaian < 0) return jsonResponse_({ ok: false, error: 'Potongan melebihi upahnya.' });
+
+  const now = new Date().toISOString();
+  const staf = items[0].user;
+  const periode = periodeBayar_(bayar);
+  const row = {
+    id: Utilities.getUuid(), created_at: now, user_id: staf.id, nama: String(staf.nama), no_id: staf.no_id, bayar: bayar,
+    mulai: items[0].tanggal < periode.mulai ? items[0].tanggal : (periode.mulai < UPAH_MULAI ? UPAH_MULAI : periode.mulai), akhir: periode.akhir,
+    jumlah: items.length, subtotal: subtotal, penyesuaian: penyesuaian, keterangan: keterangan, total: subtotal + penyesuaian,
+    cara: body.cara, dibayar_oleh: user.nama, jam_bayar: now, dibatalkan_oleh: '', jam_batal: '', alasan_batal: ''
+  };
+  // Rincian dulu: bila terhenti di tengah, tanpa baris Upah rinciannya diabaikan dan bisa dibayar ulang
+  appendObjectsToSheet_('UpahRinci', UPAH_RINCI_HEADERS, items.map(t => ({
+    id: Utilities.getUuid(), created_at: now, upah_id: row.id, terapis: t.terapis, visit_id: t.visit_id, tanggal: t.tanggal, no_rm: t.no_rm, jenis: t.jenis, nominal: t.nominal
+  })), ['tanggal', 'no_rm']);
+  appendObjectsToSheet_('Upah', UPAH_HEADERS, [row], ['no_id', 'bayar', 'mulai', 'akhir', 'keterangan', 'alasan_batal']);
+  return jsonResponse_({ ok: true, data: { id: row.id, total: row.total } });
+}
+
+// Salah bayar: tindakannya kembali menjadi belum dibayar, catatannya tetap tersimpan
+function handleBatalUpah_(body, user) {
+  const alasan = String(body.alasan || '').trim().slice(0, 200);
+  if (!alasan) return jsonResponse_({ ok: false, error: 'Isi alasan pembatalan.' });
+  const b = readSheetIfExists_('Upah', UPAH_HEADERS).find(x => String(x.id) === String(body.id));
+  if (!body.id || !b) return jsonResponse_({ ok: false, error: 'Pembayaran tidak ditemukan.' });
+  if (b.jam_batal) return jsonResponse_({ ok: false, code: 'CONFLICT', error: 'Pembayaran ini sudah dibatalkan.' });
+  updateSheetRowById_('Upah', UPAH_HEADERS, b.id, { dibatalkan_oleh: user.nama, jam_batal: new Date().toISOString(), alasan_batal: alasan });
+  return jsonResponse_({ ok: true });
+}
+
 // ---------------- Laporan ----------------
 // Hanya membaca. Setiap bagian berisi tabel siap tampil: { judul, kolom: [[nama, tipe]], baris, batang?, catatan? }
 // tipe: 'teks' | 'angka' | 'tanggal' | 'bulan'. Nilai null = tidak ada data.
@@ -2515,6 +2781,7 @@ function doGet(e) {
     }
 
     if (action === 'laporan') return handleLaporan_(p, user);
+    if (action === 'upah') return getDbMode_() === 'sheets' ? handleUpah_(p) : visitsOnlySheetsError_();
 
     return jsonResponse_({ ok: false, error: `Action GET tidak dikenali: ${action}` });
   } catch (err) {
@@ -2572,6 +2839,12 @@ function doPost(e) {
     if (action === 'save_pola_kerja' || action === 'save_hari_kerja') {
       if (mode !== 'sheets') return visitsOnlySheetsError_();
       return action === 'save_pola_kerja' ? handleSavePolaKerja_(body, user) : handleSaveHariKerja_(body, user);
+    }
+
+    if (['save_tarif', 'bayar_upah', 'batal_upah'].indexOf(action) >= 0) {
+      if (mode !== 'sheets') return visitsOnlySheetsError_();
+      if (action === 'save_tarif') return handleSaveTarif_(body, user);
+      return action === 'bayar_upah' ? handleBayarUpah_(body, user) : handleBatalUpah_(body, user);
     }
 
     if (action === 'save_steril') {
