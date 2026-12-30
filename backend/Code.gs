@@ -80,7 +80,9 @@ const HAK = {
   lihat_laporan: 'Lihat dan cetak laporan',
   unduh_laporan: 'Unduh laporan ke Excel',
   upah: 'Lihat dan bayar upah terapis',
-  atur_tarif: 'Atur tarif upah terapis'
+  atur_tarif: 'Atur tarif upah terapis',
+  lihat_crm: 'Lihat CRM (pasien yang perlu dihubungi)',
+  atur_pesan: 'Atur template pesan WhatsApp'
 };
 // Hak yang ikut dibutuhkan (sudah termasuk syarat dari syaratnya)
 const HAK_SYARAT = {
@@ -90,7 +92,8 @@ const HAK_SYARAT = {
   rm_awal: ['lihat_rm', 'lihat_pasien'], rm_tcm: ['lihat_rm'], rm_tindakan: ['lihat_rm'],
   kirim_wa: ['lihat_rm'], hapus_rm: ['lihat_rm'],
   booking: ['lihat_booking', 'lihat_pasien'], atur_kerja: ['lihat_kerja'], atur_klinik: ['lihat_booking'],
-  unduh_laporan: ['lihat_laporan'], atur_tarif: ['upah']
+  unduh_laporan: ['lihat_laporan'], atur_tarif: ['upah'],
+  lihat_crm: ['lihat_pasien', 'lihat_booking'], atur_pesan: ['lihat_crm', 'lihat_pasien', 'lihat_booking']
 };
 // Isi awal level bawaan
 const HAK_BAWAAN = {
@@ -106,6 +109,7 @@ const ACTION_HAK = {
   save_booking: 'booking', set_booking_status: 'booking', save_jadwal: 'atur_klinik',
   save_pola_kerja: 'atur_kerja', save_hari_kerja: 'atur_kerja',
   save_tarif: 'atur_tarif', bayar_upah: 'upah', batal_upah: 'upah',
+  kirim_pesan: 'kirim_wa', tandai_pesan: 'lihat_crm', save_template: 'atur_pesan',
   create_record: 'rm_awal', delete_record: 'hapus_rm', notify_wa: 'kirim_wa'
 };
 // Kolom RM per bagian; kolom lain termasuk data awal
@@ -118,7 +122,8 @@ const RM_SECTIONS = {
 const GET_HAK = {
   list_patients: 'lihat_pasien', list_records: 'lihat_rm', list_visits: 'lihat_antrean',
   list_bookings: 'lihat_booking', list_jadwal_kerja: 'lihat_kerja',
-  laporan: 'lihat_laporan', upah: 'upah'
+  laporan: 'lihat_laporan', upah: 'upah',
+  crm: 'lihat_crm', riwayat_pesan: 'lihat_crm', pesan: 'kirim_wa', template_pesan: 'atur_pesan'
 };
 const SESSION_DAYS = 7;
 
@@ -173,6 +178,34 @@ const UPAH_HEADERS = ['id', 'created_at', 'user_id', 'nama', 'no_id', 'bayar', '
 const UPAH_RINCI_HEADERS = ['id', 'created_at', 'upah_id', 'terapis', 'visit_id', 'tanggal', 'no_rm', 'jenis', 'nominal'];
 const UPAH_CARA = ['Tunai', 'Transfer'];
 const UPAH_MAKS = 10000000;
+// Pesan WhatsApp ke pasien (CRM). Satu baris per percobaan kirim atau tanda "sudah dihubungi".
+// kunci = jenis|rujukan (id booking, atau patient_id@tanggal untuk jadwal sesi/kontrol)
+const PESAN_HEADERS = ['id', 'created_at', 'patient_id', 'no_rm', 'nama_pasien', 'no_wa', 'jenis', 'kunci',
+  'status', 'teks', 'galat', 'cara', 'oleh'];
+// id = jenis pesan; hanya berisi template yang sudah diubah dari bawaan
+const TEMPLATE_HEADERS = ['id', 'created_at', 'teks', 'diubah_oleh', 'jam_diubah'];
+const PESAN_MAKS = 1500;
+const KATA_BOOKING = ['sapaan', 'nama', 'no_rm', 'kode', 'hari_tanggal', 'jam', 'terapis'];
+const PESAN_SALAM = "Assalamu'alaikum {sapaan} *{nama}* (RM {no_rm}),\n\n";
+const PESAN_JADWAL = '*{hari_tanggal}* pukul *{jam}*\nTerapis: {terapis}\nKode: *{kode}*\n\n';
+const PESAN_PENUTUP = '*Rumah Sehat NBC*\nJl. Raya Serang Cibarusah, Serang Baru, Bekasi';
+// Baris yang data uniknya kosong tidak ikut terkirim (kecuali {sapaan})
+const PESAN_JENIS = {
+  terjadwal: { judul: 'Booking terjadwal', kata: KATA_BOOKING,
+    teks: `${PESAN_SALAM}Booking terapi sudah kami catat:\n${PESAN_JADWAL}Balas pesan ini bila ingin mengganti waktu.\n\n${PESAN_PENUTUP}` },
+  pindah: { judul: 'Pindah waktu', kata: KATA_BOOKING.concat('jadwal_lama'),
+    teks: `${PESAN_SALAM}Jadwal terapi sudah dipindah.\nJadwal lama: {jadwal_lama}\nJadwal baru:\n${PESAN_JADWAL}${PESAN_PENUTUP}` },
+  konfirmasi: { judul: 'Terkonfirmasi', kata: KATA_BOOKING,
+    teks: `${PESAN_SALAM}Terima kasih, kehadirannya sudah dikonfirmasi:\n${PESAN_JADWAL}Mohon datang sedikit lebih awal.\n\n${PESAN_PENUTUP}` },
+  pengingat: { judul: 'Pengingat jadwal', kata: KATA_BOOKING,
+    teks: `${PESAN_SALAM}Mengingatkan jadwal terapi:\n${PESAN_JADWAL}Balas *YA* bila bisa hadir, atau *UBAH* bila ingin mengganti waktu.\n\n${PESAN_PENUTUP}` },
+  sesi: { judul: 'Jadwal sesi/kontrol tanpa booking', kata: ['sapaan', 'nama', 'no_rm', 'kode', 'hari_tanggal', 'sesi'],
+    teks: `${PESAN_SALAM}Mengingatkan jadwal terapi berikutnya:\n*{hari_tanggal}*\nKeterangan: {sesi}\nKode: *{kode}*\n\nJamnya belum ditentukan. Balas pesan ini dengan jam yang diinginkan.\n\n${PESAN_PENUTUP}` },
+  batal: { judul: 'Booking batal', kata: KATA_BOOKING,
+    teks: `${PESAN_SALAM}Booking terapi berikut sudah dibatalkan:\n${PESAN_JADWAL}Bila ingin dijadwalkan ulang, balas pesan ini dengan hari dan jam yang diinginkan.\n\n${PESAN_PENUTUP}` },
+  tidak_datang: { judul: 'Tidak datang', kata: KATA_BOOKING,
+    teks: `${PESAN_SALAM}Kami menunggu kehadirannya pada jadwal terapi:\n${PESAN_JADWAL}Semoga dalam keadaan baik. Bila ingin dijadwalkan ulang, balas pesan ini dengan hari dan jam yang diinginkan.\n\n${PESAN_PENUTUP}` }
+};
 const SLOT_MENIT = 60;
 // Bawaan bila Administrator belum mengubah lewat menu Jadwal (0 = Ahad … 6 = Sabtu)
 const JADWAL_BAWAAN = {
@@ -1862,6 +1895,253 @@ function handleBatalUpah_(body, user) {
   return jsonResponse_({ ok: true });
 }
 
+// ---------------- CRM: Pesan WhatsApp ke Pasien ----------------
+const NAMA_BULAN = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+
+function hariTanggal_(iso) {
+  return `${namaHari_(weekdayOf_(iso))}, ${Number(iso.slice(8))} ${NAMA_BULAN[Number(iso.slice(5, 7)) - 1]} ${iso.slice(0, 4)}`;
+}
+
+// Bapak/Ibu menurut jenis kelamin; '' untuk anak di bawah 17 tahun
+function sapaan_(pasien) {
+  const lahir = wibText_(pasien.tgl_lahir).slice(0, 10);
+  const today = todayWib_();
+  if (lahir && lahir > `${Number(today.slice(0, 4)) - 17}${today.slice(4)}`) return '';
+  return { L: 'Bapak', P: 'Ibu' }[cleanJk_(pasien.jenis_kelamin)] || 'Bapak/Ibu';
+}
+
+// Ganti {kata} dengan datanya. Harus sama dengan app.js (dijaga tests/crm.test.js).
+function isiTemplate_(teks, data) {
+  return String(teks).split('\n')
+    .filter(b => (b.match(/\{\w+\}/g) || []).every(k => k === '{sapaan}' || data[k.slice(1, -1)]))
+    .map(b => b.replace(/\{(\w+)\}/g, (_, k) => data[k] || '').replace(/ {2,}/g, ' ').trim())
+    .join('\n').replace(/\n{3,}/g, '\n\n').trim();
+}
+
+function templatePesan_(jenis) {
+  const row = readSheetIfExists_('TemplatePesan', TEMPLATE_HEADERS).find(t => t.id === jenis);
+  return String((row && row.teks) || '') || PESAN_JENIS[jenis].teks;
+}
+
+function listPesan_() {
+  return readSheetIfExists_('Pesan', PESAN_HEADERS);
+}
+
+// Jenis pesan yang cocok dengan status booking sekarang; yang pertama menjadi pilihan bawaan
+function jenisBooking_(b) {
+  if (b.status === 'Batal') return ['batal'];
+  if (b.status === 'Tidak datang') return ['tidak_datang'];
+  if (BOOKING_MENUNGGU.indexOf(b.status) < 0 || b.tanggal < todayWib_()) return [];
+  return [b.status === 'Terkonfirmasi' ? 'konfirmasi' : (b.pindah_dari ? 'pindah' : 'terjadwal'), 'pengingat'];
+}
+
+// Penerima & isi pesan. Rujukan: booking_id, atau patient_id + tanggal (jadwal dari RM).
+// Mengembalikan { error } atau { pasien, jenis: [..], ref, data }.
+function rujukanPesan_(p) {
+  const pasienById = id => sheetToObjects_('Pasien', PATIENT_HEADERS).find(x => String(x.id) === String(id));
+  const isi = (pasien, tanggal) => ({
+    sapaan: sapaan_(pasien), nama: pasien.nama, no_rm: pasien.no_rm, hari_tanggal: hariTanggal_(tanggal),
+    kode: `${pasien.no_rm}-${tanggal.slice(8)}${tanggal.slice(5, 7)}`
+  });
+  const orang = (id, cadangan) => {
+    const x = pasienById(id) || cadangan;
+    return { id: String(id || ''), nama: String(x.nama || x.nama_pasien || '').replace(/\s+/g, ' ').trim(), no_rm: normRm_(x.no_rm), no_wa: normalizePhone_(x.no_wa),
+      jenis_kelamin: x.jenis_kelamin, tgl_lahir: x.tgl_lahir };
+  };
+  if (p.booking_id) {
+    const semua = listBookingsRaw_();
+    const b = semua.find(x => String(x.id) === String(p.booking_id));
+    if (!b) return { error: 'Booking tidak ditemukan.' };
+    const jenis = jenisBooking_(b);
+    if (!jenis.length) return { error: `Tidak ada pesan untuk booking berstatus ${b.status} ini.` };
+    const pasien = orang(b.patient_id, b);
+    const lama = b.pindah_dari && semua.find(x => String(x.id) === String(b.pindah_dari));
+    return { pasien: pasien, jenis: jenis, ref: String(b.id), data: Object.assign(isi(pasien, b.tanggal), {
+      jam: jamText_(b.jam), terapis: b.terapis, jadwal_lama: lama ? `${hariTanggal_(lama.tanggal)} pukul ${jamText_(lama.jam)}` : ''
+    }) };
+  }
+  const tanggal = String(p.tanggal || '');
+  const sesi = isIsoDate_(tanggal) && withoutTime_(tanggal, listBookingsRaw_()).find(x => x.patient_id === String(p.patient_id));
+  if (!sesi) return { error: 'Jadwal ini sudah berubah atau sudah punya booking. Muat ulang daftar.' };
+  const pasien = orang(sesi.patient_id, sesi);
+  return { pasien: pasien, jenis: ['sesi'], ref: `${sesi.patient_id}@${tanggal}`, data: Object.assign(isi(pasien, tanggal), { sesi: sesi.alasan }) };
+}
+
+function ringkasPesan_(m) {
+  return m ? { status: String(m.status), jam: String(m.created_at), oleh: String(m.oleh || ''), galat: String(m.galat || '') } : null;
+}
+
+// Pratinjau semua jenis pesan yang cocok, untuk diperiksa petugas sebelum dikirim
+function handlePesan_(p, user) {
+  if (!hasHak_(user, 'lihat_booking')) return noHakError_('lihat_booking');
+  const r = rujukanPesan_(p);
+  if (r.error) return jsonResponse_({ ok: false, error: r.error });
+  const log = listPesan_();
+  return jsonResponse_({ ok: true, data: {
+    nama: r.pasien.nama, no_rm: r.pasien.no_rm, no_wa: r.pasien.no_wa,
+    pilihan: r.jenis.map(j => ({
+      jenis: j, judul: PESAN_JENIS[j].judul, teks: isiTemplate_(templatePesan_(j), r.data),
+      terkirim: ringkasPesan_(log.filter(m => m.kunci === `${j}|${r.ref}` && m.status === 'Terkirim').pop())
+    }))
+  } });
+}
+
+function catatPesan_(pasien, isi, user) {
+  const row = Object.assign({
+    id: Utilities.getUuid(), created_at: new Date().toISOString(), patient_id: pasien.id, no_rm: pasien.no_rm,
+    nama_pasien: pasien.nama, no_wa: pasien.no_wa, teks: '', galat: '', cara: 'Manual', oleh: user.nama
+  }, isi);
+  appendObjectsToSheet_('Pesan', PESAN_HEADERS, [row], ['no_rm', 'nama_pasien', 'no_wa', 'teks', 'galat']);
+  return row;
+}
+
+// Resume RM ikut tercatat di riwayat, tetapi isinya tidak disalin karena memuat data medis.
+// Pencatatan yang gagal tidak boleh membuat pesan yang sudah terkirim tampak gagal.
+function catatResume_(rec, wa, user) {
+  if (!rec || !wa || wa.skipped || getDbMode_() !== 'sheets') return;
+  try {
+    catatPesan_({ id: String(rec.patient_id || ''), nama: String(rec.nama_pasien || ''), no_rm: normRm_(rec.no_rm), no_wa: normalizePhone_(rec.no_wa) },
+      { jenis: 'resume', kunci: `resume|${rec.id}`, status: wa.ok ? 'Terkirim' : 'Gagal', teks: '(Resume terapi)', galat: wa.ok ? '' : String(wa.error || '') }, user);
+  } catch (err) {
+    console.error(`Riwayat pesan gagal dicatat: ${err.message}`);
+  }
+}
+
+function handleKirimPesan_(body, user) {
+  if (!hasHak_(user, 'lihat_booking')) return noHakError_('lihat_booking');
+  const r = rujukanPesan_(body);
+  if (r.error) return jsonResponse_({ ok: false, code: 'CONFLICT', error: r.error });
+  if (r.jenis.indexOf(body.jenis) < 0) {
+    return jsonResponse_({ ok: false, code: 'CONFLICT', error: 'Status booking sudah berubah, pesan ini tidak cocok lagi. Buka ulang pesannya.' });
+  }
+  const teks = String(body.teks || '').replace(/\r\n?/g, '\n').trim();
+  if (!teks || teks.length > PESAN_MAKS) return jsonResponse_({ ok: false, error: `Isi pesan wajib diisi, maksimal ${PESAN_MAKS} karakter.` });
+  if (teks.indexOf(r.pasien.nama) < 0 || teks.indexOf(r.pasien.no_rm) < 0) {
+    return jsonResponse_({ ok: false, error: `Nama (${r.pasien.nama}) dan No RM (${r.pasien.no_rm}) harus ada di dalam pesan.` });
+  }
+  if (!r.pasien.no_wa) return jsonResponse_({ ok: false, error: 'Nomor WhatsApp pasien belum diisi.' });
+  const kunci = `${body.jenis}|${r.ref}`;
+  const sudah = listPesan_().filter(m => m.kunci === kunci && m.status === 'Terkirim').pop();
+  if (sudah && !body.ulang) {
+    return jsonResponse_({ ok: false, code: 'SUDAH', data: ringkasPesan_(sudah), error: `Pesan ini sudah dikirim oleh ${sudah.oleh}.` });
+  }
+  const wa = sendWhatsApp_(r.pasien.no_wa, teks);
+  if (wa.skipped) return jsonResponse_({ ok: false, error: 'Pengiriman WhatsApp belum diatur di Script Properties.' });
+  let tercatat = true;
+  try {
+    catatPesan_(r.pasien, { jenis: body.jenis, kunci: kunci, status: wa.ok ? 'Terkirim' : 'Gagal', teks: teks, galat: wa.ok ? '' : String(wa.error || '') }, user);
+  } catch (err) {
+    tercatat = false;
+  }
+  return jsonResponse_(wa.ok ? { ok: true, tercatat: tercatat } : { ok: false, code: 'GAGAL', error: wa.error });
+}
+
+// Sudah dihubungi dengan cara lain (telepon, bertemu langsung)
+function handleTandaiPesan_(body, user) {
+  const r = rujukanPesan_(body);
+  if (r.error) return jsonResponse_({ ok: false, code: 'CONFLICT', error: r.error });
+  if (r.jenis.indexOf(body.jenis) < 0) return jsonResponse_({ ok: false, code: 'CONFLICT', error: 'Status booking sudah berubah. Muat ulang daftar.' });
+  catatPesan_(r.pasien, { jenis: body.jenis, kunci: `${body.jenis}|${r.ref}`, status: 'Ditandai' }, user);
+  return jsonResponse_({ ok: true });
+}
+
+// Booking batal / tidak datang 30 hari terakhir yang pasiennya belum punya jadwal lain dan belum datang lagi
+function belumJadwalUlang_(bookings, visits, today) {
+  const akhir = new Map();
+  bookings.filter(b => !b.pindah_ke).sort((a, b) => `${a.tanggal} ${a.jam} ${a.created_at}`.localeCompare(`${b.tanggal} ${b.jam} ${b.created_at}`))
+    .forEach(b => akhir.set(String(b.patient_id), b));
+  const menunggu = new Set(bookings.filter(b => b.tanggal >= today && !b.pindah_ke && BOOKING_MENUNGGU.concat('Ubah Jadwal').indexOf(b.status) >= 0).map(b => String(b.patient_id)));
+  return Array.from(akhir.values()).filter(b => ['Batal', 'Tidak datang'].indexOf(b.status) >= 0 && b.tanggal >= addDays_(today, -30) &&
+    !menunggu.has(String(b.patient_id)) &&
+    !visits.some(v => String(v.patient_id) === String(b.patient_id) && (v.tanggal >= b.tanggal || String(v.created_at) > String(b.jam_diubah || b.created_at))));
+}
+
+function handleCrm_() {
+  const today = todayWib_();
+  const besok = addDays_(today, 1);
+  const bookings = listBookingsRaw_();
+  const byId = new Map(bookings.map(b => [String(b.id), b]));
+  const pasien = new Map(sheetToObjects_('Pasien', PATIENT_HEADERS).map(x => [String(x.id), x]));
+  const terakhir = new Map();
+  const log = listPesan_();
+  log.forEach(m => terakhir.set(m.kunci, m));
+  // Pesan yang pernah terkirim/ditandai tetap dianggap sudah walau percobaan ulangnya gagal
+  const sudah = new Map(log.filter(m => m.status !== 'Gagal').map(m => [m.kunci, m]));
+  const item = (jenis, ref, x, info) => {
+    const p = pasien.get(String(x.patient_id)) || x;
+    const kunci = `${jenis}|${ref}`;
+    return Object.assign({
+      jenis: jenis, judul: PESAN_JENIS[jenis].judul, nama: String(p.nama || x.nama_pasien || ''), no_rm: normRm_(p.no_rm), no_wa: normalizePhone_(p.no_wa), info: info,
+      sudah: ringkasPesan_(sudah.get(kunci)), gagal: terakhir.has(kunci) && terakhir.get(kunci).status === 'Gagal' ? ringkasPesan_(terakhir.get(kunci)) : null
+    }, x.id ? { booking_id: String(x.id) } : { patient_id: String(x.patient_id), tanggal: besok });
+  };
+  const waktu = b => [`${hariTanggal_(b.tanggal)} pukul ${jamText_(b.jam)}`, b.terapis].filter(Boolean).join(' • ');
+  const urut = (a, b) => `${a.tanggal} ${a.jam}`.localeCompare(`${b.tanggal} ${b.jam}`);
+  const kelompok = [
+    { id: 'besok', judul: 'Booking besok belum terkonfirmasi',
+      item: bookings.filter(b => b.tanggal === besok && b.status === 'Terjadwal').sort(urut).map(b => item('pengingat', b.id, b, waktu(b))) },
+    { id: 'sesi', judul: 'Jadwal sesi/kontrol besok tanpa booking',
+      item: listLibur_().some(l => l.tanggal === besok && !l.terapis) ? []
+        : withoutTime_(besok, bookings).map(x => item('sesi', `${x.patient_id}@${besok}`, x, `${hariTanggal_(besok)} • ${x.alasan}`)) },
+    { id: 'ulang', judul: 'Batal atau tidak datang, belum dijadwalkan ulang',
+      item: belumJadwalUlang_(bookings, listVisitsRaw_(), today).sort(urut).reverse().map(b => item(jenisBooking_(b)[0], b.id, b, `${b.status} • ${waktu(b)}`)) }
+  ];
+  // Pesan lain yang gagal 7 hari terakhir dan masih cocok dengan status bookingnya
+  const tampil = new Set(kelompok.reduce((a, k) => a.concat(k.item.map(i => `${i.jenis}|${i.booking_id}`)), []));
+  const gagal = Array.from(terakhir.values()).filter(m => m.status === 'Gagal' && !sudah.has(m.kunci) && !tampil.has(m.kunci) &&
+    wibText_(m.created_at).slice(0, 10) >= addDays_(today, -7)).map(m => {
+    const b = byId.get(String(m.kunci).split('|')[1]);
+    return b && jenisBooking_(b).indexOf(m.jenis) >= 0 ? item(m.jenis, b.id, b, `${PESAN_JENIS[m.jenis].judul} • ${waktu(b)}`) : null;
+  }).filter(Boolean);
+  kelompok.push({ id: 'gagal', judul: 'Pesan lain yang gagal terkirim', item: gagal });
+  return jsonResponse_({ ok: true, data: { hariIni: today, dibuat: new Date().toISOString(), kelompok: kelompok } });
+}
+
+const RIWAYAT_PESAN_MAKS = 100;
+
+function handleRiwayatPesan_(p) {
+  const q = String(p.q || '').trim().toLowerCase();
+  const cocok = listPesan_().filter(m => !q || String(m.nama_pasien).toLowerCase().includes(q) || normRm_(m.no_rm).toLowerCase().includes(q)).reverse();
+  return jsonResponse_({ ok: true, jumlah: cocok.length, data: cocok.slice(0, RIWAYAT_PESAN_MAKS).map(m => ({
+    jam: String(m.created_at), nama: String(m.nama_pasien), no_rm: normRm_(m.no_rm), no_wa: String(m.no_wa),
+    judul: m.jenis === 'resume' ? 'Resume terapi' : (PESAN_JENIS[m.jenis] || { judul: String(m.jenis) }).judul,
+    status: String(m.status), teks: String(m.teks || ''), galat: String(m.galat || ''), cara: String(m.cara || ''), oleh: String(m.oleh || '')
+  })) });
+}
+
+function handleTemplatePesan_() {
+  const rows = readSheetIfExists_('TemplatePesan', TEMPLATE_HEADERS);
+  return jsonResponse_({ ok: true, data: Object.keys(PESAN_JENIS).map(j => {
+    const row = rows.find(t => t.id === j && t.teks);
+    return { jenis: j, judul: PESAN_JENIS[j].judul, kata: PESAN_JENIS[j].kata, bawaan: PESAN_JENIS[j].teks,
+      teks: row ? String(row.teks) : PESAN_JENIS[j].teks, diubah: row ? { oleh: String(row.diubah_oleh), jam: String(row.jam_diubah) } : null };
+  }) });
+}
+
+// teks kosong = kembali ke bawaan
+function handleSaveTemplate_(body, user) {
+  const j = String(body.jenis || '');
+  if (!Object.prototype.hasOwnProperty.call(PESAN_JENIS, j)) return jsonResponse_({ ok: false, error: 'Jenis pesan tidak dikenali.' });
+  const teks = String(body.teks || '').replace(/\r\n?/g, '\n').trim();
+  const ada = readSheetIfExists_('TemplatePesan', TEMPLATE_HEADERS).some(t => t.id === j);
+  if (!teks) {
+    if (ada) deleteSheetRowById_('TemplatePesan', TEMPLATE_HEADERS, j);
+    return jsonResponse_({ ok: true });
+  }
+  if (teks.length > PESAN_MAKS - 300) return jsonResponse_({ ok: false, error: `Template maksimal ${PESAN_MAKS - 300} karakter.` });
+  const kata = (teks.match(/\{[^{}]*\}/g) || []).map(k => k.slice(1, -1));
+  const asing = kata.find(k => PESAN_JENIS[j].kata.indexOf(k) < 0);
+  if (asing !== undefined) return jsonResponse_({ ok: false, error: `Kata unik {${asing}} tidak tersedia untuk pesan ini.` });
+  if (kata.indexOf('nama') < 0 || (kata.indexOf('no_rm') < 0 && kata.indexOf('kode') < 0)) {
+    return jsonResponse_({ ok: false, error: 'Template wajib memuat {nama} dan {no_rm} atau {kode}, supaya pesan tiap pasien berbeda.' });
+  }
+  const now = new Date().toISOString();
+  const isi = { teks: teks, diubah_oleh: user.nama, jam_diubah: now };
+  if (ada) updateSheetRowById_('TemplatePesan', TEMPLATE_HEADERS, j, isi);
+  else appendObjectsToSheet_('TemplatePesan', TEMPLATE_HEADERS, [Object.assign({ id: j, created_at: now }, isi)], ['teks']);
+  return jsonResponse_({ ok: true });
+}
+
 // ---------------- Laporan ----------------
 // Hanya membaca. Setiap bagian berisi tabel siap tampil: { judul, kolom: [[nama, tipe]], baris, batang?, catatan? }
 // tipe: 'teks' | 'angka' | 'tanggal' | 'bulan'. Nilai null = tidak ada data.
@@ -2839,6 +3119,12 @@ function doGet(e) {
     }
 
     if (action === 'laporan') return handleLaporan_(p, user);
+    if (['crm', 'riwayat_pesan', 'pesan', 'template_pesan'].indexOf(action) >= 0) {
+      if (getDbMode_() !== 'sheets') return visitsOnlySheetsError_();
+      if (action === 'crm') return handleCrm_();
+      if (action === 'riwayat_pesan') return handleRiwayatPesan_(p);
+      return action === 'pesan' ? handlePesan_(p, user) : handleTemplatePesan_();
+    }
     if (action === 'upah') return getDbMode_() === 'sheets' ? handleUpah_(p) : visitsOnlySheetsError_();
 
     return jsonResponse_({ ok: false, error: `Action GET tidak dikenali: ${action}` });
@@ -2903,6 +3189,12 @@ function doPost(e) {
       if (mode !== 'sheets') return visitsOnlySheetsError_();
       if (action === 'save_tarif') return handleSaveTarif_(body, user);
       return action === 'bayar_upah' ? handleBayarUpah_(body, user) : handleBatalUpah_(body, user);
+    }
+
+    if (['kirim_pesan', 'tandai_pesan', 'save_template'].indexOf(action) >= 0) {
+      if (mode !== 'sheets') return visitsOnlySheetsError_();
+      if (action === 'kirim_pesan') return handleKirimPesan_(body, user);
+      return action === 'tandai_pesan' ? handleTandaiPesan_(body, user) : handleSaveTemplate_(body, user);
     }
 
     if (action === 'save_steril') {
@@ -2991,6 +3283,7 @@ function doPost(e) {
         waResult = hasHak_(user, 'kirim_wa')
           ? sendWhatsApp_(row.no_wa, body.waMessage)
           : { ok: false, error: 'Akun Anda tidak punya hak mengirim WhatsApp.' };
+        if (hasHak_(user, 'kirim_wa')) catatResume_(saved, waResult, user);
         if (waResult && waResult.ok) {
           if (mode === 'supabase') {
             supabaseRequest_(`medical_records?id=eq.${encodeURIComponent(saved.id)}`, 'PATCH', { wa_terkirim: true });
@@ -3080,6 +3373,7 @@ function doPost(e) {
 
     if (action === 'notify_wa') {
       const wa = sendWhatsApp_(body.target, body.message);
+      if (body.recordId && mode === 'sheets') catatResume_(findRecord_(body.recordId, mode), wa, user);
       if (wa.ok && body.recordId) {
         if (mode === 'supabase') {
           supabaseRequest_(`medical_records?id=eq.${encodeURIComponent(body.recordId)}`, 'PATCH', { wa_terkirim: true });

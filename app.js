@@ -63,6 +63,13 @@ const state = {
   laporanCariSeq: 0,
   laporanSeq: 0,
   laporanBusy: false,
+  crm: null,                // jawaban action crm
+  crmBagian: 'perlu',       // 'perlu' | 'riwayat' | 'template'
+  crmSeq: 0,
+  riwayatPesan: null,       // { jumlah, data }
+  templatePesan: [],
+  pesan: null,              // { ref, data } pesan yang sedang dibuka
+  pesanSeq: 0,
   upah: null,               // jawaban action upah
   upahSeq: 0,
   upahForm: null,           // terapis yang sedang dibayar
@@ -140,7 +147,9 @@ const HAK = {
   lihat_laporan: 'Lihat dan cetak laporan',
   unduh_laporan: 'Unduh laporan ke Excel',
   upah: 'Lihat dan bayar upah terapis',
-  atur_tarif: 'Atur tarif upah terapis'
+  atur_tarif: 'Atur tarif upah terapis',
+  lihat_crm: 'Lihat CRM (pasien yang perlu dihubungi)',
+  atur_pesan: 'Atur template pesan WhatsApp'
 };
 // Hak yang ikut dibutuhkan (sudah termasuk syarat dari syaratnya)
 const HAK_SYARAT = {
@@ -150,7 +159,8 @@ const HAK_SYARAT = {
   rm_awal: ['lihat_rm', 'lihat_pasien'], rm_tcm: ['lihat_rm'], rm_tindakan: ['lihat_rm'],
   kirim_wa: ['lihat_rm'], hapus_rm: ['lihat_rm'],
   booking: ['lihat_booking', 'lihat_pasien'], atur_kerja: ['lihat_kerja'], atur_klinik: ['lihat_booking'],
-  unduh_laporan: ['lihat_laporan'], atur_tarif: ['upah']
+  unduh_laporan: ['lihat_laporan'], atur_tarif: ['upah'],
+  lihat_crm: ['lihat_pasien', 'lihat_booking'], atur_pesan: ['lihat_crm', 'lihat_pasien', 'lihat_booking']
 };
 // Isi awal level bawaan
 const HAK_BAWAAN = {
@@ -166,7 +176,8 @@ const HAK_GRUP = [
   ['Rekam medis', ['lihat_rm', 'rm_awal', 'rm_tcm', 'rm_tindakan', 'kirim_wa', 'hapus_rm']],
   ['Jadwal', ['lihat_booking', 'booking', 'lihat_kerja', 'atur_kerja', 'atur_klinik']],
   ['Laporan', ['lihat_laporan', 'unduh_laporan']],
-  ['Upah terapis', ['upah', 'atur_tarif']]
+  ['Upah terapis', ['upah', 'atur_tarif']],
+  ['CRM', ['lihat_crm', 'atur_pesan']]
 ];
 const KELOMPOK_LABEL = { admin: 'Kelompok Admin', terapis: 'Kelompok Terapis', '': 'Tidak dijadwalkan' };
 
@@ -196,7 +207,7 @@ function can(hak) {
 }
 
 // Menu yang boleh dibuka akun ini. Pengguna & Hak Akses khusus Administrator.
-const TAB_HAK = { dashboard: ['lihat_antrean'], input: ['rm_awal'], jadwal: ['lihat_booking', 'lihat_kerja'], riwayat: ['lihat_rm'], pasien: ['lihat_pasien'], laporan: ['lihat_laporan'], upah: ['upah'] };
+const TAB_HAK = { dashboard: ['lihat_antrean'], input: ['rm_awal'], jadwal: ['lihat_booking', 'lihat_kerja'], riwayat: ['lihat_rm'], pasien: ['lihat_pasien'], laporan: ['lihat_laporan'], upah: ['upah'], crm: ['lihat_crm'] };
 
 function tabAllowed(tab) {
   if (tab === 'pengguna' || tab === 'hak') return isAdministrator();
@@ -206,7 +217,7 @@ function tabAllowed(tab) {
 
 // Menu pertama yang boleh dibuka; 'kosong' bila tidak ada sama sekali
 function firstTab() {
-  return ['dashboard', 'jadwal', 'pasien', 'riwayat', 'input', 'laporan', 'upah'].find(tabAllowed) || 'kosong';
+  return ['dashboard', 'jadwal', 'pasien', 'riwayat', 'input', 'laporan', 'upah', 'crm'].find(tabAllowed) || 'kosong';
 }
 
 function canClinical() {
@@ -265,7 +276,7 @@ function applyRecordAccess() {
 // agar tidak terlihat atau ikut tercetak oleh pengguna berikutnya di perangkat yang sama.
 function wipeUserData() {
   ['modal-settings', 'modal-patient', 'modal-user', 'modal-import', 'print-area', 'modal-visit-arrive', 'modal-visit-terapis', 'modal-steril', 'modal-steril-list', 'modal-visit-late',
-    'modal-booking', 'modal-jadwal', 'modal-kerja-hari', 'modal-kerja-pola', 'modal-level', 'modal-upah', 'modal-tarif'].forEach(closeModal);
+    'modal-booking', 'modal-jadwal', 'modal-kerja-hari', 'modal-kerja-pola', 'modal-level', 'modal-upah', 'modal-tarif', 'modal-pesan'].forEach(closeModal);
   resetImportModal();
   $('print-content').innerHTML = '';
   state.patients = [];
@@ -319,6 +330,7 @@ function wipeUserData() {
   state.upahForm = null;
   $('tarif-isi').innerHTML = '';
   renderUpah();
+  resetCrm();
   $('search-records').value = '';
   $('search-patients').value = '';
   switchTab('dashboard');
@@ -875,7 +887,7 @@ async function apiPost(payload) {
 
 // ---------------- Navigasi & Modal ----------------
 const TAB_TITLES = {
-  kosong: 'Belum ada akses', dashboard: 'Dashboard', input: 'Input Rekam Medis', jadwal: 'Jadwal', riwayat: 'Riwayat Rekam Medis', pasien: 'Data Pasien', laporan: 'Laporan', upah: 'Upah Terapis', pengguna: 'Pengguna', hak: 'Hak Akses'
+  kosong: 'Belum ada akses', dashboard: 'Dashboard', input: 'Input Rekam Medis', jadwal: 'Jadwal', riwayat: 'Riwayat Rekam Medis', pasien: 'Data Pasien', laporan: 'Laporan', upah: 'Upah Terapis', crm: 'CRM', pengguna: 'Pengguna', hak: 'Hak Akses'
 };
 
 // Sidebar lebar / ringkas (laptop & tablet); pilihan diingat di perangkat ini
@@ -916,6 +928,7 @@ function switchTab(tabName) {
     else loadLaporan();
   }
   if (tabName === 'upah' && state.user) loadUpah();
+  if (tabName === 'crm' && state.user) loadCrm();
 }
 
 function openModal(id) {
@@ -2831,6 +2844,9 @@ function renderBookingCard(b, day, withDate = false) {
       status('Terjadwal', 'Kembalikan');
     }
   }
+  if (can('kirim_wa') && (['Batal', 'Tidak datang'].includes(b.status) || (BOOKING_MENUNGGU.includes(b.status) && b.tanggal >= day.hariIni))) {
+    buttons.push(bookingButton('pesan-buka', b.id, 'Kirim WA', outline));
+  }
   const off = b.terapis && BOOKING_MENUNGGU.includes(b.status) && b.tanggal === day.tanggal ? terapisOffReason(day, b.terapis, b.jam) : '';
   const detail = [withDate ? `${formatDateId(b.tanggal)} ${jamText(b.jam)}` : '', b.no_rm, b.tindakan].filter(Boolean).join(' • ');
   const log = String(b.riwayat || '').split('\n').filter(Boolean);
@@ -3406,6 +3422,258 @@ function printKerja() {
   $('print-title').textContent = 'Cetak Jadwal Kerja';
   $('print-content').innerHTML = kerjaPrintHtml(state.kerja);
   openModal('print-area');
+}
+
+// ---------------- Menu CRM ----------------
+const CRM_BAGIAN = [['perlu', 'Perlu Dihubungi', 'lihat_crm'], ['riwayat', 'Riwayat Pesan', 'lihat_crm'], ['template', 'Template Pesan', 'atur_pesan']];
+const PESAN_BADGE = {
+  Terkirim: 'bg-green-50 text-nbc-green border-green-200', Gagal: 'bg-red-50 text-nbc-red border-red-200', Ditandai: 'bg-slate-50 text-slate-600 border-slate-300'
+};
+// Contoh untuk pratinjau template
+const PESAN_CONTOH = {
+  sapaan: 'Ibu', nama: 'Siti Aminah', no_rm: '000123', kode: '000123-2912', hari_tanggal: 'Selasa, 29 Des 2026', jam: '10.00',
+  terapis: 'Ani', sesi: 'Sesi 4 dari 10', jadwal_lama: 'Senin, 28 Des 2026 pukul 09.00'
+};
+
+// Harus sama dengan isiTemplate_ di Code.gs (dijaga tests/crm.test.js)
+function isiTemplate(teks, data) {
+  return String(teks).split('\n')
+    .filter(b => (b.match(/\{\w+\}/g) || []).every(k => k === '{sapaan}' || data[k.slice(1, -1)]))
+    .map(b => b.replace(/\{(\w+)\}/g, (_, k) => data[k] || '').replace(/ {2,}/g, ' ').trim())
+    .join('\n').replace(/\n{3,}/g, '\n\n').trim();
+}
+
+function pesanWaktu(iso) {
+  return `${formatDateId(iso)} ${formatTimeId(iso)}`;
+}
+
+function resetCrm() {
+  state.crm = null;
+  state.crmBagian = 'perlu';
+  state.crmSeq += 1;
+  state.riwayatPesan = null;
+  state.templatePesan = [];
+  state.pesan = null;
+  state.pesanSeq += 1;
+  ['pesan-teks', 'template-teks', 'riwayat-pesan-cari'].forEach(id => { $(id).value = ''; });
+  ['pesan-nama', 'pesan-info'].forEach(id => { $(id).textContent = ''; });
+  ['pesan-jenis', 'template-jenis', 'template-kata', 'riwayat-pesan-isi'].forEach(id => { $(id).innerHTML = ''; });
+  $('template-pratinjau').textContent = '';
+  renderCrm();
+}
+
+function setCrmBagian(id) {
+  state.crmBagian = id;
+  renderCrm();
+  return loadCrm();
+}
+
+async function loadCrm(btn = null) {
+  if (!state.user || !isConfigured() || !can('lihat_crm')) return;
+  const seq = ++state.crmSeq;
+  const bagian = state.crmBagian;
+  setLoadingButton(btn, true, 'Mencari...');
+  renderCrm();
+  try {
+    const res = await apiGet(bagian === 'perlu' ? { action: 'crm' }
+      : bagian === 'riwayat' ? { action: 'riwayat_pesan', q: $('riwayat-pesan-cari').value.trim() } : { action: 'template_pesan' });
+    if (seq !== state.crmSeq || !state.user) return;
+    if (!res.ok) throw new Error(res.error || 'Gagal memuat CRM.');
+    if (bagian === 'perlu') state.crm = res.data;
+    if (bagian === 'riwayat') state.riwayatPesan = { jumlah: res.jumlah, data: res.data };
+    if (bagian === 'template') {
+      state.templatePesan = res.data;
+      const jenis = $('template-jenis').value;
+      $('template-jenis').innerHTML = res.data.map(t => `<option value="${escapeHtml(t.jenis)}">${escapeHtml(t.judul)}</option>`).join('');
+      if (res.data.some(t => t.jenis === jenis)) $('template-jenis').value = jenis;
+      renderTemplate();
+    }
+    renderCrm();
+  } catch (err) {
+    if (seq === state.crmSeq) {
+      renderCrm('Data belum bisa dimuat. Tekan Refresh untuk mencoba lagi.');
+      showToast(err.message, 'error');
+    }
+  } finally {
+    setLoadingButton(btn, false);
+  }
+}
+
+function renderCrm(pesan = 'Memuat...') {
+  $('crm-bagian').innerHTML = CRM_BAGIAN.filter(b => can(b[2])).map(([id, label]) => {
+    const on = state.crmBagian === id;
+    return `<button type="button" data-action="crm-bagian" data-id="${id}" aria-pressed="${on}" class="px-3 py-2 rounded-lg text-xs font-bold transition whitespace-nowrap ${on ? 'bg-nbc-green text-white' : 'text-slate-600 bg-white hover:bg-slate-50 border border-slate-200'}">${label}</button>`;
+  }).join('');
+  CRM_BAGIAN.forEach(([id]) => $(`crm-${id}`).classList.toggle('hidden', state.crmBagian !== id));
+  const kosong = teks => `<p class="text-xs text-slate-500 text-center py-8">${escapeHtml(teks)}</p>`;
+  $('crm-perlu').innerHTML = state.crm ? renderPerluDihubungi(state.crm) : kosong(pesan);
+  const r = state.riwayatPesan;
+  $('riwayat-pesan-isi').innerHTML = !r ? kosong(pesan) : !r.data.length ? kosong('Belum ada pesan yang cocok.')
+    : r.data.map(renderRiwayatPesan).join('') + (r.jumlah > r.data.length ? kosong(`Menampilkan ${r.data.length} terbaru dari ${r.jumlah} pesan. Cari nama atau No RM untuk mempersempit.`) : '');
+}
+
+function renderCrmItem(i) {
+  const ref = i.booking_id ? `data-id="${escapeHtml(i.booking_id)}"` : `data-patient="${escapeHtml(i.patient_id)}" data-tanggal="${escapeHtml(i.tanggal)}"`;
+  const tombol = (action, label, style) => `<button type="button" data-action="${action}" ${ref} data-jenis="${escapeHtml(i.jenis)}" class="${JADWAL_BTN} ${style}">${label}</button>`;
+  const aksi = [];
+  if (can('kirim_wa') && i.no_wa) aksi.push(tombol('crm-pesan', i.sudah ? 'Kirim lagi' : i.gagal ? 'Coba kirim lagi' : 'Kirim WA', i.sudah ? 'border border-slate-300 text-slate-600 hover:bg-slate-50' : 'bg-nbc-green text-white hover:bg-nbc-dark'));
+  if (!i.sudah) aksi.push(tombol('crm-tandai', 'Sudah dihubungi', 'border border-slate-300 text-slate-600 hover:bg-slate-50'));
+  return `<div class="rounded-lg border border-slate-200 bg-white p-3 space-y-1.5">
+      <p class="font-semibold text-sm text-slate-900 break-words">${escapeHtml(i.nama)} <span class="text-xs font-normal text-slate-500">RM ${escapeHtml(i.no_rm)}</span></p>
+      <p class="text-xs text-slate-600">${escapeHtml(i.info)}</p>
+      ${i.no_wa ? '' : '<p class="text-xs text-nbc-red font-semibold">Nomor WhatsApp belum diisi.</p>'}
+      ${i.gagal ? `<p class="text-xs text-nbc-red break-words">Gagal terkirim ${escapeHtml(pesanWaktu(i.gagal.jam))}: ${escapeHtml(i.gagal.galat)}</p>` : ''}
+      ${i.sudah ? `<p class="text-xs text-nbc-green">${i.sudah.status === 'Ditandai' ? 'Ditandai sudah dihubungi' : 'WA terkirim'} ${escapeHtml(pesanWaktu(i.sudah.jam))} oleh ${escapeHtml(i.sudah.oleh)}</p>` : ''}
+      <div class="flex flex-wrap gap-1.5">${aksi.join('')}</div>
+    </div>`;
+}
+
+function renderPerluDihubungi(crm) {
+  const grid = list => `<div class="grid grid-cols-1 lg:grid-cols-2 gap-2">${list.map(renderCrmItem).join('')}</div>`;
+  const isi = crm.kelompok.filter(k => k.item.length).map(k => {
+    const perlu = k.item.filter(i => !i.sudah);
+    const sudah = k.item.filter(i => i.sudah);
+    return `<section class="space-y-2"><h3 class="font-bold text-sm text-slate-900">${escapeHtml(k.judul)} (${perlu.length})</h3>
+      ${perlu.length ? grid(perlu) : '<p class="text-xs text-slate-500">Semua sudah dihubungi.</p>'}
+      ${sudah.length ? `<details><summary class="cursor-pointer text-xs font-semibold text-nbc-green">Sudah dihubungi (${sudah.length})</summary><div class="mt-2">${grid(sudah)}</div></details>` : ''}</section>`;
+  });
+  return isi.join('') || '<p class="text-xs text-slate-500 text-center py-8">Tidak ada pasien yang perlu dihubungi.</p>';
+}
+
+function renderRiwayatPesan(m) {
+  return `<div class="rounded-lg border border-slate-200 bg-white p-3">
+      <div class="flex items-start justify-between gap-2">
+        <p class="font-semibold text-sm text-slate-900 min-w-0 break-words">${escapeHtml(m.nama)} <span class="text-xs font-normal text-slate-500">RM ${escapeHtml(m.no_rm)}</span></p>
+        <span class="shrink-0 px-2 py-0.5 rounded-full border text-[11px] font-semibold ${PESAN_BADGE[m.status] || ''}">${escapeHtml(m.status)}</span>
+      </div>
+      <p class="text-xs text-slate-600 mt-1">${escapeHtml(m.judul)} • ${escapeHtml(pesanWaktu(m.jam))} • ${escapeHtml(m.oleh)}</p>
+      ${m.galat ? `<p class="text-xs text-nbc-red mt-1 break-words">${escapeHtml(m.galat)}</p>` : ''}
+      ${m.teks ? `<details class="mt-1"><summary class="cursor-pointer text-xs font-semibold text-nbc-green">Isi pesan</summary><p class="mt-1 text-xs text-slate-700 whitespace-pre-wrap break-words">${escapeHtml(m.teks)}</p></details>` : ''}
+    </div>`;
+}
+
+function crmRef(btn) {
+  return btn.dataset.id ? { booking_id: btn.dataset.id } : { patient_id: btn.dataset.patient, tanggal: btn.dataset.tanggal };
+}
+
+// ---- Jendela kirim pesan ----
+// Tanpa `jenis` (kartu booking): pilih yang belum pernah terkirim
+async function openPesan(ref, btn, jenis = '') {
+  const seq = ++state.pesanSeq;
+  setLoadingButton(btn, true, 'Menyiapkan...');
+  try {
+    const res = await apiGet({ action: 'pesan', ...ref });
+    if (seq !== state.pesanSeq || !state.user) return;
+    if (!res.ok) throw new Error(res.error || 'Gagal menyiapkan pesan.');
+    const d = res.data;
+    state.pesan = { ref, data: d };
+    const pilih = d.pilihan.find(p => p.jenis === jenis) || d.pilihan.find(p => !p.terkirim) || d.pilihan[0];
+    $('pesan-nama').textContent = `${d.nama} (RM ${d.no_rm})`;
+    $('pesan-jenis').innerHTML = d.pilihan.map(p => `<option value="${escapeHtml(p.jenis)}">${escapeHtml(p.judul)}</option>`).join('');
+    $('pesan-jenis').value = pilih.jenis;
+    renderPesan();
+    openModal('modal-pesan');
+  } catch (err) {
+    if (seq === state.pesanSeq) showToast(err.message, 'error');
+  } finally {
+    setLoadingButton(btn, false);
+  }
+}
+
+function renderPesan() {
+  const d = state.pesan && state.pesan.data;
+  const p = d && d.pilihan.find(x => x.jenis === $('pesan-jenis').value);
+  if (!p) return;
+  $('pesan-teks').value = p.teks;
+  $('pesan-info').textContent = !d.no_wa ? 'Nomor WhatsApp pasien belum diisi. Lengkapi di menu Pasien.'
+    : p.terkirim ? `Pesan ini sudah dikirim ${pesanWaktu(p.terkirim.jam)} oleh ${p.terkirim.oleh}.` : `Dikirim ke +${d.no_wa}`;
+  $('pesan-info').className = `text-xs ${!d.no_wa ? 'text-nbc-red font-semibold' : p.terkirim ? 'text-amber-800 font-semibold' : 'text-slate-500'}`;
+  $('btn-pesan-kirim').disabled = !d.no_wa;
+}
+
+async function handleKirimPesan(e) {
+  e.preventDefault();
+  if (!state.pesan) return;
+  const { ref, data } = state.pesan;
+  const jenis = $('pesan-jenis').value;
+  const btn = $('btn-pesan-kirim');
+  const tanya = oleh => confirm(`Pesan ini sudah pernah dikirim ke ${data.nama} oleh ${oleh}. Kirim sekali lagi?`);
+  const lama = data.pilihan.find(p => p.jenis === jenis).terkirim;
+  if (lama && !tanya(lama.oleh)) return;
+  const kirim = ulang => apiPost({ action: 'kirim_pesan', ...ref, jenis, teks: $('pesan-teks').value, ulang });
+  setLoadingButton(btn, true, 'Mengirim...');
+  try {
+    let res = await kirim(!!lama);
+    if (!res.ok && res.code === 'SUDAH') { // petugas lain mengirimnya setelah jendela ini dibuka
+      if (!tanya(res.data.oleh)) return;
+      res = await kirim(true);
+    }
+    if (!res.ok) throw new Error(res.error || 'Gagal mengirim pesan.');
+    closeModal('modal-pesan');
+    showToast(res.tercatat ? `WA terkirim ke ${data.nama}.` : `WA terkirim ke ${data.nama}, tetapi riwayatnya gagal dicatat. Jangan kirim ulang.`, res.tercatat ? 'success' : 'warning');
+  } catch (err) {
+    showToast(err.message, 'error');
+  } finally {
+    setLoadingButton(btn, false);
+  }
+  if (currentTab() === 'crm') loadCrm();
+}
+
+async function handleTandaiPesan(btn) {
+  setLoadingButton(btn, true, 'Menyimpan...');
+  try {
+    const res = await apiPost({ action: 'tandai_pesan', ...crmRef(btn), jenis: btn.dataset.jenis });
+    if (!res.ok) throw new Error(res.error || 'Gagal menyimpan.');
+    showToast('Ditandai sudah dihubungi.');
+  } catch (err) {
+    showToast(err.message, 'error');
+  } finally {
+    setLoadingButton(btn, false);
+  }
+  loadCrm();
+}
+
+// ---- Template pesan ----
+function templateTerpilih() {
+  return state.templatePesan.find(t => t.jenis === $('template-jenis').value);
+}
+
+function renderTemplate() {
+  const t = templateTerpilih();
+  if (!t) return;
+  $('template-teks').value = t.teks;
+  $('template-kata').innerHTML = t.kata.map(k => `<button type="button" data-action="template-kata" data-id="${escapeHtml(k)}" title="Contoh: ${escapeHtml(PESAN_CONTOH[k])}" class="px-2 py-1 rounded border border-slate-300 bg-white text-xs text-slate-700 hover:bg-green-50">{${escapeHtml(k)}}</button>`).join('');
+  $('template-info').textContent = t.diubah ? `Diubah ${pesanWaktu(t.diubah.jam)} oleh ${t.diubah.oleh}.` : 'Kalimat bawaan.';
+  $('btn-template-bawaan').classList.toggle('hidden', !t.diubah);
+  renderTemplatePratinjau();
+}
+
+function renderTemplatePratinjau() {
+  $('template-pratinjau').textContent = isiTemplate($('template-teks').value, PESAN_CONTOH);
+}
+
+function sisipKata(kata) {
+  const el = $('template-teks');
+  el.setRangeText(`{${kata}}`, el.selectionStart, el.selectionEnd, 'end');
+  el.focus();
+  renderTemplatePratinjau();
+}
+
+async function simpanTemplate(teks, btn) {
+  const t = templateTerpilih();
+  if (!t) return;
+  if (btn === $('btn-template-save') && !teks.trim()) return showToast('Isi pesan masih kosong.', 'warning');
+  setLoadingButton(btn, true, 'Menyimpan...');
+  try {
+    const res = await apiPost({ action: 'save_template', jenis: t.jenis, teks });
+    if (!res.ok) throw new Error(res.error || 'Gagal menyimpan template.');
+    showToast(`Template ${t.judul} tersimpan.`);
+    await loadCrm();
+  } catch (err) {
+    showToast(err.message, 'error'); // isian tetap di layar
+  } finally {
+    setLoadingButton(btn, false);
+  }
 }
 
 // ---------------- Menu Upah Terapis ----------------
@@ -4452,6 +4720,7 @@ document.addEventListener('DOMContentLoaded', () => {
     refreshAll($('search-records').value.trim(), $('search-patients').value.trim());
     if (currentTab() === 'laporan') loadLaporan();
     if (currentTab() === 'upah') loadUpah();
+    if (currentTab() === 'crm') loadCrm();
   });
   $('form-laporan').addEventListener('submit', e => {
     e.preventDefault();
@@ -4616,6 +4885,17 @@ document.addEventListener('DOMContentLoaded', () => {
     syncUserSejak();
   });
 
+  // CRM
+  $('form-pesan').addEventListener('submit', handleKirimPesan);
+  $('pesan-jenis').addEventListener('change', renderPesan);
+  $('form-riwayat-pesan').addEventListener('submit', e => { e.preventDefault(); loadCrm($('btn-riwayat-pesan')); });
+  $('template-jenis').addEventListener('change', renderTemplate);
+  $('template-teks').addEventListener('input', renderTemplatePratinjau);
+  $('form-template').addEventListener('submit', e => { e.preventDefault(); simpanTemplate($('template-teks').value, $('btn-template-save')); });
+  $('btn-template-bawaan').addEventListener('click', e => {
+    if (confirm('Kembalikan kalimat pesan ini ke bawaan? Perubahan Anda akan hilang.')) simpanTemplate('', e.currentTarget);
+  });
+
   // Upah terapis
   $('btn-tarif').addEventListener('click', openTarif);
   $('tarif-untuk').addEventListener('change', renderTarif);
@@ -4728,6 +5008,11 @@ document.addEventListener('DOMContentLoaded', () => {
     if (action === 'print-ldp') openLdp(id, '', btn);
     if (action === 'visit-ldp') openLdp('', id, btn);
     if (action === 'laporan-periode') setLaporanPeriode(id);
+    if (action === 'crm-bagian') setCrmBagian(id);
+    if (action === 'pesan-buka') openPesan({ booking_id: id }, btn);
+    if (action === 'crm-pesan') openPesan(crmRef(btn), btn, btn.dataset.jenis);
+    if (action === 'crm-tandai') handleTandaiPesan(btn);
+    if (action === 'template-kata') sisipKata(id);
     if (action === 'upah-tanggal') loadUpah(id, btn);
     if (action === 'upah-bayar') openBayarUpah(id);
     if (action === 'upah-slip') printSlipUpah(id);

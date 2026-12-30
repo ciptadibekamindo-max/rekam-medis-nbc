@@ -33,8 +33,8 @@
 ### Level akun (Sheet: `Level`)
 `id` (`admin`/`terapis`/`lv_<uuid>`), `created_at`, `nama`, `hak` (`v1:` + daftar hak dipisah koma), `kelompok` (`admin`/`terapis`/kosong = bagian di jadwal kerja), `diubah_oleh`, `jam_diubah`.
 - Baris `admin`/`terapis` baru ada setelah haknya diubah; sebelum itu memakai isi awal `HAK_BAWAAN`. Nama & kelompok level bawaan tetap. Level tambahan hanya bisa dihapus bila tanpa anggota. Akun yang levelnya hilang dari sheet tidak punya hak.
-- Daftar hak (sama di `Code.gs` dan `app.js`, dijaga `tests/access.test.js`): `lihat_antrean`, `antrean`, `selesai`, `mundur_antrean`, `hapus_antrean`, `steril`, `steril_lain`, `lihat_pasien`, `pasien`, `import_pasien`, `hapus_pasien`, `lihat_rm`, `rm_awal`, `rm_tcm`, `rm_tindakan`, `kirim_wa`, `hapus_rm`, `lihat_booking`, `booking`, `lihat_kerja`, `atur_kerja`, `atur_klinik`, `lihat_laporan`, `unduh_laporan`, `upah`, `atur_tarif`. Hak mengubah otomatis menyertakan hak melihatnya (`HAK_SYARAT`).
-- Isi awal: Admin tanpa `selesai`, `mundur_antrean`, `rm_tcm`, `rm_tindakan`; Terapis tanpa `hapus_antrean`, `import_pasien`, `hapus_rm`, `atur_kerja`; keduanya tanpa `hapus_pasien`, `steril_lain`, `atur_klinik`, `lihat_laporan`, `unduh_laporan`, `upah`, dan `atur_tarif`.
+- Daftar hak (sama di `Code.gs` dan `app.js`, dijaga `tests/access.test.js`): `lihat_antrean`, `antrean`, `selesai`, `mundur_antrean`, `hapus_antrean`, `steril`, `steril_lain`, `lihat_pasien`, `pasien`, `import_pasien`, `hapus_pasien`, `lihat_rm`, `rm_awal`, `rm_tcm`, `rm_tindakan`, `kirim_wa`, `hapus_rm`, `lihat_booking`, `booking`, `lihat_kerja`, `atur_kerja`, `atur_klinik`, `lihat_laporan`, `unduh_laporan`, `upah`, `atur_tarif`, `lihat_crm`, `atur_pesan`. Hak mengubah otomatis menyertakan hak melihatnya (`HAK_SYARAT`).
+- Isi awal: Admin tanpa `selesai`, `mundur_antrean`, `rm_tcm`, `rm_tindakan`; Terapis tanpa `hapus_antrean`, `import_pasien`, `hapus_rm`, `atur_kerja`; keduanya tanpa `hapus_pasien`, `steril_lain`, `atur_klinik`, `lihat_laporan`, `unduh_laporan`, `upah`, `atur_tarif`, `lihat_crm`, dan `atur_pesan`.
 - Server menolak membuka data tanpa hak melihatnya; menu yang tidak boleh dilihat disembunyikan.
 
 ### Antrean kunjungan (Sheet: `Kunjungan`, hanya mode Google Sheets)
@@ -87,6 +87,15 @@
 - Pembayaran tidak dihapus: pembatalan mengisi `jam_batal`, `dibatalkan_oleh`, `alasan_batal`, dan tindakannya kembali belum dibayar.
 - Peringatan: hari bayar yang lewat, antrean belum Selesai / RM tanpa antrean, RM yang berubah setelah dibayar, dan nama terapis yang tidak cocok dengan tepat satu akun. Nama atau jenis akun freelance tidak bisa diganti selama masih ada upah yang belum dibayar.
 
+### CRM: pesan WhatsApp ke pasien (Sheet: `Pesan`, `TemplatePesan`; hanya mode Google Sheets)
+- **Tahap 1 (ini):** kirim manual dari menu CRM dan kartu booking. **Tahap 2:** otomatis saat status berubah dan pengingat H-1. **Tahap 3:** program terhenti dan pasien yang tidak datang lebih dari 30 hari. Tidak ada kirim massal.
+- Jenis pesan mengikuti status booking: `terjadwal`/`pindah`, `konfirmasi`, `pengingat`, `batal`, `tidak_datang`, serta `sesi` (jadwal sesi/kontrol dari RM tanpa booking).
+- Template bawaan ada di `PESAN_JENIS`; `TemplatePesan` hanya berisi yang diubah. Wajib memuat `{nama}` dan `{no_rm}` atau `{kode}` (No RM + tanggal-bulan jadwal). Baris yang datanya kosong tidak ikut terkirim. Keluhan dan diagnosa tidak tersedia sebagai kata unik.
+- Petugas melihat dan boleh mengubah isi sebelum dikirim; nama dan No RM harus tetap ada. Nomor tujuan selalu dari data pasien, bukan dari halaman.
+- `Pesan` mencatat setiap percobaan: `Terkirim`, `Gagal` (dengan sebabnya), atau `Ditandai` (dihubungi dengan cara lain). Pesan yang sama untuk jadwal yang sama tidak dikirim dua kali tanpa persetujuan. Resume RM tercatat tanpa isinya.
+- Perlu Dihubungi: booking besok berstatus `Terjadwal`, sesi/kontrol besok tanpa booking, `Batal`/`Tidak datang` 30 hari terakhir yang belum dijadwalkan ulang, dan pesan gagal 7 hari terakhir.
+- Balasan pasien tidak terbaca aplikasi; petugas mengubah status booking sendiri.
+
 ### Lembar Data Pasien (LDP)
 - LDP = versi kertas RM, satu lembar A5 bolak-balik per kunjungan, hitam-putih. Depan: identitas, pemeriksaan awal, TCM. Belakang: tindakan, titik terapi, herbal, anjuran, paraf. Isi dan urutannya mengikuti formulir RM.
 - Dicetak dari kartu antrean atau kartu pasien (identitas terisi; No. Urut = urutan datang hari itu), atau **LDP Kosong** di menu Pasien. Keluhan dan tindakan yang diinginkan dari registrasi hanya tercetak pada kunjungan pertama; bila RM kunjungan itu sudah ada, keluhannya dari RM.
@@ -123,6 +132,10 @@
 - `GET ?action=upah&tanggal=...&token=...` (hak `upah`) → upah untuk satu hari bayar (default: tunggakan terakhir atau hari bayar berikutnya): `{ bayar, mulai, akhir, sebelum, sesudah, bisaBayar, lewat, belum, dibayar, belumSelesai, berubah, namaAsing, tarif, freelance }`.
 - `POST { action: "save_tarif", token, user_id, tarif: { jenis: nominal | "" } }` (hak `atur_tarif`).
 - `POST { action: "bayar_upah", token, user_id, bayar, jumlah, subtotal, penyesuaian, keterangan, cara }` (hak `upah`) → `jumlah` & `subtotal` yang berbeda dengan hitungan server → `CONFLICT`. `POST { action: "batal_upah", token, id, alasan }` (hak `upah`).
+- `GET ?action=crm` dan `GET ?action=riwayat_pesan&q=...` (hak `lihat_crm`) → daftar perlu dihubungi; 100 pesan terbaru yang cocok.
+- `GET ?action=pesan&booking_id=...` atau `&patient_id=...&tanggal=...` (hak `kirim_wa` + `lihat_booking`) → penerima dan isi tiap jenis pesan yang cocok.
+- `POST { action: "kirim_pesan", token, booking_id | patient_id + tanggal, jenis, teks, ulang }` (hak `kirim_wa` + `lihat_booking`) → sudah pernah terkirim dan `ulang` kosong → `SUDAH`; status berubah → `CONFLICT`; ditolak gateway → `GAGAL`. `POST { action: "tandai_pesan", ... }` (hak `lihat_crm`).
+- `GET ?action=template_pesan` dan `POST { action: "save_template", token, jenis, teks }` (hak `atur_pesan`); `teks` kosong = kembali ke bawaan.
 - `POST { action: "delete_visit", token, id }` (hak `hapus_antrean`) → hapus kunjungan dari antrean (mis. pasien batal).
 - Frontend menyegarkan antrean otomatis tiap 30 detik selama tab Dashboard terbuka dan halaman terlihat.
 - `POST { action: "notify_wa", token, target, message, recordId }` → kirim notifikasi/pengingat kontrol via API WhatsApp. Gagal → `{ ok: false, status, error }` berisi kode HTTP & isi jawaban gateway (maks 200 karakter, token disamarkan). Gateway tak terjangkau tidak menggagalkan penyimpanan RM.
