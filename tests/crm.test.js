@@ -236,3 +236,22 @@ test('app.js: isian di-escape; tombol mengikuti hak, nomor WA, dan status', () =
   assert.doesNotMatch(app.renderCrmItem(i), /crm-pesan/);
   assert.doesNotMatch(kartu('Terjadwal'), /pesan-buka/);
 });
+
+test('peringatan perangkat WA terputus: dari server sampai tampilan, tanpa Device ID', () => {
+  const { gas, booking, get, post } = setup({ ...WA, WA_DEVICE_ID_2: 'dev-2' });
+  booking('b1', 'p1');
+  const app = loadApp();
+  const tampil = () => app.renderPerluDihubungi(get('crm').data);
+  assert.doesNotMatch(tampil(), /role="alert"/);
+  const mati = { code: 200, body: '{"success":false,"message":"Device id not connected"}' };
+  gas.onFetch((url, o) => (JSON.parse(o.payload).deviceId === 'dev-1' ? mati : { code: 200, body: 'Success' }));
+  const kirim = () => post('kirim_pesan', { booking_id: 'b1', jenis: 'pengingat', teks: 'Siti 000001', ulang: true });
+  assert.equal(kirim().ok, true);
+  assert.equal(rows(gas, 'Pesan').length, 1);
+  assert.match(tampil(), /masih terkirim lewat perangkat lain[^]*Perangkat 1 sejak/);
+  gas.onFetch(() => mati);
+  assert.equal(kirim().code, 'GAGAL');
+  assert.match(tampil(), /pesan tidak bisa terkirim/);
+  assert.ok(!JSON.stringify(get('crm')).includes('dev-'));
+  assert.equal(app.renderPerangkatWa(undefined), ''); // Code.gs lama
+});

@@ -94,6 +94,7 @@
 - Petugas melihat dan boleh mengubah isi sebelum dikirim; nama dan No RM harus tetap ada. Nomor tujuan selalu dari data pasien, bukan dari halaman.
 - `Pesan` mencatat setiap percobaan: `Terkirim`, `Gagal` (dengan sebabnya), atau `Ditandai` (dihubungi dengan cara lain). Pesan yang sama untuk jadwal yang sama tidak dikirim dua kali tanpa persetujuan. Resume RM tercatat tanpa isinya.
 - Perlu Dihubungi: booking besok berstatus `Terjadwal`, sesi/kontrol besok tanpa booking, `Batal`/`Tidak datang` 30 hari terakhir yang belum dijadwalkan ulang, dan pesan gagal 7 hari terakhir.
+- Perangkat cadangan (hanya WooWa CRM): `WA_DEVICE_ID_2` dan `WA_DEVICE_ID_3` (opsional) adalah sambungan WA Web lain dari nomor klinik yang sama. Dicoba berurutan hanya bila WooWa menjawab perangkat tidak tersambung/tidak ditemukan; jawaban lambat atau galat lain tidak dicoba ulang supaya pesan tidak dobel. Perangkat yang terputus dicatat di Script Property `WA_PUTUS` dan tampil sebagai peringatan di CRM tanpa Device ID.
 - Balasan pasien tidak terbaca aplikasi; petugas mengubah status booking sendiri.
 
 ### Lembar Data Pasien (LDP)
@@ -146,7 +147,7 @@
 - `POST { action: "update_record", token, id, data }` → perbarui rekam medis (`id`, `created_at`, `wa_terkirim` tetap). ID tidak ditemukan → `{ ok: false, error: "Data tidak ditemukan." }`.
 
 ## 5. Keamanan & Batasan
-- **Semua secret wajib disimpan di GAS Script Properties** (`SUPABASE_URL`, `SUPABASE_SECRET_KEY`, `SPREADSHEET_ID`, `WA_API_URL`, `WA_API_TOKEN`, `WA_PROVIDER`, `WA_DEVICE_ID`, `ADMIN_USERNAME`, `ADMIN_PIN`, serta `APP_API_TOKEN` selama masa peralihan).
+- **Semua secret wajib disimpan di GAS Script Properties** (`SUPABASE_URL`, `SUPABASE_SECRET_KEY`, `SPREADSHEET_ID`, `WA_API_URL`, `WA_API_TOKEN`, `WA_PROVIDER`, `WA_DEVICE_ID`, `WA_DEVICE_ID_2`, `WA_DEVICE_ID_3`, `ADMIN_USERNAME`, `ADMIN_PIN`, serta `APP_API_TOKEN` selama masa peralihan).
 - Dilarang menaruh key rahasia (`sb_secret_...` atau legacy `service_role`) di frontend maupun repositori GitHub.
 - Semua `POST` dari frontend wajib memakai `Content-Type: text/plain;charset=utf-8` dan `redirect: 'follow'` untuk menghindari preflight CORS.
 - Akun admin pertama dibuat otomatis dari `ADMIN_USERNAME` / `ADMIN_PIN` saat masuk pertama kali bila sheet `Pengguna` masih kosong. Setelah berhasil masuk, hapus `ADMIN_PIN` dari Script Properties.

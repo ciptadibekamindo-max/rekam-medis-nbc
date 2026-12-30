@@ -2094,7 +2094,7 @@ function handleCrm_() {
     return b && jenisBooking_(b).indexOf(m.jenis) >= 0 ? item(m.jenis, b.id, b, `${PESAN_JENIS[m.jenis].judul} • ${waktu(b)}`) : null;
   }).filter(Boolean);
   kelompok.push({ id: 'gagal', judul: 'Pesan lain yang gagal terkirim', item: gagal });
-  return jsonResponse_({ ok: true, data: { hariIni: today, dibuat: new Date().toISOString(), kelompok: kelompok } });
+  return jsonResponse_({ ok: true, data: { hariIni: today, dibuat: new Date().toISOString(), kelompok: kelompok, perangkat: waPerangkat_() } });
 }
 
 const RIWAYAT_PESAN_MAKS = 100;
@@ -2780,12 +2780,69 @@ function supabaseRequest_(tablePath, method, bodyObj) {
 }
 
 // ---------------- Proxy API WhatsApp (Server-side) ----------------
+// Device ID WooWa CRM: utama lalu cadangan. Semuanya sambungan WA Web dari nomor klinik yang sama.
+function waDevices_() {
+  return ['WA_DEVICE_ID', 'WA_DEVICE_ID_2', 'WA_DEVICE_ID_3'].map((k, i) => ({ id: getProp_(k), nama: `Perangkat ${i + 1}`, prop: k }))
+    .filter((d, i, semua) => d.id && semua.findIndex(x => x.id === d.id) === i);
+}
+
+// WooWa memastikan pesan ditolak karena perangkatnya, jadi aman dicoba lewat perangkat lain.
+// Jawaban lain (lambat, HTTP 504) tidak termasuk: pesannya mungkin sudah terkirim.
+function waPerangkatMati_(body) {
+  return /device(\s*id)?\s+(is\s+)?(not\s+(connected|found)|disconnected)/i.test(String(body || ''));
+}
+
+// Perangkat yang terakhir kali ditolak: { deviceId: waktu ISO pertama terputus }
+function waPutus_() {
+  try {
+    return JSON.parse(getProp_('WA_PUTUS') || '{}') || {};
+  } catch (e) {
+    return {};
+  }
+}
+
+// Gangguan pencatatan tidak boleh membuat pesan yang sudah terkirim tampak gagal
+function catatWaPutus_(id, putus) {
+  try {
+    const lama = waPutus_();
+    if (!!lama[id] === putus) return;
+    const baru = {};
+    waDevices_().forEach(d => { if (lama[d.id]) baru[d.id] = lama[d.id]; });
+    if (putus) baru[id] = new Date().toISOString();
+    else delete baru[id];
+    scriptProps_().setProperty('WA_PUTUS', JSON.stringify(baru));
+  } catch (err) {
+    console.error(`Status perangkat WA gagal dicatat: ${err.message}`);
+  }
+}
+
+// Untuk peringatan di CRM; Device ID tidak ikut dikirim ke halaman
+function waPerangkat_() {
+  if (getProp_('WA_PROVIDER').toLowerCase() !== 'woowa') return [];
+  const putus = waPutus_();
+  return waDevices_().map(d => ({ nama: d.nama, putus: putus[d.id] || '' }));
+}
+
 function sendWhatsApp_(target, message) {
+  const devices = getProp_('WA_PROVIDER').toLowerCase() === 'woowa' ? waDevices_() : [];
+  if (!devices.length) return kirimWa_(target, message, getProp_('WA_DEVICE_ID'));
+  let result;
+  for (let i = 0; i < devices.length; i++) {
+    result = kirimWa_(target, message, devices[i].id, devices[i].prop);
+    if (result.ok) catatWaPutus_(devices[i].id, false);
+    if (!result.perangkatMati) return result;
+    catatWaPutus_(devices[i].id, true);
+  }
+  if (devices.length > 1) result.error = `Semua perangkat WA (${devices.length}) terputus. ${result.error}`;
+  return result;
+}
+
+// Satu kali kirim lewat satu perangkat
+function kirimWa_(target, message, deviceId, propName) {
   const url = getProp_('WA_API_URL');
   const token = getProp_('WA_API_TOKEN');
   const provider = (getProp_('WA_PROVIDER') || 'generic').toLowerCase();
 
-  const deviceId = String(getProp_('WA_DEVICE_ID') || '').trim();
   // WooWa CRM (crm.woo-wa.com/send/message-text) mengenali pengirim dari deviceId, tanpa token
   const isWooWaCrm = provider === 'woowa' && !!deviceId;
 
@@ -2841,11 +2898,14 @@ function sendWhatsApp_(target, message) {
   const ok = httpOk && (provider !== 'woowa' || isWooWaSuccess_(body));
   const result = { ok: ok, status: status, body: waSafeText_(body, token, deviceId) };
   if (!ok) {
+    if (isWooWaCrm && waPerangkatMati_(body)) result.perangkatMati = true;
     result.error = `Gateway WA menolak (HTTP ${status}): ${waSafeText_(body, token, deviceId) || '(tanpa isi)'}`;
     if (!deviceId && /device.?id/i.test(body)) {
       result.error += ' → Isi WA_DEVICE_ID di Script Properties dengan ID perangkat dari dashboard WooWa.';
     } else if (/device not found/i.test(body)) {
-      result.error += ' → WA_DEVICE_ID salah. Salin ulang Device ID dari profil WooWa CRM, menu Whatsapp API.';
+      result.error += ` → ${propName || 'WA_DEVICE_ID'} salah. Salin ulang Device ID dari profil WooWa CRM, menu Whatsapp API.`;
+    } else if (result.perangkatMati) {
+      result.error += ' → WhatsApp klinik terputus. Sambungkan ulang di dashboard WooWa (pindai kode QR dari HP klinik), lalu kirim lagi.';
     } else if (status >= 500) {
       // Server gateway tidak menjawab tepat waktu; pesan kadang tetap terkirim belakangan
       result.error += ' → Server WA tidak merespons. Pastikan nomor WA klinik masih terhubung di dashboard WooWa. Cek HP pasien dulu sebelum kirim ulang agar tidak dobel.';

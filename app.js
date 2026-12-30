@@ -3528,6 +3528,17 @@ function renderCrmItem(i) {
     </div>`;
 }
 
+// Peringatan bila perangkat WA klinik terputus dari WooWa
+function renderPerangkatWa(list) {
+  const putus = (list || []).filter(p => p.putus);
+  if (!putus.length) return '';
+  const semua = putus.length === list.length;
+  return `<div role="alert" class="rounded-lg border p-3 text-xs ${semua ? 'border-red-200 bg-red-50 text-nbc-red' : 'border-yellow-300 bg-yellow-50 text-yellow-900'}">
+      <p class="font-bold">${semua ? 'WhatsApp klinik terputus, pesan tidak bisa terkirim.' : 'Sebagian perangkat WhatsApp terputus. Pesan masih terkirim lewat perangkat lain.'}</p>
+      <p class="mt-1">${putus.map(p => `${escapeHtml(p.nama)} sejak ${escapeHtml(pesanWaktu(p.putus))}`).join(', ')}. Sambungkan ulang di dashboard WooWa dengan memindai kode QR dari HP klinik. Peringatan ini hilang setelah perangkat itu berhasil mengirim lagi.</p>
+    </div>`;
+}
+
 function renderPerluDihubungi(crm) {
   const grid = list => `<div class="grid grid-cols-1 lg:grid-cols-2 gap-2">${list.map(renderCrmItem).join('')}</div>`;
   const isi = crm.kelompok.filter(k => k.item.length).map(k => {
@@ -3537,7 +3548,7 @@ function renderPerluDihubungi(crm) {
       ${perlu.length ? grid(perlu) : '<p class="text-xs text-slate-500">Semua sudah dihubungi.</p>'}
       ${sudah.length ? `<details><summary class="cursor-pointer text-xs font-semibold text-nbc-green">Sudah dihubungi (${sudah.length})</summary><div class="mt-2">${grid(sudah)}</div></details>` : ''}</section>`;
   });
-  return isi.join('') || '<p class="text-xs text-slate-500 text-center py-8">Tidak ada pasien yang perlu dihubungi.</p>';
+  return renderPerangkatWa(crm.perangkat) + (isi.join('') || '<p class="text-xs text-slate-500 text-center py-8">Tidak ada pasien yang perlu dihubungi.</p>');
 }
 
 function renderRiwayatPesan(m) {

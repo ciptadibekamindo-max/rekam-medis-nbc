@@ -158,3 +158,66 @@ test('Gateway 5xx (mis. 504) → petunjuk cek perangkat & jangan langsung kirim 
   assert.match(res.error, /terhubung/);
   assert.match(res.error, /cek HP pasien/i);
 });
+
+// ---- Perangkat cadangan ----
+const TIGA = { WA_DEVICE_ID: 'dev-A', WA_DEVICE_ID_2: 'dev-B', WA_DEVICE_ID_3: 'dev-C' };
+const PUTUS = { code: 200, body: '{"success":false,"status":false,"message":"Device id not connected","data":{"status":false,"message":"Device id not connected","data":{}}}' };
+const HIDUP = { code: 200, body: '{"success":true}' };
+const dipakai = gas => gas.fetchCalls.map(c => JSON.parse(c.opts.payload).deviceId);
+const jawab = (gas, isi) => gas.onFetch((url, opts) => isi[JSON.parse(opts.payload).deviceId]);
+
+test('Cadangan: perangkat utama hidup → hanya satu kali kirim', () => {
+  const gas = gasWithWa('woowa', TIGA);
+  jawab(gas, { 'dev-A': HIDUP });
+  assert.equal(notify(gas).ok, true);
+  assert.deepEqual(dipakai(gas), ['dev-A']);
+  assert.equal(gas.props.WA_PUTUS, undefined);
+});
+
+test('Cadangan: terputus/tidak ditemukan → pindah berurutan, berhenti setelah terkirim, status dicatat lalu dibersihkan', () => {
+  const gas = gasWithWa('woowa', TIGA);
+  jawab(gas, { 'dev-A': PUTUS, 'dev-B': { code: 500, body: '{"message":"device not found"}' }, 'dev-C': HIDUP });
+  assert.equal(notify(gas).ok, true);
+  assert.deepEqual(dipakai(gas), ['dev-A', 'dev-B', 'dev-C']);
+  assert.deepEqual(Array.from(gas.ctx.waPerangkat_(), p => !!p.putus), [true, true, false]);
+  const sejak = gas.props.WA_PUTUS;
+  notify(gas);
+  assert.equal(gas.props.WA_PUTUS, sejak); // waktu pertama terputus dipertahankan
+  jawab(gas, { 'dev-A': HIDUP });
+  notify(gas);
+  assert.deepEqual(Array.from(gas.ctx.waPerangkat_(), p => !!p.putus), [false, true, false]);
+  assert.doesNotMatch(JSON.stringify(gas.ctx.waPerangkat_()), /dev-/);
+});
+
+test('Cadangan: galat lain atau tidak terhubung ke gateway → tidak dicoba lagi (mencegah dobel)', () => {
+  const lain = [{ code: 504, body: 'error code: 504' }, { code: 200, body: '{"success":false,"message":"number not found"}' }, { code: 200, body: '' }];
+  lain.forEach(j => {
+    const gas = gasWithWa('woowa', TIGA);
+    jawab(gas, { 'dev-A': j });
+    assert.equal(notify(gas).ok, false);
+    assert.equal(gas.fetchCalls.length, 1);
+    assert.equal(gas.props.WA_PUTUS, undefined);
+  });
+  const gas = gasWithWa('woowa', TIGA);
+  gas.onFetch(() => { throw new Error('timeout'); });
+  assert.match(notify(gas).error, /tidak bisa dihubungi/);
+  assert.equal(gas.fetchCalls.length, 1);
+});
+
+test('Cadangan: semua terputus → satu pesan jelas; ID ganda tidak dicoba dua kali', () => {
+  const gas = gasWithWa('woowa', { ...TIGA, WA_DEVICE_ID_3: 'dev-A' });
+  gas.onFetch(() => PUTUS);
+  const r = notify(gas);
+  assert.match(r.error, /Semua perangkat WA \(2\) terputus.*Sambungkan ulang/);
+  assert.deepEqual(dipakai(gas), ['dev-A', 'dev-B']);
+});
+
+test('Cadangan: hanya WA_DEVICE_ID_2 terisi tetap jalan; provider lain tidak memakai cadangan', () => {
+  const gas = gasWithWa('woowa', { WA_DEVICE_ID_2: 'dev-B' });
+  jawab(gas, { 'dev-B': HIDUP });
+  assert.equal(notify(gas).ok, true);
+  const lain = gasWithWa('generic', TIGA);
+  lain.onFetch(() => PUTUS);
+  notify(lain);
+  assert.equal(lain.fetchCalls.length, 1);
+});
