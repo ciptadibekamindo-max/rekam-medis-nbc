@@ -73,9 +73,10 @@
 - Booking dengan terapis hanya boleh bila sesi 60 menitnya masuk jam kerja. Terapis tanpa jadwal tetap bisa dibooking sepanjang jam buka. Antrean tidak dibatasi. Booking lama yang jadi bentrok tidak dibatalkan, hanya ditampilkan.
 
 ### Laporan (tanpa sheet sendiri; hanya mode Google Sheets)
-- Hanya membaca data yang sudah ada, tanpa keuangan (aplikasi belum mencatat tarif/pembayaran). Bagian: Ringkasan, Kunjungan, Pasien, Tindakan, Kinerja Staf, Booking, Sterilisasi, Kehadiran Staf (menurut Jadwal Kerja, bukan absensi).
+- Hanya membaca data yang sudah ada, tanpa keuangan (aplikasi belum mencatat tarif/pembayaran). Bagian: Ringkasan, Rincian (satu baris per kunjungan beserta nama pasien), Kunjungan, Pasien, Tindakan, Kinerja Staf, Booking, Sterilisasi, Kehadiran Staf (menurut Jadwal Kerja, bukan absensi).
 - Satu kunjungan = satu baris `Kunjungan`, atau satu RM yang tidak punya antrean. RM tanpa tautan milik pasien yang hari itu ada di antrean tanpa RM dianggap kunjungan yang sama.
 - Staf dikenali dari nama yang tercatat saat itu. Data kosong ditulis "Tidak tercatat". Isi RM (keluhan, diagnosa) tidak pernah dikirim; nama pasien hanya untuk yang berhak `lihat_pasien`.
+- Filter opsional **Terapis** dan **Pasien** berlaku untuk semua bagian, periode pembanding, cetak, dan Excel. Kunjungan masuk filter terapis bila ia melakukan konsultasi atau tindakannya; tindakan yang dihitung hanya miliknya. Kehadiran Staf tidak tampil pada filter pasien. Filter pasien butuh hak `lihat_pasien`.
 - Cetak A4 dan Excel memakai tabel yang sama dengan layar. `unduh_laporan` hanya mengatur tombol Excel, karena datanya sama dengan yang tampil bagi `lihat_laporan`.
 
 ### Upah terapis freelance (Sheet: `TarifUpah`, `Upah`, `UpahRinci`; hanya mode Google Sheets)
@@ -118,7 +119,7 @@
 - `POST { action: "save_jadwal", token, data: { jam: { 0..6: [buka, tutup] | null }, ruangan } }` (hak `atur_klinik`).
 - `GET ?action=list_jadwal_kerja&tanggal=...&token=...` (hak `lihat_kerja`, mode Sheets) → jadwal kerja Senin–Ahad yang memuat tanggal itu: `{ mulai, hariIni, hari, mingguan, staf, bentrok }`.
 - `POST { action: "save_pola_kerja", token, user_id, mulai, hari: { 0..6: kode } }` dan `POST { action: "save_hari_kerja", token, user_id, tanggal, kode, catatan? }` (hak `atur_kerja`; `kode` kosong = kembali ke pola). `terdampak` = jumlah booking staf itu yang kini di luar jam kerja.
-- `GET ?action=laporan&mulai=...&akhir=...&token=...` (hak `lihat_laporan`, mode Sheets, maks 366 hari) → `{ mulai, akhir, lalu, dibuat, bagian: [{ id, judul, catatan, kartu? | tabel: [{ judul, kolom: [[nama, tipe]], baris, batang?, catatan? }] }] }`. `lalu` = periode pembanding (tanggal yang sama bulan/tahun lalu, atau sepanjang yang sama tepat sebelumnya).
+- `GET ?action=laporan&mulai=...&akhir=...&terapis=<nama|kosong>&pasien=<id|kosong>&token=...` (hak `lihat_laporan`, mode Sheets, maks 366 hari) → `{ mulai, akhir, lalu, dibuat, terapis: [nama], filter: { terapis, pasien }, bagian: [{ id, judul, catatan, kartu? | tabel: [{ judul, kolom: [[nama, tipe]], baris, batang?, catatan? }] }] }`. `lalu` = periode pembanding (tanggal yang sama bulan/tahun lalu, atau sepanjang yang sama tepat sebelumnya).
 - `GET ?action=upah&tanggal=...&token=...` (hak `upah`) → upah untuk satu hari bayar (default: tunggakan terakhir atau hari bayar berikutnya): `{ bayar, mulai, akhir, sebelum, sesudah, bisaBayar, lewat, belum, dibayar, belumSelesai, berubah, namaAsing, tarif, freelance }`.
 - `POST { action: "save_tarif", token, user_id, tarif: { jenis: nominal | "" } }` (hak `atur_tarif`).
 - `POST { action: "bayar_upah", token, user_id, bayar, jumlah, subtotal, penyesuaian, keterangan, cara }` (hak `upah`) → `jumlah` & `subtotal` yang berbeda dengan hitungan server → `CONFLICT`. `POST { action: "batal_upah", token, id, alasan }` (hak `upah`).

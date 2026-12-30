@@ -24,7 +24,7 @@ function setup() {
     if (!s.length) s.push(head);
     list.forEach(o => s.push(head.map(h => o[h] ?? '')));
   };
-  const lap = (mulai = T, akhir = mulai, token = own) => gas.get({ action: 'laporan', token, mulai, akhir });
+  const lap = (mulai = T, akhir = mulai, token = own, saring = {}) => gas.get({ action: 'laporan', token, mulai, akhir, ...saring });
   const bagian = (r, id) => r.data.bagian.find(b => b.id === id);
   const tabel = (r, id, judul) => bagian(r, id).tabel.find(t => t.judul.startsWith(judul));
   const kartu = r => Object.fromEntries(bagian(r, 'ringkasan').kartu.map(k => [k.label, [k.nilai, k.sebelumnya]]));
@@ -192,6 +192,78 @@ test('kehadiran staf mengikuti pola, perubahan, dan libur klinik', () => {
   assert.equal(t.baris[0][10], 7);
 });
 
+// Tiga pasien; Ani & Budi berbagi kunjungan pertama
+function isiFilter(isi) {
+  isi('Pasien', 'PATIENT_HEADERS', [{ id: 'p1', no_rm: '000001', nama: 'Siti' }, { id: 'p2', no_rm: '000002', nama: 'Ali' }]);
+  isi('Kunjungan', 'VISIT_HEADERS', [
+    visit('v1', 'p1', T, { no_rm: '000001', nama_pasien: 'Siti', record_id: 'r1', status: 'selesai', wajib_steril: 'ya', oleh_selesai: 'Budi' }),
+    visit('v2', 'p2', T, { no_rm: '000002', nama_pasien: 'Ali', oleh_registrasi: 'Budi' })
+  ]);
+  isi('RekamMedis', 'RECORD_HEADERS', [
+    rm('r1', 'p1', T, { no_rm: '000001', nama_pasien: 'Siti', layanan: 'Bekam Basah, Gurah', terapis_tindakan_1: 'Budi', terapis_tindakan_2: 'Ani' }),
+    rm('r0', 'p1', '2026-03-01', { no_rm: '000001', nama_pasien: 'Siti', layanan: 'Gurah', terapis_tindakan_1: 'Ani' }),
+    rm('r3', '', T, { no_rm: '1', nama_pasien: 'Siti', terapis: 'Mantan', layanan: 'Gurah', terapis_tindakan_1: 'Mantan' }) // data lama tanpa patient_id
+  ]);
+  isi('Booking', 'BOOKING_HEADERS', [
+    { id: 'b1', tanggal: T, jam: '09:00', status: 'Datang', terapis: 'Budi', patient_id: 'p1' }, { id: 'b2', tanggal: T, jam: '10:00', status: 'Batal', terapis: 'Ani', patient_id: 'p2' }
+  ]);
+  isi('Sterilisasi', 'STERIL_HEADERS', [{ id: 's1', tanggal: T, visit_id: 'v1', tindakan: 'Gurah', terapis: 'Ani', alat: 'Tidak memakai alat', petugas: 'Budi' }]);
+}
+
+test('rincian: nama pasien per kunjungan, terbaru di atas; disembunyikan tanpa hak lihat pasien', () => {
+  const { gas, own, isi, lap, tabel } = setup();
+  isiFilter(isi);
+  const t = tabel(lap('2026-03-01', T), 'rincian', 'Daftar');
+  assert.deepEqual(t.kolom.map(k => k[0]), ['Tanggal', 'No RM', 'Pasien', 'Konsultasi', 'Tindakan', 'Antrean']);
+  assert.equal(t.baris.length, 4);
+  assert.deepEqual(t.baris.find(b => b[5] === 'Selesai'), [T, '000001', 'Siti', 'Ani', 'Bekam Basah (Budi), Gurah (Ani)', 'Selesai']);
+  assert.deepEqual(t.baris.find(b => b[5] === 'Registrasi'), [T, '000002', 'Ali', '', '', 'Registrasi']);
+  assert.deepEqual(t.baris[3], ['2026-03-01', '000001', 'Siti', 'Ani', 'Gurah (Ani)', 'Tanpa antrean']);
+  gas.post({ action: 'update_level', token: own, id: 'terapis', data: { hak: ['lihat_laporan'] } });
+  const ani = login(gas, 'ani', '111111').data.token;
+  const lain = lap('2026-03-01', T, ani);
+  assert.ok(!JSON.stringify(lain).includes('Siti'));
+  assert.deepEqual(tabel(lain, 'rincian', 'Daftar').kolom.map(k => k[0]), ['Tanggal', 'No RM', 'Konsultasi', 'Tindakan', 'Antrean']);
+  assert.equal(lap(T, T, ani, { pasien: 'p1' }).code, 'FORBIDDEN');
+});
+
+test('filter terapis: hanya kunjungan yang ia tangani dan tindakannya sendiri, di semua bagian', () => {
+  const { isi, lap, tabel, kartu } = setup();
+  isiFilter(isi);
+  const r = lap(T, T, undefined, { terapis: 'Budi' });
+  assert.deepEqual(r.data.filter, { terapis: 'Budi', pasien: '' });
+  assert.deepEqual(r.data.terapis, ['Ani', 'Budi', 'Mantan']);
+  const k = kartu(r);
+  assert.deepEqual([k.Kunjungan, k.Tindakan, k['Kunjungan pertama'], k['Kehadiran booking'][0]], [[1, 0], [1, 0], [0, 0], 100]);
+  assert.equal(k['Pasien baru didaftarkan'], undefined);
+  assert.deepEqual(tabel(r, 'tindakan', 'Tindakan').baris, [['Bekam Basah', 1, 100]]);
+  assert.deepEqual(tabel(r, 'staf', 'Pekerjaan').baris, [['Budi', '-', 1, 0, 1, 1, 1]]); // registrasi pasien lain tetap terhitung
+  assert.deepEqual(tabel(r, 'staf', 'Tindakan per').baris, [['Budi', 1, 1]]);
+  assert.deepEqual(tabel(r, 'staf', 'Tindakan per').kolom.map(x => x[0]), ['Nama', 'Bekam Basah', 'Jumlah']);
+  assert.deepEqual(tabel(r, 'booking', 'Booking per terapis').baris.map(x => x[0]), ['Budi']);
+  assert.deepEqual(tabel(r, 'steril', 'Kelengkapan').baris, [['Sudah diisi', 0, 0], ['Belum diisi', 1, 100]]);
+  assert.deepEqual(tabel(r, 'steril', 'Keterangan').baris, []);
+  assert.deepEqual(tabel(r, 'hadir', 'Jadwal').baris.map(x => x[0]), ['Budi']);
+  assert.deepEqual(kartu(lap(T, T, undefined, { terapis: 'Ani' })).Kunjungan, [1, 1]);
+});
+
+test('filter pasien: termasuk data lama tanpa patient_id; bisa digabung dengan terapis; pasien salah ditolak', () => {
+  const { isi, lap, tabel, kartu, bagian } = setup();
+  isiFilter(isi);
+  const r = lap(T, T, undefined, { pasien: 'p1' });
+  assert.equal(r.data.filter.pasien, 'Siti (000001)');
+  assert.deepEqual(kartu(r).Kunjungan, [2, 1]);
+  assert.deepEqual(tabel(r, 'rincian', 'Daftar').baris.map(b => b[2]), ['Siti', 'Siti']);
+  assert.deepEqual(tabel(r, 'booking', 'Booking per status').baris, [['Datang', 1, 100]]);
+  assert.deepEqual(tabel(r, 'steril', 'Petugas').baris, [['Budi', '-', 1]]);
+  assert.deepEqual(tabel(r, 'staf', 'Pekerjaan').baris.map(x => x[0]).sort(), ['Ani', 'Budi', 'Depan', 'Mantan']);
+  assert.equal(bagian(r, 'hadir'), undefined);
+  const dua = lap(T, T, undefined, { pasien: 'p1', terapis: 'Mantan' });
+  assert.deepEqual(kartu(dua).Kunjungan, [1, 0]);
+  assert.deepEqual(kartu(lap(T, T, undefined, { pasien: 'p2', terapis: 'Ani' })).Kunjungan, [0, 0]);
+  assert.match(lap(T, T, undefined, { pasien: 'x' }).error, /tidak ditemukan/);
+});
+
 test('ribuan baris tetap selesai cepat', () => {
   const { isi, lap, kartu } = setup();
   const list = Array.from({ length: 6000 }, (_, i) => rm(`r${i}`, String(i % 3000), `2026-0${1 + i % 6}-1${i % 10}`, { layanan: 'Gurah' }));
@@ -237,4 +309,16 @@ test('app.js: tabel di layar, cetak, dan Excel; teks dari data di-escape; angka 
   assert.deepEqual(plain(app.laporanTables(ring, lap))[0].baris, [['Kehadiran (%)', 75, null]]);
   assert.equal(app.laporanBanding({ nilai: 10, sebelumnya: 8, satuan: '' }), 'sebelumnya 8 (+25%)');
   assert.equal(app.laporanBanding({ nilai: 10, sebelumnya: 0, satuan: '' }), 'sebelumnya 0');
+});
+
+test('app.js: filter ikut tercetak dan masuk Excel; tabel panjang dipotong hanya di layar', () => {
+  const app = loadApp();
+  const b = { id: 'rincian', judul: 'Rincian', catatan: [], tabel: [{ judul: 'X', kolom: [['No RM', 'teks']], baris: Array.from({ length: 501 }, (_, i) => [`rm-${i}-`]) }] };
+  const lap = { mulai: T, akhir: T, lalu: { mulai: T, akhir: T }, filter: { terapis: '<b>Ani', pasien: 'Siti (000001)' }, bagian: [b] };
+  const cetak = app.laporanPrintHtml(lap, [b]);
+  assert.match(cetak, /Terapis: &lt;b&gt;Ani • Pasien: Siti \(000001\)/);
+  assert.ok(cetak.includes('rm-500-'));
+  assert.match(plain(app.laporanSheetRows(b, lap))[1][0], /Terapis: <b>Ani • Pasien: Siti/);
+  const layar = app.renderLaporanBagian(b);
+  assert.ok(layar.includes('rm-499-') && !layar.includes('rm-500-') && layar.includes('1 baris lainnya'));
 });
