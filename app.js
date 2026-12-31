@@ -4565,7 +4565,7 @@ async function handleRecordSubmit(e) {
   if (active && active.dataset.sessionIndex !== undefined && !commitSessionDate(active)) return;
   const kategori = selectedKategori();
   const sesi = kategori === 'pengobatan' ? state.sessionDates : [];
-  if (can('rm_awal') && kategori === 'pengobatan' && (sesi.length < 7 || sesi.length > 21)) {
+  if (can('rm_awal') && kategori === 'pengobatan' && (sesi.length < 3 || sesi.length > 21)) {
     showToast('Lengkapi jumlah sesi, tanggal mulai, dan hari terapi.', 'warning');
     $('rec-program').scrollIntoView({ behavior: 'smooth', block: 'center' });
     return;

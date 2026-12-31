@@ -3266,7 +3266,7 @@ function programError_(d) {
   if (d.kategori_pasien === undefined || ['', 'perawatan'].indexOf(d.kategori_pasien) >= 0) return '';
   if (d.kategori_pasien !== 'pengobatan') return 'Kategori pasien tidak dikenali.';
   const n = Number(d.jumlah_sesi);
-  if (!Number.isInteger(n) || n < 7 || n > 21) return 'Jumlah sesi pengobatan harus 7 sampai 21.';
+  if (!Number.isInteger(n) || n < 3 || n > 21) return 'Jumlah sesi pengobatan harus 3 sampai 21.';
   const dates = sessionDates_(d.jadwal_sesi);
   if (dates.length !== n || !dates.every(isIsoDate_) || new Set(dates).size !== n) {
     return 'Jadwal sesi tidak lengkap, ganda, atau tanggalnya tidak valid.';

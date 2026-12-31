@@ -29,9 +29,16 @@ test('create_record menyimpan kategori & jadwal di kolom baru sebelah kanan', ()
   assert.equal(row.jadwal_sesi, DATES.join(','));
 });
 
+test('create_record menerima 3 sesi, jumlah paling sedikit', () => {
+  const gas = loadGas({});
+  const res = create(gas, { ...PROGRAM, jumlah_sesi: '3', jadwal_sesi: DATES.slice(0, 3).join(',') });
+  assert.equal(res.ok, true, res.error);
+  assert.strictEqual(rows(gas)[0].jumlah_sesi, 3);
+});
+
 const bad = [
-  ['6 sesi', { ...PROGRAM, jumlah_sesi: 6, jadwal_sesi: DATES.slice(0, 6).join(',') }, /7.*21/],
-  ['22 sesi', { ...PROGRAM, jumlah_sesi: 22 }, /7.*21/],
+  ['2 sesi', { ...PROGRAM, jumlah_sesi: 2, jadwal_sesi: DATES.slice(0, 2).join(',') }, /3.*21/],
+  ['22 sesi', { ...PROGRAM, jumlah_sesi: 22 }, /3.*21/],
   ['jumlah tidak sama dengan jadwal', { ...PROGRAM, jumlah_sesi: 8 }, /jadwal/i],
   ['tanggal ganda', { ...PROGRAM, jadwal_sesi: [...DATES.slice(0, 6), DATES[0]].join(',') }, /jadwal/i],
   ['tanggal mustahil', { ...PROGRAM, jadwal_sesi: [...DATES.slice(0, 6), '2027-02-31'].join(',') }, /jadwal/i],
