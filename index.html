@@ -655,6 +655,28 @@
           </div>
         </form>
       </div>
+      <div id="crm-otomatis" class="hidden">
+        <form id="form-otomatis" class="bg-white rounded-xl border border-slate-200 p-4 grid grid-cols-1 lg:grid-cols-2 gap-5">
+          <div class="space-y-3 min-w-0">
+            <label class="flex items-center gap-2 text-sm font-bold text-slate-900"><input id="otomatis-aktif" type="checkbox" class="w-4 h-4 accent-green-700"> Nyalakan pesan otomatis</label>
+            <div id="otomatis-mode"></div>
+            <div class="flex items-center justify-between gap-3">
+              <label for="otomatis-jam" class="text-sm text-slate-800">Pengingat untuk besok mulai dikirim pukul</label>
+              <select id="otomatis-jam" class="shrink-0 rounded-lg border border-slate-300 px-3 py-1.5 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-nbc-green"><option value="8">08.00</option><option value="9">09.00</option><option value="10">10.00</option><option value="11">11.00</option><option value="12">12.00</option><option value="13">13.00</option><option value="14">14.00</option><option value="15">15.00</option><option value="16">16.00</option><option value="17">17.00</option><option value="18">18.00</option><option value="19">19.00</option></select>
+            </div>
+            <div class="flex justify-end"><button id="btn-otomatis-save" type="submit" class="px-5 py-2 rounded-lg bg-nbc-green hover:bg-nbc-dark disabled:opacity-60 text-white text-xs font-bold">Simpan pengaturan</button></div>
+          </div>
+          <div class="space-y-3 min-w-0">
+            <div id="otomatis-status" class="rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs space-y-1"></div>
+            <ul class="text-xs text-slate-600 list-disc pl-5 space-y-1">
+              <li><b>Otomatis</b>: dikirim sendiri. <b>Manual</b>: petugas menekan Kirim WA. <b>Mati</b>: tidak bisa dikirim.</li>
+              <li>Pesan dikirim dalam beberapa menit, satu per satu dengan jeda, hanya pukul 07.00 sampai 21.00.</li>
+              <li>Bila booking diubah lagi sebelum pesannya dikirim, pesan yang tidak cocok dilewati.</li>
+              <li>Pasien yang hari ini sudah menerima pesan tentang booking itu tidak diingatkan lagi pada hari yang sama.</li>
+            </ul>
+          </div>
+        </form>
+      </div>
     </section>
 
     <section id="tab-pengguna" class="tab-panel hidden space-y-4">
@@ -1152,6 +1174,6 @@
   <!-- Toast -->
   <div id="toast" class="fixed top-16 right-4 z-50 hidden max-w-sm rounded-xl px-4 py-3 text-xs sm:text-sm font-semibold shadow-lg text-white no-print"></div>
 
-  <script src="./app.js?v=b08b6072"></script>
+  <script src="./app.js?v=0002b051"></script>
 </body>
 </html>

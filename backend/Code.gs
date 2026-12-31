@@ -109,7 +109,7 @@ const ACTION_HAK = {
   save_booking: 'booking', set_booking_status: 'booking', save_jadwal: 'atur_klinik',
   save_pola_kerja: 'atur_kerja', save_hari_kerja: 'atur_kerja',
   save_tarif: 'atur_tarif', bayar_upah: 'upah', batal_upah: 'upah',
-  kirim_pesan: 'kirim_wa', tandai_pesan: 'lihat_crm', save_template: 'atur_pesan',
+  kirim_pesan: 'kirim_wa', tandai_pesan: 'lihat_crm', save_template: 'atur_pesan', save_pesan_otomatis: 'atur_pesan',
   create_record: 'rm_awal', delete_record: 'hapus_rm', notify_wa: 'kirim_wa'
 };
 // Kolom RM per bagian; kolom lain termasuk data awal
@@ -123,7 +123,7 @@ const GET_HAK = {
   list_patients: 'lihat_pasien', list_records: 'lihat_rm', list_visits: 'lihat_antrean',
   list_bookings: 'lihat_booking', list_jadwal_kerja: 'lihat_kerja',
   laporan: 'lihat_laporan', upah: 'upah',
-  crm: 'lihat_crm', riwayat_pesan: 'lihat_crm', pesan: 'kirim_wa', template_pesan: 'atur_pesan'
+  crm: 'lihat_crm', riwayat_pesan: 'lihat_crm', pesan: 'kirim_wa', template_pesan: 'atur_pesan', pesan_otomatis: 'atur_pesan'
 };
 const SESSION_DAYS = 7;
 
@@ -181,7 +181,9 @@ const UPAH_MAKS = 10000000;
 // Pesan WhatsApp ke pasien (CRM). Satu baris per percobaan kirim atau tanda "sudah dihubungi".
 // kunci = jenis|rujukan (id booking, atau patient_id@tanggal untuk jadwal sesi/kontrol)
 const PESAN_HEADERS = ['id', 'created_at', 'patient_id', 'no_rm', 'nama_pasien', 'no_wa', 'jenis', 'kunci',
-  'status', 'teks', 'galat', 'cara', 'oleh'];
+  'status', 'teks', 'galat', 'cara', 'oleh',
+  // Jam pesan otomatis benar-benar dikirim (created_at = jam masuk daftar tunggu)
+  'jam_kirim'];
 // id = jenis pesan; hanya berisi template yang sudah diubah dari bawaan
 const TEMPLATE_HEADERS = ['id', 'created_at', 'teks', 'diubah_oleh', 'jam_diubah'];
 const PESAN_MAKS = 1500;
@@ -206,6 +208,15 @@ const PESAN_JENIS = {
   tidak_datang: { judul: 'Tidak datang', kata: KATA_BOOKING,
     teks: `${PESAN_SALAM}Kami menunggu kehadirannya pada jadwal terapi:\n${PESAN_JADWAL}Semoga dalam keadaan baik. Bila ingin dijadwalkan ulang, balas pesan ini dengan hari dan jam yang diinginkan.\n\n${PESAN_PENUTUP}` }
 };
+// Pesan otomatis. Bawaan mati sampai dinyalakan di menu CRM (Script Property PESAN_OTOMATIS, bukan rahasia).
+const PESAN_CARA = ['otomatis', 'manual', 'mati'];
+const PESAN_OTOMATIS_BAWAAN = {
+  aktif: false, jam: 16,
+  mode: { terjadwal: 'otomatis', pindah: 'otomatis', konfirmasi: 'manual', pengingat: 'otomatis', sesi: 'otomatis', batal: 'otomatis', tidak_datang: 'manual' }
+};
+const PESAN_JAM_KIRIM = ['07:00', '21:00']; // di luar jam ini pesan otomatis menunggu
+const PESAN_KEDALUWARSA_MS = 24 * 60 * 60 * 1000;
+const PESAN_MACET_MS = 10 * 60 * 1000;
 const SLOT_MENIT = 60;
 // Bawaan bila Administrator belum mengubah lewat menu Jadwal (0 = Ahad … 6 = Sabtu)
 const JADWAL_BAWAAN = {
@@ -1558,7 +1569,7 @@ function handleSaveBooking_(body, user) {
   if (old) {
     changeBooking_(old, { status: 'Ubah Jadwal', pindah_ke: row.id }, user, `Ubah Jadwal ke ${row.tanggal} ${jamText_(row.jam)}`);
   }
-  return jsonResponse_({ ok: true, data: row });
+  return jsonResponse_({ ok: true, data: row, waOtomatis: antrePesan_(row, old ? 'pindah' : 'terjadwal', user) });
 }
 
 function handleSetBookingStatus_(body, user) {
@@ -1600,7 +1611,10 @@ function handleSetBookingStatus_(body, user) {
     if (err) return jsonResponse_({ ok: false, error: err });
     fields.visit_id = '';
   }
-  return jsonResponse_({ ok: true, data: changeBooking_(b, fields, user, to === 'Terjadwal' ? 'dikembalikan ke Terjadwal' : to) });
+  const dariBatal = b.status === 'Batal' && to === 'Terjadwal';
+  changeBooking_(b, fields, user, to === 'Terjadwal' ? 'dikembalikan ke Terjadwal' : to);
+  const jenis = dariBatal ? jenisBooking_(b)[0] : { Terkonfirmasi: 'konfirmasi', Batal: 'batal', 'Tidak datang': 'tidak_datang' }[to];
+  return jsonResponse_({ ok: true, data: b, waOtomatis: antrePesan_(b, jenis, user, dariBatal) });
 }
 
 // Tandai / batalkan libur. terapis kosong = klinik (hak atur_klinik).
@@ -1956,7 +1970,7 @@ function rujukanPesan_(p) {
     if (!jenis.length) return { error: `Tidak ada pesan untuk booking berstatus ${b.status} ini.` };
     const pasien = orang(b.patient_id, b);
     const lama = b.pindah_dari && semua.find(x => String(x.id) === String(b.pindah_dari));
-    return { pasien: pasien, jenis: jenis, ref: String(b.id), data: Object.assign(isi(pasien, b.tanggal), {
+    return { pasien: pasien, jenis: jenis, ref: String(b.id), tanggal: b.tanggal, jam: b.jam, data: Object.assign(isi(pasien, b.tanggal), {
       jam: jamText_(b.jam), terapis: b.terapis, jadwal_lama: lama ? `${hariTanggal_(lama.tanggal)} pukul ${jamText_(lama.jam)}` : ''
     }) };
   }
@@ -1967,8 +1981,13 @@ function rujukanPesan_(p) {
   return { pasien: pasien, jenis: ['sesi'], ref: `${sesi.patient_id}@${tanggal}`, data: Object.assign(isi(pasien, tanggal), { sesi: sesi.alasan }) };
 }
 
+// Jam pesan dikirim (atau dicatat, untuk pesan manual)
+function waktuPesan_(m) {
+  return String(m.jam_kirim || m.created_at);
+}
+
 function ringkasPesan_(m) {
-  return m ? { status: String(m.status), jam: String(m.created_at), oleh: String(m.oleh || ''), galat: String(m.galat || '') } : null;
+  return m ? { status: String(m.status), jam: waktuPesan_(m), oleh: m.cara === 'Otomatis' ? 'pengirim otomatis' : String(m.oleh || ''), galat: String(m.galat || '') } : null;
 }
 
 // Pratinjau semua jenis pesan yang cocok, untuk diperiksa petugas sebelum dikirim
@@ -1977,9 +1996,12 @@ function handlePesan_(p, user) {
   const r = rujukanPesan_(p);
   if (r.error) return jsonResponse_({ ok: false, error: r.error });
   const log = listPesan_();
+  const mode = pesanAtur_().mode;
+  const boleh = r.jenis.filter(j => mode[j] !== 'mati');
+  if (!boleh.length) return jsonResponse_({ ok: false, error: `Pesan "${PESAN_JENIS[r.jenis[0]].judul}" dimatikan di pengaturan CRM.` });
   return jsonResponse_({ ok: true, data: {
     nama: r.pasien.nama, no_rm: r.pasien.no_rm, no_wa: r.pasien.no_wa,
-    pilihan: r.jenis.map(j => ({
+    pilihan: boleh.map(j => ({
       jenis: j, judul: PESAN_JENIS[j].judul, teks: isiTemplate_(templatePesan_(j), r.data),
       terkirim: ringkasPesan_(log.filter(m => m.kunci === `${j}|${r.ref}` && m.status === 'Terkirim').pop())
     }))
@@ -2014,6 +2036,7 @@ function handleKirimPesan_(body, user) {
   if (r.jenis.indexOf(body.jenis) < 0) {
     return jsonResponse_({ ok: false, code: 'CONFLICT', error: 'Status booking sudah berubah, pesan ini tidak cocok lagi. Buka ulang pesannya.' });
   }
+  if (pesanAtur_().mode[body.jenis] === 'mati') return jsonResponse_({ ok: false, error: 'Pesan ini dimatikan di pengaturan CRM.' });
   const teks = String(body.teks || '').replace(/\r\n?/g, '\n').trim();
   if (!teks || teks.length > PESAN_MAKS) return jsonResponse_({ ok: false, error: `Isi pesan wajib diisi, maksimal ${PESAN_MAKS} karakter.` });
   if (teks.indexOf(r.pasien.nama) < 0 || teks.indexOf(r.pasien.no_rm) < 0) {
@@ -2021,9 +2044,13 @@ function handleKirimPesan_(body, user) {
   }
   if (!r.pasien.no_wa) return jsonResponse_({ ok: false, error: 'Nomor WhatsApp pasien belum diisi.' });
   const kunci = `${body.jenis}|${r.ref}`;
-  const sudah = listPesan_().filter(m => m.kunci === kunci && m.status === 'Terkirim').pop();
+  const log = listPesan_().filter(m => m.kunci === kunci);
+  if (log.some(m => m.status === 'Mengirim' && !pesanMacet_(m))) {
+    return jsonResponse_({ ok: false, error: 'Pesan ini sedang dikirim otomatis. Cek Riwayat Pesan sebentar lagi.' });
+  }
+  const sudah = log.filter(m => m.status === 'Terkirim').pop();
   if (sudah && !body.ulang) {
-    return jsonResponse_({ ok: false, code: 'SUDAH', data: ringkasPesan_(sudah), error: `Pesan ini sudah dikirim oleh ${sudah.oleh}.` });
+    return jsonResponse_({ ok: false, code: 'SUDAH', data: ringkasPesan_(sudah), error: `Pesan ini sudah dikirim oleh ${ringkasPesan_(sudah).oleh}.` });
   }
   const wa = sendWhatsApp_(r.pasien.no_wa, teks);
   if (wa.skipped) return jsonResponse_({ ok: false, error: 'Pengiriman WhatsApp belum diatur di Script Properties.' });
@@ -2063,7 +2090,10 @@ function handleCrm_() {
   const byId = new Map(bookings.map(b => [String(b.id), b]));
   const pasien = new Map(sheetToObjects_('Pasien', PATIENT_HEADERS).map(x => [String(x.id), x]));
   const terakhir = new Map();
-  const log = listPesan_();
+  const atur = pesanAtur_();
+  const semuaPesan = listPesan_();
+  const antre = new Set(semuaPesan.filter(m => atur.aktif && ['Menunggu', 'Mengirim'].indexOf(m.status) >= 0).map(m => m.kunci));
+  const log = semuaPesan.filter(m => ['Terkirim', 'Gagal', 'Ditandai'].indexOf(m.status) >= 0);
   log.forEach(m => terakhir.set(m.kunci, m));
   // Pesan yang pernah terkirim/ditandai tetap dianggap sudah walau percobaan ulangnya gagal
   const sudah = new Map(log.filter(m => m.status !== 'Gagal').map(m => [m.kunci, m]));
@@ -2072,6 +2102,7 @@ function handleCrm_() {
     const kunci = `${jenis}|${ref}`;
     return Object.assign({
       jenis: jenis, judul: PESAN_JENIS[jenis].judul, nama: String(p.nama || x.nama_pasien || ''), no_rm: normRm_(p.no_rm), no_wa: normalizePhone_(p.no_wa), info: info,
+      antre: antre.has(kunci), mati: atur.mode[jenis] === 'mati',
       sudah: ringkasPesan_(sudah.get(kunci)), gagal: terakhir.has(kunci) && terakhir.get(kunci).status === 'Gagal' ? ringkasPesan_(terakhir.get(kunci)) : null
     }, x.id ? { booking_id: String(x.id) } : { patient_id: String(x.patient_id), tanggal: besok });
   };
@@ -2094,16 +2125,18 @@ function handleCrm_() {
     return b && jenisBooking_(b).indexOf(m.jenis) >= 0 ? item(m.jenis, b.id, b, `${PESAN_JENIS[m.jenis].judul} • ${waktu(b)}`) : null;
   }).filter(Boolean);
   kelompok.push({ id: 'gagal', judul: 'Pesan lain yang gagal terkirim', item: gagal });
-  return jsonResponse_({ ok: true, data: { hariIni: today, dibuat: new Date().toISOString(), kelompok: kelompok, perangkat: waPerangkat_() } });
+  return jsonResponse_({ ok: true, data: { hariIni: today, dibuat: new Date().toISOString(), kelompok: kelompok, perangkat: waPerangkat_(),
+    otomatis: { aktif: atur.aktif, jalan: getProp_('PESAN_DENYUT'), menunggu: antre.size } } });
 }
 
 const RIWAYAT_PESAN_MAKS = 100;
 
 function handleRiwayatPesan_(p) {
   const q = String(p.q || '').trim().toLowerCase();
-  const cocok = listPesan_().filter(m => !q || String(m.nama_pasien).toLowerCase().includes(q) || normRm_(m.no_rm).toLowerCase().includes(q)).reverse();
+  const cocok = listPesan_().filter(m => !q || String(m.nama_pasien).toLowerCase().includes(q) || normRm_(m.no_rm).toLowerCase().includes(q))
+    .sort((a, b) => waktuPesan_(b).localeCompare(waktuPesan_(a)));
   return jsonResponse_({ ok: true, jumlah: cocok.length, data: cocok.slice(0, RIWAYAT_PESAN_MAKS).map(m => ({
-    jam: String(m.created_at), nama: String(m.nama_pasien), no_rm: normRm_(m.no_rm), no_wa: String(m.no_wa),
+    jam: waktuPesan_(m), nama: String(m.nama_pasien), no_rm: normRm_(m.no_rm), no_wa: String(m.no_wa),
     judul: m.jenis === 'resume' ? 'Resume terapi' : (PESAN_JENIS[m.jenis] || { judul: String(m.jenis) }).judul,
     status: String(m.status), teks: String(m.teks || ''), galat: String(m.galat || ''), cara: String(m.cara || ''), oleh: String(m.oleh || '')
   })) });
@@ -2139,6 +2172,205 @@ function handleSaveTemplate_(body, user) {
   const isi = { teks: teks, diubah_oleh: user.nama, jam_diubah: now };
   if (ada) updateSheetRowById_('TemplatePesan', TEMPLATE_HEADERS, j, isi);
   else appendObjectsToSheet_('TemplatePesan', TEMPLATE_HEADERS, [Object.assign({ id: j, created_at: now }, isi)], ['teks']);
+  return jsonResponse_({ ok: true });
+}
+
+// ---- Pesan otomatis ----
+// Aksi petugas hanya memasukkan pesan ke daftar tunggu (baris Pesan berstatus Menunggu). Yang mengirim adalah
+// jalankanPesanOtomatis lewat pemicu waktu tiap 5 menit, setelah memeriksa ulang bahwa pesannya masih cocok.
+// Jadi petugas tidak menunggu WooWa, dan salah tekan yang segera dibetulkan tidak sampai ke pasien.
+function pesanAtur_() {
+  let a = {};
+  try { a = JSON.parse(getProp_('PESAN_OTOMATIS') || '{}') || {}; } catch (e) { a = {}; }
+  return Object.assign({}, PESAN_OTOMATIS_BAWAAN, a, { mode: Object.assign({}, PESAN_OTOMATIS_BAWAAN.mode, a.mode) });
+}
+
+function jamWib_() {
+  return Utilities.formatDate(new Date(), 'Asia/Jakarta', 'HH:mm');
+}
+
+// Terhenti saat mengirim (mis. Apps Script berhenti di tengah): tidak pasti terkirim atau tidak
+function pesanMacet_(m) {
+  return m.status === 'Mengirim' && !(Date.now() - Date.parse(m.jam_kirim) < PESAN_MACET_MS);
+}
+
+function barisAntre_(pasien, jenis, ref, oleh) {
+  return {
+    id: Utilities.getUuid(), created_at: new Date().toISOString(), patient_id: pasien.id, no_rm: normRm_(pasien.no_rm),
+    nama_pasien: String(pasien.nama || ''), no_wa: normalizePhone_(pasien.no_wa), jenis: jenis, kunci: `${jenis}|${ref}`,
+    status: 'Menunggu', teks: '', galat: '', cara: 'Otomatis', oleh: oleh, jam_kirim: ''
+  };
+}
+
+function tambahAntre_(rows) {
+  appendObjectsToSheet_('Pesan', PESAN_HEADERS, rows, ['no_rm', 'nama_pasien', 'no_wa', 'teks', 'galat']);
+}
+
+function ubahPesan_(m, fields) {
+  updateSheetRowById_('Pesan', PESAN_HEADERS, m.id, fields);
+  return Object.assign(m, fields);
+}
+
+// Dipanggil setelah booking tersimpan. true = pesan masuk daftar tunggu. Gangguan di sini tidak boleh
+// membuat booking tampak gagal disimpan.
+function antrePesan_(b, jenis, user, dariBatal) {
+  try {
+    const atur = pesanAtur_();
+    if (!jenis || !atur.aktif || atur.mode[jenis] !== 'otomatis') return false;
+    if (jenis === 'tidak_datang' ? b.tanggal < addDays_(todayWib_(), -1) : slotPassed_(b.tanggal, b.jam)) return false;
+    const pasien = sheetToObjects_('Pasien', PATIENT_HEADERS).find(p => String(p.id) === String(b.patient_id));
+    if (!pasien || !normalizePhone_(pasien.no_wa)) return false;
+    const log = listPesan_().filter(m => String(m.kunci).split('|')[1] === String(b.id));
+    // Dibatalkan sebelum pasien sempat diberi tahu: tidak perlu pesan apa pun
+    const belumTahu = jenis === 'batal' ? log.find(m => m.status === 'Menunggu' && m.jenis === 'terjadwal') : null;
+    if (belumTahu) {
+      ubahPesan_(belumTahu, { status: 'Dilewati', galat: 'Booking dibatalkan sebelum pesan dikirim.' });
+      return false;
+    }
+    if (log.some(m => m.status === 'Menunggu' && m.jenis === jenis)) return true;
+    const terakhir = log.filter(m => m.status === 'Terkirim' && m.jenis !== 'pengingat')
+      .sort((x, y) => waktuPesan_(x).localeCompare(waktuPesan_(y))).pop();
+    if (terakhir && terakhir.jenis === jenis) return false;
+    // Batal yang dikembalikan: hanya perlu pesan bila pasien sudah menerima kabar batal
+    if (dariBatal && !(terakhir && terakhir.jenis === 'batal')) return false;
+    tambahAntre_([barisAntre_(pasien, jenis, b.id, user.nama)]);
+    return true;
+  } catch (err) {
+    console.error(`Pesan otomatis gagal disiapkan: ${err.message}`);
+    return false;
+  }
+}
+
+// Sekali sehari mulai jam pengingat: booking dan jadwal sesi/kontrol besok
+function antrePengingat_(atur) {
+  const today = todayWib_();
+  if (!atur.aktif || Number(jamWib_().slice(0, 2)) < atur.jam || getProp_('PESAN_PENGINGAT') === today) return;
+  const besok = addDays_(today, 1);
+  if (bukaKlinik_({ libur: listLibur_(), cfg: jadwalKlinik_() }, besok)) {
+    const pasien = new Map(sheetToObjects_('Pasien', PATIENT_HEADERS).map(p => [String(p.id), p]));
+    const bookings = listBookingsRaw_();
+    const log = listPesan_();
+    const sudah = new Set(log.filter(m => ['Menunggu', 'Mengirim', 'Terkirim', 'Ditandai'].indexOf(m.status) >= 0).map(m => m.kunci));
+    // Pasien yang hari ini sudah (atau segera) menerima pesan tentang booking itu tidak diingatkan lagi
+    const hariIni = new Set(log.filter(m => m.status === 'Menunggu' || (['Mengirim', 'Terkirim'].indexOf(m.status) >= 0 && wibText_(waktuPesan_(m)).slice(0, 10) === today))
+      .map(m => String(m.kunci).split('|')[1]));
+    const rows = [];
+    const tambah = (jenis, id, ref) => {
+      const p = pasien.get(String(id));
+      if (atur.mode[jenis] === 'otomatis' && p && normalizePhone_(p.no_wa) && !sudah.has(`${jenis}|${ref}`)) rows.push(barisAntre_(p, jenis, ref, 'Sistem'));
+    };
+    bookings.filter(b => b.tanggal === besok && BOOKING_MENUNGGU.indexOf(b.status) >= 0 && !hariIni.has(String(b.id)) &&
+      !(b.status === 'Terkonfirmasi' && wibText_(b.jam_diubah).slice(0, 10) === today)).forEach(b => tambah('pengingat', b.patient_id, b.id));
+    if (atur.mode.sesi === 'otomatis') withoutTime_(besok, bookings).forEach(x => tambah('sesi', x.patient_id, `${x.patient_id}@${besok}`));
+    tambahAntre_(rows);
+  }
+  scriptProps_().setProperty('PESAN_PENGINGAT', today);
+}
+
+// Periksa ulang satu pesan tunggu. Mengembalikan { alasan } bila tidak perlu dikirim lagi, atau { rujukan }.
+function periksaPesan_(m, semua, atur) {
+  if (!atur.aktif) return { alasan: 'Pesan otomatis dimatikan.' };
+  if (atur.mode[m.jenis] !== 'otomatis') return { alasan: 'Jenis pesan ini tidak lagi otomatis.' };
+  if (!(Date.now() - Date.parse(m.created_at) < PESAN_KEDALUWARSA_MS)) return { alasan: 'Tidak terkirim dalam 24 jam.' };
+  if (semua.some(x => x !== m && x.kunci === m.kunci && ['Terkirim', 'Ditandai'].indexOf(x.status) >= 0 && waktuPesan_(x) > String(m.created_at))) {
+    return { alasan: 'Pasien sudah dihubungi petugas.' };
+  }
+  const ref = String(m.kunci).split('|')[1];
+  const r = rujukanPesan_(m.jenis === 'sesi' ? { patient_id: ref.slice(0, -11), tanggal: ref.slice(-10) } : { booking_id: ref });
+  if (r.error || r.jenis.indexOf(m.jenis) < 0) return { alasan: 'Jadwal atau status booking sudah berubah.' };
+  if (r.jam && m.jenis !== 'tidak_datang' && slotPassed_(r.tanggal, r.jam)) return { alasan: 'Waktu jadwal sudah lewat.' };
+  if (!r.pasien.no_wa) return { alasan: 'Nomor WhatsApp pasien belum diisi.' };
+  return { rujukan: r };
+}
+
+// Ambil satu pesan yang siap dikirim dan tandai Mengirim, atau null bila tidak ada
+function ambilPesan_() {
+  const atur = pesanAtur_();
+  const semua = listPesan_();
+  semua.filter(pesanMacet_).forEach(m => ubahPesan_(m, { status: 'Gagal', galat: 'Tidak bisa dipastikan terkirim. Cek HP klinik sebelum mengirim ulang.' }));
+  const tunggu = semua.filter(m => m.status === 'Menunggu');
+  for (let i = 0; i < tunggu.length; i++) {
+    const m = tunggu[i];
+    const cek = periksaPesan_(m, semua, atur);
+    if (cek.rujukan) {
+      const r = cek.rujukan;
+      return ubahPesan_(m, {
+        status: 'Mengirim', jam_kirim: new Date().toISOString(), no_wa: r.pasien.no_wa, galat: '',
+        teks: isiTemplate_(templatePesan_(m.jenis), r.data)
+      });
+    }
+    ubahPesan_(m, { status: 'Dilewati', galat: cek.alasan });
+  }
+  return null;
+}
+
+function selesaiPesan_(m, wa) {
+  // Perangkat terputus / WA belum diatur = pasti belum terkirim, jadi dicoba lagi pada putaran berikutnya
+  const tunda = !wa.ok && (wa.perangkatMati || wa.skipped);
+  ubahPesan_(m, {
+    status: wa.ok ? 'Terkirim' : (tunda ? 'Menunggu' : 'Gagal'), jam_kirim: tunda ? '' : new Date().toISOString(), galat: wa.ok ? '' : String(wa.error || '')
+  });
+}
+
+function denganKunci_(fn) {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    const hasil = fn();
+    SpreadsheetApp.flush();
+    return hasil;
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+// Dijalankan pemicu waktu Apps Script (Triggers > Time-driven > Every 5 minutes). Kunci dilepas selama
+// mengirim dan selama jeda, supaya petugas tetap bisa menyimpan data.
+function jalankanPesanOtomatis() {
+  if (getDbMode_() !== 'sheets') return;
+  const mulai = Date.now();
+  scriptProps_().setProperty('PESAN_DENYUT', new Date().toISOString());
+  const jam = jamWib_();
+  if (jam < PESAN_JAM_KIRIM[0] || jam >= PESAN_JAM_KIRIM[1]) return;
+  try {
+    denganKunci_(() => antrePengingat_(pesanAtur_()));
+    // Berhenti sebelum putaran berikutnya; sisanya dilanjutkan putaran itu
+    while (Date.now() - mulai < 3.5 * 60 * 1000) {
+      const m = denganKunci_(ambilPesan_);
+      if (!m) return;
+      const wa = sendWhatsApp_(m.no_wa, m.teks);
+      denganKunci_(() => selesaiPesan_(m, wa));
+      if (!wa.ok && (wa.perangkatMati || wa.skipped)) return;
+      Utilities.sleep(5000 + Math.floor(Math.random() * 5000));
+    }
+  } catch (err) {
+    console.error(`Pesan otomatis terhenti: ${err.message}`);
+  }
+}
+
+function handlePesanOtomatis_() {
+  const atur = pesanAtur_();
+  return jsonResponse_({ ok: true, data: Object.assign(atur, {
+    jenis: Object.keys(PESAN_JENIS).map(j => ({ jenis: j, judul: PESAN_JENIS[j].judul })),
+    jalan: getProp_('PESAN_DENYUT'), menunggu: listPesan_().filter(m => m.status === 'Menunggu').length
+  }) });
+}
+
+function handleSavePesanOtomatis_(body, user) {
+  const d = body.data || {};
+  const jam = Number(d.jam);
+  if (!Number.isInteger(jam) || jam < 8 || jam > 19) return jsonResponse_({ ok: false, error: 'Jam pengingat harus pukul 08.00 sampai 19.00.' });
+  const mode = {};
+  const salah = Object.keys(PESAN_JENIS).find(j => {
+    mode[j] = String((d.mode || {})[j] || '');
+    return PESAN_CARA.indexOf(mode[j]) < 0;
+  });
+  if (salah) return jsonResponse_({ ok: false, error: `Pilih cara kirim untuk ${PESAN_JENIS[salah].judul}.` });
+  scriptProps_().setProperty('PESAN_OTOMATIS', JSON.stringify({
+    aktif: d.aktif === true, jam: jam, mode: mode, diubah: { oleh: user.nama, jam: new Date().toISOString() }
+  }));
+  // Pengaturan baru langsung berlaku untuk pengingat hari ini; yang sudah dikirim tidak terulang
+  scriptProps_().deleteProperty('PESAN_PENGINGAT');
   return jsonResponse_({ ok: true });
 }
 
@@ -3179,10 +3411,11 @@ function doGet(e) {
     }
 
     if (action === 'laporan') return handleLaporan_(p, user);
-    if (['crm', 'riwayat_pesan', 'pesan', 'template_pesan'].indexOf(action) >= 0) {
+    if (['crm', 'riwayat_pesan', 'pesan', 'template_pesan', 'pesan_otomatis'].indexOf(action) >= 0) {
       if (getDbMode_() !== 'sheets') return visitsOnlySheetsError_();
       if (action === 'crm') return handleCrm_();
       if (action === 'riwayat_pesan') return handleRiwayatPesan_(p);
+      if (action === 'pesan_otomatis') return handlePesanOtomatis_();
       return action === 'pesan' ? handlePesan_(p, user) : handleTemplatePesan_();
     }
     if (action === 'upah') return getDbMode_() === 'sheets' ? handleUpah_(p) : visitsOnlySheetsError_();
@@ -3251,9 +3484,10 @@ function doPost(e) {
       return action === 'bayar_upah' ? handleBayarUpah_(body, user) : handleBatalUpah_(body, user);
     }
 
-    if (['kirim_pesan', 'tandai_pesan', 'save_template'].indexOf(action) >= 0) {
+    if (['kirim_pesan', 'tandai_pesan', 'save_template', 'save_pesan_otomatis'].indexOf(action) >= 0) {
       if (mode !== 'sheets') return visitsOnlySheetsError_();
       if (action === 'kirim_pesan') return handleKirimPesan_(body, user);
+      if (action === 'save_pesan_otomatis') return handleSavePesanOtomatis_(body, user);
       return action === 'tandai_pesan' ? handleTandaiPesan_(body, user) : handleSaveTemplate_(body, user);
     }
 

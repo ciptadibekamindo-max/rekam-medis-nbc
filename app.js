@@ -64,7 +64,8 @@ const state = {
   laporanSeq: 0,
   laporanBusy: false,
   crm: null,                // jawaban action crm
-  crmBagian: 'perlu',       // 'perlu' | 'riwayat' | 'template'
+  crmBagian: 'perlu',       // 'perlu' | 'riwayat' | 'template' | 'otomatis'
+  pesanOtomatis: null,      // jawaban action pesan_otomatis
   crmSeq: 0,
   riwayatPesan: null,       // { jumlah, data }
   templatePesan: [],
@@ -2947,6 +2948,10 @@ async function runJadwalAction(btn, loadingText, fn) {
   await loadJadwalView({ silent: true });
 }
 
+function waOtomatisText(res) {
+  return res.waOtomatis ? ' WA ke pasien dikirim otomatis dalam beberapa menit.' : '';
+}
+
 function setBookingStatus(id, to, btn) {
   const b = findBooking(id);
   if (!b) return;
@@ -2955,7 +2960,7 @@ function setBookingStatus(id, to, btn) {
     const res = await apiPost({ action: 'set_booking_status', id: b.id, from: b.status, to });
     if (!res.ok) throw new Error(res.error || 'Gagal mengubah status booking.');
     if (state.bookingForm) closeBookingForm();
-    showToast(to === 'Datang' && b.tanggal === state.jadwal?.hariIni ? `${b.nama_pasien} masuk antrean.` : `Booking ${b.nama_pasien}: ${to}.`);
+    showToast(to === 'Datang' && b.tanggal === state.jadwal?.hariIni ? `${b.nama_pasien} masuk antrean.` : `Booking ${b.nama_pasien}: ${to}.${waOtomatisText(res)}`);
   });
 }
 
@@ -3131,7 +3136,7 @@ function handleBookingSubmit(e) {
     }
     closeBookingForm();
     state.jadwalDate = res.data.tanggal === todayISO() ? '' : res.data.tanggal;
-    showToast(`Booking ${res.data.nama_pasien}, ${formatDateId(res.data.tanggal)} pukul ${jamText(res.data.jam)} tersimpan.`);
+    showToast(`Booking ${res.data.nama_pasien}, ${formatDateId(res.data.tanggal)} pukul ${jamText(res.data.jam)} tersimpan.${waOtomatisText(res)}`);
   });
 }
 
@@ -3425,9 +3430,11 @@ function printKerja() {
 }
 
 // ---------------- Menu CRM ----------------
-const CRM_BAGIAN = [['perlu', 'Perlu Dihubungi', 'lihat_crm'], ['riwayat', 'Riwayat Pesan', 'lihat_crm'], ['template', 'Template Pesan', 'atur_pesan']];
+const CRM_BAGIAN = [['perlu', 'Perlu Dihubungi', 'lihat_crm'], ['riwayat', 'Riwayat Pesan', 'lihat_crm'], ['template', 'Template Pesan', 'atur_pesan'], ['otomatis', 'Pesan Otomatis', 'atur_pesan']];
+const PESAN_CARA = [['otomatis', 'Otomatis'], ['manual', 'Manual'], ['mati', 'Mati']];
 const PESAN_BADGE = {
-  Terkirim: 'bg-green-50 text-nbc-green border-green-200', Gagal: 'bg-red-50 text-nbc-red border-red-200', Ditandai: 'bg-slate-50 text-slate-600 border-slate-300'
+  Terkirim: 'bg-green-50 text-nbc-green border-green-200', Gagal: 'bg-red-50 text-nbc-red border-red-200', Ditandai: 'bg-slate-50 text-slate-600 border-slate-300',
+  Menunggu: 'bg-yellow-50 text-yellow-900 border-yellow-300', Mengirim: 'bg-yellow-50 text-yellow-900 border-yellow-300', Dilewati: 'bg-slate-50 text-slate-600 border-slate-300'
 };
 // Contoh untuk pratinjau template
 const PESAN_CONTOH = {
@@ -3453,6 +3460,9 @@ function resetCrm() {
   state.crmSeq += 1;
   state.riwayatPesan = null;
   state.templatePesan = [];
+  state.pesanOtomatis = null;
+  $('otomatis-mode').innerHTML = '';
+  $('otomatis-status').innerHTML = '';
   state.pesan = null;
   state.pesanSeq += 1;
   ['pesan-teks', 'template-teks', 'riwayat-pesan-cari'].forEach(id => { $(id).value = ''; });
@@ -3476,11 +3486,15 @@ async function loadCrm(btn = null) {
   renderCrm();
   try {
     const res = await apiGet(bagian === 'perlu' ? { action: 'crm' }
-      : bagian === 'riwayat' ? { action: 'riwayat_pesan', q: $('riwayat-pesan-cari').value.trim() } : { action: 'template_pesan' });
+      : bagian === 'riwayat' ? { action: 'riwayat_pesan', q: $('riwayat-pesan-cari').value.trim() } : { action: bagian === 'otomatis' ? 'pesan_otomatis' : 'template_pesan' });
     if (seq !== state.crmSeq || !state.user) return;
     if (!res.ok) throw new Error(res.error || 'Gagal memuat CRM.');
     if (bagian === 'perlu') state.crm = res.data;
     if (bagian === 'riwayat') state.riwayatPesan = { jumlah: res.jumlah, data: res.data };
+    if (bagian === 'otomatis') {
+      state.pesanOtomatis = res.data;
+      renderPesanOtomatis();
+    }
     if (bagian === 'template') {
       state.templatePesan = res.data;
       const jenis = $('template-jenis').value;
@@ -3516,11 +3530,12 @@ function renderCrmItem(i) {
   const ref = i.booking_id ? `data-id="${escapeHtml(i.booking_id)}"` : `data-patient="${escapeHtml(i.patient_id)}" data-tanggal="${escapeHtml(i.tanggal)}"`;
   const tombol = (action, label, style) => `<button type="button" data-action="${action}" ${ref} data-jenis="${escapeHtml(i.jenis)}" class="${JADWAL_BTN} ${style}">${label}</button>`;
   const aksi = [];
-  if (can('kirim_wa') && i.no_wa) aksi.push(tombol('crm-pesan', i.sudah ? 'Kirim lagi' : i.gagal ? 'Coba kirim lagi' : 'Kirim WA', i.sudah ? 'border border-slate-300 text-slate-600 hover:bg-slate-50' : 'bg-nbc-green text-white hover:bg-nbc-dark'));
+  if (can('kirim_wa') && i.no_wa && !i.mati) aksi.push(tombol('crm-pesan', i.sudah ? 'Kirim lagi' : i.gagal ? 'Coba kirim lagi' : 'Kirim WA', i.sudah ? 'border border-slate-300 text-slate-600 hover:bg-slate-50' : 'bg-nbc-green text-white hover:bg-nbc-dark'));
   if (!i.sudah) aksi.push(tombol('crm-tandai', 'Sudah dihubungi', 'border border-slate-300 text-slate-600 hover:bg-slate-50'));
   return `<div class="rounded-lg border border-slate-200 bg-white p-3 space-y-1.5">
       <p class="font-semibold text-sm text-slate-900 break-words">${escapeHtml(i.nama)} <span class="text-xs font-normal text-slate-500">RM ${escapeHtml(i.no_rm)}</span></p>
       <p class="text-xs text-slate-600">${escapeHtml(i.info)}</p>
+      ${i.antre ? '<p class="text-xs text-amber-800 font-semibold">WA otomatis menunggu dikirim.</p>' : ''}
       ${i.no_wa ? '' : '<p class="text-xs text-nbc-red font-semibold">Nomor WhatsApp belum diisi.</p>'}
       ${i.gagal ? `<p class="text-xs text-nbc-red break-words">Gagal terkirim ${escapeHtml(pesanWaktu(i.gagal.jam))}: ${escapeHtml(i.gagal.galat)}</p>` : ''}
       ${i.sudah ? `<p class="text-xs text-nbc-green">${i.sudah.status === 'Ditandai' ? 'Ditandai sudah dihubungi' : 'WA terkirim'} ${escapeHtml(pesanWaktu(i.sudah.jam))} oleh ${escapeHtml(i.sudah.oleh)}</p>` : ''}
@@ -3539,6 +3554,19 @@ function renderPerangkatWa(list) {
     </div>`;
 }
 
+// Pemicu Apps Script berjalan tiap 5 menit; lebih dari 20 menit diam berarti ada masalah
+function pengirimMati(jalan) {
+  return !jalan || Date.now() - Date.parse(jalan) > 20 * 60 * 1000;
+}
+
+function renderPengirimMati(o) {
+  if (!o || !o.aktif || !pengirimMati(o.jalan)) return '';
+  return `<div role="alert" class="rounded-lg border border-red-200 bg-red-50 text-nbc-red p-3 text-xs">
+      <p class="font-bold">Pesan otomatis tidak terkirim karena pengirimnya tidak berjalan.</p>
+      <p class="mt-1">${o.jalan ? `Terakhir berjalan ${escapeHtml(pesanWaktu(o.jalan))}.` : 'Belum pernah berjalan.'} Administrator perlu memeriksa pemicu <b>jalankanPesanOtomatis</b> di Apps Script, menu Triggers. Sementara itu kirim WA secara manual.</p>
+    </div>`;
+}
+
 function renderPerluDihubungi(crm) {
   const grid = list => `<div class="grid grid-cols-1 lg:grid-cols-2 gap-2">${list.map(renderCrmItem).join('')}</div>`;
   const isi = crm.kelompok.filter(k => k.item.length).map(k => {
@@ -3548,7 +3576,7 @@ function renderPerluDihubungi(crm) {
       ${perlu.length ? grid(perlu) : '<p class="text-xs text-slate-500">Semua sudah dihubungi.</p>'}
       ${sudah.length ? `<details><summary class="cursor-pointer text-xs font-semibold text-nbc-green">Sudah dihubungi (${sudah.length})</summary><div class="mt-2">${grid(sudah)}</div></details>` : ''}</section>`;
   });
-  return renderPerangkatWa(crm.perangkat) + (isi.join('') || '<p class="text-xs text-slate-500 text-center py-8">Tidak ada pasien yang perlu dihubungi.</p>');
+  return renderPengirimMati(crm.otomatis) + renderPerangkatWa(crm.perangkat) + (isi.join('') || '<p class="text-xs text-slate-500 text-center py-8">Tidak ada pasien yang perlu dihubungi.</p>');
 }
 
 function renderRiwayatPesan(m) {
@@ -3557,8 +3585,8 @@ function renderRiwayatPesan(m) {
         <p class="font-semibold text-sm text-slate-900 min-w-0 break-words">${escapeHtml(m.nama)} <span class="text-xs font-normal text-slate-500">RM ${escapeHtml(m.no_rm)}</span></p>
         <span class="shrink-0 px-2 py-0.5 rounded-full border text-[11px] font-semibold ${PESAN_BADGE[m.status] || ''}">${escapeHtml(m.status)}</span>
       </div>
-      <p class="text-xs text-slate-600 mt-1">${escapeHtml(m.judul)} • ${escapeHtml(pesanWaktu(m.jam))} • ${escapeHtml(m.oleh)}</p>
-      ${m.galat ? `<p class="text-xs text-nbc-red mt-1 break-words">${escapeHtml(m.galat)}</p>` : ''}
+      <p class="text-xs text-slate-600 mt-1">${escapeHtml(m.judul)} • ${escapeHtml(pesanWaktu(m.jam))} • ${escapeHtml(m.oleh)}${m.cara === 'Otomatis' ? ' (otomatis)' : ''}</p>
+      ${m.galat ? `<p class="text-xs ${m.status === 'Dilewati' ? 'text-slate-600' : 'text-nbc-red'} mt-1 break-words">${escapeHtml(m.galat)}</p>` : ''}
       ${m.teks ? `<details class="mt-1"><summary class="cursor-pointer text-xs font-semibold text-nbc-green">Isi pesan</summary><p class="mt-1 text-xs text-slate-700 whitespace-pre-wrap break-words">${escapeHtml(m.teks)}</p></details>` : ''}
     </div>`;
 }
@@ -3682,6 +3710,45 @@ async function simpanTemplate(teks, btn) {
     await loadCrm();
   } catch (err) {
     showToast(err.message, 'error'); // isian tetap di layar
+  } finally {
+    setLoadingButton(btn, false);
+  }
+}
+
+// ---- Pesan otomatis ----
+function renderPesanOtomatis() {
+  const o = state.pesanOtomatis;
+  if (!o) return;
+  $('otomatis-aktif').checked = o.aktif;
+  $('otomatis-jam').value = String(o.jam);
+  $('otomatis-mode').innerHTML = o.jenis.map(j => `<div class="flex items-center justify-between gap-3 py-2 border-b border-slate-100">
+      <label for="otomatis-${escapeHtml(j.jenis)}" class="text-sm text-slate-800 min-w-0">${escapeHtml(j.judul)}</label>
+      <select id="otomatis-${escapeHtml(j.jenis)}" data-jenis="${escapeHtml(j.jenis)}" class="shrink-0 rounded-lg border border-slate-300 px-3 py-1.5 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-nbc-green">
+        ${PESAN_CARA.map(([id, label]) => `<option value="${id}" ${o.mode[j.jenis] === id ? 'selected' : ''}>${label}</option>`).join('')}</select>
+    </div>`).join('');
+  const mati = pengirimMati(o.jalan);
+  $('otomatis-status').innerHTML = `
+    <p class="font-bold ${o.aktif && !mati ? 'text-nbc-green' : 'text-slate-900'}">${o.aktif ? 'Pesan otomatis menyala' : 'Pesan otomatis mati'}</p>
+    <p class="${mati ? 'text-nbc-red font-semibold' : 'text-slate-600'}">${o.jalan ? `Pengirim terakhir berjalan ${escapeHtml(pesanWaktu(o.jalan))}.` : 'Pengirim belum pernah berjalan.'}${mati ? ' Pasang atau periksa pemicu jalankanPesanOtomatis di Apps Script, menu Triggers.' : ''}</p>
+    <p class="text-slate-600">Menunggu dikirim: ${Number(o.menunggu)}.${o.diubah ? ` Pengaturan diubah ${escapeHtml(pesanWaktu(o.diubah.jam))} oleh ${escapeHtml(o.diubah.oleh)}.` : ''}</p>`;
+}
+
+async function simpanPesanOtomatis(e) {
+  e.preventDefault();
+  if (!state.pesanOtomatis) return;
+  const mode = {};
+  $('otomatis-mode').querySelectorAll('select').forEach(s => { mode[s.dataset.jenis] = s.value; });
+  const data = { aktif: $('otomatis-aktif').checked, jam: Number($('otomatis-jam').value), mode };
+  if (data.aktif && !state.pesanOtomatis.aktif && !confirm(`Nyalakan pesan otomatis? WA akan dikirim ke pasien sungguhan tanpa diperiksa dulu. Bila sekarang sudah lewat pukul ${jamText(`${String(data.jam).padStart(2, '0')}:00`)}, pengingat untuk besok dikirim dalam beberapa menit.`)) return;
+  const btn = $('btn-otomatis-save');
+  setLoadingButton(btn, true, 'Menyimpan...');
+  try {
+    const res = await apiPost({ action: 'save_pesan_otomatis', data });
+    if (!res.ok) throw new Error(res.error || 'Gagal menyimpan pengaturan.');
+    showToast(data.aktif ? 'Tersimpan. Pesan otomatis menyala.' : 'Tersimpan. Pesan otomatis mati.');
+    await loadCrm();
+  } catch (err) {
+    showToast(err.message, 'error');
   } finally {
     setLoadingButton(btn, false);
   }
@@ -4902,6 +4969,7 @@ document.addEventListener('DOMContentLoaded', () => {
   $('form-riwayat-pesan').addEventListener('submit', e => { e.preventDefault(); loadCrm($('btn-riwayat-pesan')); });
   $('template-jenis').addEventListener('change', renderTemplate);
   $('template-teks').addEventListener('input', renderTemplatePratinjau);
+  $('form-otomatis').addEventListener('submit', simpanPesanOtomatis);
   $('form-template').addEventListener('submit', e => { e.preventDefault(); simpanTemplate($('template-teks').value, $('btn-template-save')); });
   $('btn-template-bawaan').addEventListener('click', e => {
     if (confirm('Kembalikan kalimat pesan ini ke bawaan? Perubahan Anda akan hilang.')) simpanTemplate('', e.currentTarget);

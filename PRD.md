@@ -88,13 +88,18 @@
 - Peringatan: hari bayar yang lewat, antrean belum Selesai / RM tanpa antrean, RM yang berubah setelah dibayar, dan nama terapis yang tidak cocok dengan tepat satu akun. Nama atau jenis akun freelance tidak bisa diganti selama masih ada upah yang belum dibayar.
 
 ### CRM: pesan WhatsApp ke pasien (Sheet: `Pesan`, `TemplatePesan`; hanya mode Google Sheets)
-- **Tahap 1 (ini):** kirim manual dari menu CRM dan kartu booking. **Tahap 2:** otomatis saat status berubah dan pengingat H-1. **Tahap 3:** program terhenti dan pasien yang tidak datang lebih dari 30 hari. Tidak ada kirim massal.
+- **Tahap 1:** kirim manual dari menu CRM dan kartu booking. **Tahap 2 (ini):** otomatis saat status berubah dan pengingat H-1. **Tahap 3 (belum dibuat):** program terhenti dan pasien yang tidak datang lebih dari 30 hari. Tidak ada kirim massal.
 - Jenis pesan mengikuti status booking: `terjadwal`/`pindah`, `konfirmasi`, `pengingat`, `batal`, `tidak_datang`, serta `sesi` (jadwal sesi/kontrol dari RM tanpa booking).
 - Template bawaan ada di `PESAN_JENIS`; `TemplatePesan` hanya berisi yang diubah. Wajib memuat `{nama}` dan `{no_rm}` atau `{kode}` (No RM + tanggal-bulan jadwal). Baris yang datanya kosong tidak ikut terkirim. Keluhan dan diagnosa tidak tersedia sebagai kata unik.
 - Petugas melihat dan boleh mengubah isi sebelum dikirim; nama dan No RM harus tetap ada. Nomor tujuan selalu dari data pasien, bukan dari halaman.
 - `Pesan` mencatat setiap percobaan: `Terkirim`, `Gagal` (dengan sebabnya), atau `Ditandai` (dihubungi dengan cara lain). Pesan yang sama untuk jadwal yang sama tidak dikirim dua kali tanpa persetujuan. Resume RM tercatat tanpa isinya.
 - Perlu Dihubungi: booking besok berstatus `Terjadwal`, sesi/kontrol besok tanpa booking, `Batal`/`Tidak datang` 30 hari terakhir yang belum dijadwalkan ulang, dan pesan gagal 7 hari terakhir.
 - Perangkat cadangan (hanya WooWa CRM): `WA_DEVICE_ID_2` dan `WA_DEVICE_ID_3` (opsional) adalah sambungan WA Web lain dari nomor klinik yang sama. Dicoba berurutan hanya bila WooWa menjawab perangkat tidak tersambung/tidak ditemukan; jawaban lambat atau galat lain tidak dicoba ulang supaya pesan tidak dobel. Perangkat yang terputus dicatat di Script Property `WA_PUTUS` dan tampil sebagai peringatan di CRM tanpa Device ID.
+- Pesan otomatis: bawaan mati. Tiap jenis bisa `otomatis`, `manual`, atau `mati` (Script Property `PESAN_OTOMATIS`, hak `atur_pesan`). Bawaan otomatis: `terjadwal`, `pindah`, `batal`, `pengingat`, `sesi`.
+- Perubahan booking hanya menambah baris `Pesan` berstatus `Menunggu`. `jalankanPesanOtomatis` (pemicu waktu Apps Script tiap 5 menit, dipasang tangan di menu Triggers supaya kode tidak butuh izin baru) memeriksa ulang lalu mengirim satu per satu dengan jeda 5–10 detik, pukul 07.00–21.00. Yang tidak cocok lagi atau lebih dari 24 jam menjadi `Dilewati`.
+- Status `Mengirim` ditulis sebelum mengirim; bila terhenti lebih dari 10 menit menjadi `Gagal`, tidak dikirim ulang otomatis. Hanya perangkat WA terputus yang dicoba lagi, karena pasti belum terkirim.
+- Pengingat disiapkan sekali sehari mulai jam yang dipilih (bawaan 16.00) untuk booking besok yang `Terjadwal`/`Terkonfirmasi` dan sesi/kontrol besok tanpa booking. Dilewati bila klinik libur, pasien sudah menerima pesan tentang booking itu hari ini, atau baru dikonfirmasi hari ini.
+- `PESAN_DENYUT` = jam pengirim terakhir berjalan; lebih dari 20 menit diam tampil sebagai peringatan di CRM.
 - Balasan pasien tidak terbaca aplikasi; petugas mengubah status booking sendiri.
 
 ### Lembar Data Pasien (LDP)
@@ -137,6 +142,7 @@
 - `GET ?action=pesan&booking_id=...` atau `&patient_id=...&tanggal=...` (hak `kirim_wa` + `lihat_booking`) → penerima dan isi tiap jenis pesan yang cocok.
 - `POST { action: "kirim_pesan", token, booking_id | patient_id + tanggal, jenis, teks, ulang }` (hak `kirim_wa` + `lihat_booking`) → sudah pernah terkirim dan `ulang` kosong → `SUDAH`; status berubah → `CONFLICT`; ditolak gateway → `GAGAL`. `POST { action: "tandai_pesan", ... }` (hak `lihat_crm`).
 - `GET ?action=template_pesan` dan `POST { action: "save_template", token, jenis, teks }` (hak `atur_pesan`); `teks` kosong = kembali ke bawaan.
+- `GET ?action=pesan_otomatis` dan `POST { action: "save_pesan_otomatis", token, data: { aktif, jam: 8–19, mode: { <jenis>: "otomatis" | "manual" | "mati" } } }` (hak `atur_pesan`). `save_booking` dan `set_booking_status` menjawab `waOtomatis: true` bila pesannya masuk daftar tunggu.
 - `POST { action: "delete_visit", token, id }` (hak `hapus_antrean`) → hapus kunjungan dari antrean (mis. pasien batal).
 - Frontend menyegarkan antrean otomatis tiap 30 detik selama tab Dashboard terbuka dan halaman terlihat.
 - `POST { action: "notify_wa", token, target, message, recordId }` → kirim notifikasi/pengingat kontrol via API WhatsApp. Gagal → `{ ok: false, status, error }` berisi kode HTTP & isi jawaban gateway (maks 200 karakter, token disamarkan). Gateway tak terjangkau tidak menggagalkan penyimpanan RM.

@@ -52,6 +52,7 @@ function loadGas({ props = {}, sheets = {} } = {}) {
   const cache = {};
   const formats = [];
   const fetchCalls = [];
+  const sleeps = [];
   const ctx = {
     console,
     PropertiesService: {
@@ -81,6 +82,7 @@ function loadGas({ props = {}, sheets = {} } = {}) {
       createTextOutput: (text) => ({ text, setMimeType() { return this; } })
     },
     Utilities: {
+      sleep: (ms) => { sleeps.push(ms); },
       getUuid: () => `uuid-${++uuidCounter}-0000-0000-000000000000`,
       formatDate: (d, tz, fmt = 'yyyy-MM-dd') => fmt.replace('yyyy-MM-dd', d.toISOString().slice(0, 10)).replace('HH:mm', d.toISOString().slice(11, 16)),
       DigestAlgorithm: { SHA_256: 'sha256' },
@@ -89,6 +91,7 @@ function loadGas({ props = {}, sheets = {} } = {}) {
       computeDigest: (alg, str) => Array.from(crypto.createHash(alg).update(String(str), 'utf8').digest()).map(b => (b > 127 ? b - 256 : b))
     },
     SpreadsheetApp: {
+      flush() {},
       getActiveSpreadsheet: () => ({
         getSheetByName: (name) => (store[name] ? makeSheet(store[name], name, formats) : null),
         insertSheet: (name) => { store[name] = []; return makeSheet(store[name], name, formats); }
@@ -109,6 +112,7 @@ function loadGas({ props = {}, sheets = {} } = {}) {
   return {
     ctx,
     fetchCalls,
+    sleeps,
     onFetch: (fn) => { ctx.__fetchHandler = fn; },
     post: (body) => JSON.parse(ctx.doPost({ postData: { contents: JSON.stringify(body) } }).text),
     get: (params) => JSON.parse(ctx.doGet({ parameter: params }).text),
