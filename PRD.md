@@ -3,7 +3,7 @@
 ## 1. Tujuan & Pengguna
 - **Masalah utama:** Pencatatan rekam medis terapi tradisional (TCM & Thibun Nabawi) masih sering tercecer di kertas atau terhambat tampilan Web App GAS berbasis iframe yang lambat di HP dan sulit diintegrasikan ke PWA/cetak struk medis.
 - **Lokasi layanan:** Rumah Sehat NBC, Jl. Raya Serang Cibarusah, Serang Baru, Bekasi.
-- **Peran pengguna:** Admin klinik, terapis tetap, dan terapis freelance. Setiap orang masuk dengan akun sendiri (nama pengguna + PIN 6 digit). Setiap akun punya satu **level**, dan hak akses diatur per level di menu **Hak Akses** (khusus Administrator). Level bawaan: **Administrator** (selalu semua hak, satu-satunya yang mengelola pengguna & level, tidak bisa diubah), **Admin**, dan **Terapis**. Administrator bisa menambah level lain tanpa batas.
+- **Peran pengguna:** Admin klinik, terapis tetap, dan terapis freelance. Setiap orang masuk dengan akun sendiri (nama pengguna + PIN 6 digit). Setiap akun punya satu **level**, dan hak akses diatur per level di menu **Pengaturan → Hak Akses** (khusus Administrator). Level bawaan: **Administrator** (selalu semua hak, satu-satunya yang mengelola pengguna & level, tidak bisa diubah), **Admin**, dan **Terapis**. Administrator bisa menambah level lain tanpa batas.
 - **Layanan tercakup:** Akupunktur, Bekam Basah/Kering (Hijama), Totok Punggung, Gurah, Akupresure, Ruqyah, dan Herbal/Thibun Nabawi.
 
 ## 2. Stack & Arsitektur (Decoupled / Metode 2)
@@ -158,7 +158,7 @@
 - Semua `POST` dari frontend wajib memakai `Content-Type: text/plain;charset=utf-8` dan `redirect: 'follow'` untuk menghindari preflight CORS.
 - Akun admin pertama dibuat otomatis dari `ADMIN_USERNAME` / `ADMIN_PIN` saat masuk pertama kali bila sheet `Pengguna` masih kosong. Setelah berhasil masuk, hapus `ADMIN_PIN` dari Script Properties.
 - Saat keluar atau sesi berakhir, semua data pasien/RM dihapus dari layar perangkat.
-- Token sesi disimpan di `localStorage` perangkat; Pengaturan hanya berisi URL Web App.
-- Menu Pengaturan hanya tampil untuk Administrator. Di halaman Masuk, tautan "Pengaturan koneksi" baru muncul bila server tidak bisa dihubungi. Ini pembatasan tampilan, bukan pengaman: alamatnya bukan rahasia dan tersimpan di perangkat.
+- Token sesi disimpan di `localStorage` perangkat; bagian Koneksi hanya berisi URL Web App.
+- Menu Pengaturan hanya tampil untuk Administrator dan berisi tiga bagian: Pengguna, Hak Akses, dan Koneksi. Pengaturan yang bisa diizinkan ke level lain (jadwal, pesan otomatis, tarif upah) tetap di menunya masing-masing. Di halaman Masuk, tautan "Pengaturan koneksi" baru muncul bila server tidak bisa dihubungi. Ini pembatasan tampilan, bukan pengaman: alamatnya bukan rahasia dan tersimpan di perangkat.
 - Masa peralihan: `APP_API_TOKEN` lama masih diterima backend sebagai admin agar aplikasi versi lama tidak rusak. Hapus property ini setelah semua perangkat memakai akun.
 - RLS diaktifkan di Supabase tanpa policy publik `anon`, sehingga seluruh akses hanya melalui proxy server GAS.

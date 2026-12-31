@@ -52,8 +52,9 @@ const state = {
   pendingVisitMove: null,
   oldLayanan: '',           // layanan RM lama yang belum punya terapis per tindakan
   levels: [],               // level akun beserta haknya (Administrator)
-  accessLevelId: 'admin',   // level yang dipilih di menu Hak Akses
+  accessLevelId: 'admin',   // level yang dipilih di Pengaturan > Hak Akses
   accessDraft: null,        // centang yang belum disimpan
+  pengaturanBagian: 'pengguna', // bagian menu Pengaturan yang terbuka
   laporan: null,            // jawaban action laporan
   laporanPeriode: 'bulan',  // tombol periode yang dipilih; '' = tanggal bebas
   laporanBagian: 'ringkasan', // bagian yang tampil, atau 'semua'
@@ -170,7 +171,7 @@ const HAK_BAWAAN = {
   terapis: ['lihat_antrean', 'antrean', 'selesai', 'mundur_antrean', 'steril', 'lihat_pasien', 'pasien',
     'lihat_rm', 'rm_awal', 'rm_tcm', 'rm_tindakan', 'kirim_wa', 'lihat_booking', 'booking', 'lihat_kerja']
 };
-// Pembagian di menu Hak Akses
+// Pembagian di Pengaturan > Hak Akses
 const HAK_GRUP = [
   ['Dashboard', ['lihat_antrean', 'antrean', 'selesai', 'mundur_antrean', 'hapus_antrean', 'steril', 'steril_lain']],
   ['Pasien', ['lihat_pasien', 'pasien', 'import_pasien', 'hapus_pasien']],
@@ -207,11 +208,11 @@ function can(hak) {
   return hakList(state.user).includes(hak);
 }
 
-// Menu yang boleh dibuka akun ini. Pengguna & Hak Akses khusus Administrator.
+// Menu yang boleh dibuka akun ini. Pengaturan (Pengguna, Hak Akses, Koneksi) khusus Administrator.
 const TAB_HAK = { dashboard: ['lihat_antrean'], input: ['rm_awal'], jadwal: ['lihat_booking', 'lihat_kerja'], riwayat: ['lihat_rm'], pasien: ['lihat_pasien'], laporan: ['lihat_laporan'], upah: ['upah'], crm: ['lihat_crm'] };
 
 function tabAllowed(tab) {
-  if (tab === 'pengguna' || tab === 'hak') return isAdministrator();
+  if (tab === 'pengaturan') return isAdministrator();
   if (tab === 'input' && state.editingRecordId && canClinical()) return true;
   return (TAB_HAK[tab] || []).some(can);
 }
@@ -286,6 +287,7 @@ function wipeUserData() {
   state.levels = [];
   state.accessLevelId = 'admin';
   state.accessDraft = null;
+  state.pengaturanBagian = 'pengguna';
   state.terapis = [];
   state.dashboard = null;
   state.editingPatientId = null;
@@ -888,7 +890,7 @@ async function apiPost(payload) {
 
 // ---------------- Navigasi & Modal ----------------
 const TAB_TITLES = {
-  kosong: 'Belum ada akses', dashboard: 'Dashboard', input: 'Input Rekam Medis', jadwal: 'Jadwal', riwayat: 'Riwayat Rekam Medis', pasien: 'Data Pasien', laporan: 'Laporan', upah: 'Upah Terapis', crm: 'CRM', pengguna: 'Pengguna', hak: 'Hak Akses'
+  kosong: 'Belum ada akses', dashboard: 'Dashboard', input: 'Input Rekam Medis', jadwal: 'Jadwal', riwayat: 'Riwayat Rekam Medis', pasien: 'Data Pasien', laporan: 'Laporan', upah: 'Upah Terapis', crm: 'CRM', pengaturan: 'Pengaturan'
 };
 
 // Sidebar lebar / ringkas (laptop & tablet); pilihan diingat di perangkat ini
@@ -914,14 +916,14 @@ function switchTab(tabName) {
     b.removeAttribute('aria-current');
   });
   const targetPanel = $(`tab-${tabName}`);
-  const targetBtn = document.querySelector(`.tab-btn[data-tab="${tabName}"]`);
   if (targetPanel) targetPanel.classList.remove('hidden');
-  if (targetBtn) {
-    targetBtn.classList.add('tab-active');
-    targetBtn.setAttribute('aria-current', 'page');
-  }
+  // Pengaturan punya dua tombol: di menu samping dan di menu ⋮ pada HP
+  document.querySelectorAll(`.tab-btn[data-tab="${tabName}"]`).forEach(b => {
+    b.classList.add('tab-active');
+    b.setAttribute('aria-current', 'page');
+  });
   $('page-title').textContent = TAB_TITLES[tabName] || '';
-  if ((tabName === 'pengguna' || tabName === 'hak') && isAdministrator()) loadUsers();
+  if (tabName === 'pengaturan' && isAdministrator()) setPengaturanBagian(state.pengaturanBagian);
   if (tabName === 'dashboard' && state.user) loadVisits({ silent: true });
   if (tabName === 'jadwal' && state.user) loadJadwalView({ silent: true });
   if (tabName === 'laporan' && state.user && !state.laporan && !state.laporanBusy) {
@@ -937,6 +939,19 @@ function openModal(id) {
   if (!el) return;
   el.classList.remove('hidden');
   el.classList.add('flex');
+}
+
+const PENGATURAN_BAGIAN = [['pengguna', 'Pengguna'], ['hak', 'Hak Akses'], ['koneksi', 'Koneksi']];
+
+function setPengaturanBagian(bagian) {
+  state.pengaturanBagian = bagian;
+  $('pengaturan-bagian').innerHTML = PENGATURAN_BAGIAN.map(([id, label]) => {
+    const on = id === bagian;
+    return `<button type="button" data-action="pengaturan-bagian" data-id="${id}" aria-pressed="${on}" class="px-3 py-2 rounded-lg text-xs font-bold transition whitespace-nowrap ${on ? 'bg-nbc-green text-white' : 'text-slate-600 bg-white hover:bg-slate-50 border border-slate-200'}">${label}</button>`;
+  }).join('');
+  PENGATURAN_BAGIAN.forEach(([id]) => $(`pengaturan-${id}`).classList.toggle('hidden', id !== bagian));
+  $('koneksi-url').textContent = getConfig().apiUrl || 'Belum diisi';
+  if (bagian !== 'koneksi') loadUsers();
 }
 
 // Alamat server hanya untuk Administrator; dari halaman Masuk hanya bila server tidak bisa dihubungi
@@ -1873,7 +1888,7 @@ function renderUsers() {
   }).join('');
 }
 
-// ---------------- Menu Hak Akses (per level) ----------------
+// ---------------- Hak Akses (per level) ----------------
 function accessLevel() {
   return state.levels.find(l => l.id === state.accessLevelId) || null;
 }
@@ -1902,7 +1917,7 @@ function renderAccess() {
   const full = l.id === 'administrator';
   $('access-title').textContent = `Hak akses: ${l.nama}`;
   $('access-note').textContent = full
-    ? 'Administrator selalu punya semua hak, termasuk menu Pengguna dan Hak Akses. Level ini tidak bisa diubah.'
+    ? 'Administrator selalu punya semua hak, termasuk menu Pengaturan. Level ini tidak bisa diubah.'
     : `Berlaku untuk semua anggota level ini.${l.bawaan ? ` Jadwal kerja: ${KELOMPOK_LABEL[l.kelompok]}.` : ''}`;
   $('access-custom').classList.toggle('hidden', l.bawaan);
   const d = state.accessDraft || { hak: l.hak, nama: l.nama, kelompok: l.kelompok };
@@ -3850,7 +3865,7 @@ function renderUpah(pesan = '') {
       </div>`));
   $('upah-isi').innerHTML = belum.concat(dibayar).length
     ? `<div class="grid grid-cols-1 lg:grid-cols-2 gap-3 items-start">${belum.concat(dibayar).join('')}</div>`
-    : `<p class="text-xs text-slate-500 text-center py-8">${u.freelance.length ? 'Belum ada tindakan terapis freelance pada periode ini.' : 'Belum ada akun berjenis Freelance. Ubah di menu Pengguna.'}</p>`;
+    : `<p class="text-xs text-slate-500 text-center py-8">${u.freelance.length ? 'Belum ada tindakan terapis freelance pada periode ini.' : 'Belum ada akun berjenis Freelance. Ubah di menu Pengaturan, bagian Pengguna.'}</p>`;
 }
 
 function openBayarUpah(userId) {
@@ -4768,8 +4783,7 @@ document.addEventListener('DOMContentLoaded', () => {
   });
 
   // Tombol cepat & modal
-  $('btn-open-settings').addEventListener('click', openSettings);
-  $('btn-open-settings-hp').addEventListener('click', openSettings);
+  $('btn-koneksi-ubah').addEventListener('click', openSettings);
   setSidebarMini(document.documentElement.classList.contains('nav-mini'));
   $('btn-toggle-sidebar').addEventListener('click', () => {
     const mini = !document.documentElement.classList.contains('nav-mini');
@@ -4922,6 +4936,7 @@ document.addEventListener('DOMContentLoaded', () => {
     e.preventDefault();
     localStorage.setItem(STORAGE_KEYS.apiUrl, $('set-api-url').value.trim());
     closeModal('modal-settings');
+    $('koneksi-url').textContent = getConfig().apiUrl;
     if (!getConfig().token) {
       showToast('Pengaturan disimpan. Silakan masuk.');
       return;
@@ -5088,6 +5103,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (action === 'visit-ldp') openLdp('', id, btn);
     if (action === 'laporan-periode') setLaporanPeriode(id);
     if (action === 'crm-bagian') setCrmBagian(id);
+    if (action === 'pengaturan-bagian') setPengaturanBagian(id);
     if (action === 'pesan-buka') openPesan({ booking_id: id }, btn);
     if (action === 'crm-pesan') openPesan(crmRef(btn), btn, btn.dataset.jenis);
     if (action === 'crm-tandai') handleTandaiPesan(btn);
@@ -5103,7 +5119,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     if (action === 'edit-user') openUserModal(id);
     if (action === 'user-access') {
-      if (pickLevel(id)) switchTab('hak');
+      if (pickLevel(id)) setPengaturanBagian('hak');
     }
     if (action === 'level-pick') pickLevel(id);
     if (action === 'reset-pin') handleResetPin(id);

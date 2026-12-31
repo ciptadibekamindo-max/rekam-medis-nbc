@@ -330,7 +330,9 @@ test('app.js: menu pertama yang boleh dibuka; tanpa hak melihat RM tidak ada tom
   const as = hak => { app.__x.state.user = { role: 'lv_x', hak }; };
   as(['lihat_kerja']); assert.equal(app.firstTab(), 'jadwal');
   as([]); assert.equal(app.firstTab(), 'kosong');
-  assert.equal(app.tabAllowed('hak'), false);
+  assert.equal(app.tabAllowed('pengaturan'), false);
+  app.__x.state.user = { role: 'administrator' };
+  assert.equal(app.tabAllowed('pengaturan'), true);
   const v = { id: 'v1', status: 'selesai', nama_pasien: 'Siti', record_id: 'r1', jam_registrasi: '2026-12-25T01:00:00.000Z' };
   as(['lihat_antrean']); assert.ok(!app.renderVisitCard(v).includes('Lihat RM'));
   as(['lihat_antrean', 'lihat_rm']); assert.ok(app.renderVisitCard(v).includes('Lihat RM'));

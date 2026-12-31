@@ -137,16 +137,10 @@
       <button type="button" data-tab="crm" data-hak="lihat_crm" title="CRM" class="tab-btn flex flex-col md:flex-row items-center justify-center md:justify-start gap-0.5 md:gap-3 px-1 md:px-3 py-1.5 md:py-2.5 rounded-lg text-[11px] leading-tight md:text-sm font-semibold text-slate-600 hover:bg-slate-100 transition">
         <svg class="h-5 w-5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4h16v12H9l-5 4zM8 8.5h8M8 12h5"/></svg><span class="nav-label">CRM</span>
       </button>
-      <button type="button" data-tab="pengguna" title="Pengguna" class="tab-btn admin-only hidden flex flex-col md:flex-row items-center justify-center md:justify-start gap-0.5 md:gap-3 px-1 md:px-3 py-1.5 md:py-2.5 rounded-lg text-[11px] leading-tight md:text-sm font-semibold text-slate-600 hover:bg-slate-100 transition">
-        <svg class="h-5 w-5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c0-3.5 2.9-5.5 6.5-5.5s6.5 2 6.5 5.5M16 5a3.5 3.5 0 0 1 0 6.5M18.5 14.8c1.9.8 3 2.5 3 5.2"/></svg><span class="nav-label">Pengguna</span>
-      </button>
-      <button type="button" data-tab="hak" title="Hak Akses" class="tab-btn admin-only hidden flex flex-col md:flex-row items-center justify-center md:justify-start gap-0.5 md:gap-3 px-1 md:px-3 py-1.5 md:py-2.5 rounded-lg text-[11px] leading-tight md:text-sm font-semibold text-slate-600 hover:bg-slate-100 transition">
-        <svg class="h-5 w-5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l7.5 3v5.5c0 4.5-3.2 7.8-7.5 9.5-4.3-1.7-7.5-5-7.5-9.5V6z"/><path d="M8.8 12l2.3 2.3 4.2-4.4"/></svg><span class="nav-label">Hak Akses</span>
-      </button>
     </nav>
     <div class="hidden md:block shrink-0 p-3 border-t border-slate-200 space-y-1">
       <div class="px-3 pb-1"><span class="conn-badge"></span></div>
-      <button id="btn-open-settings" type="button" title="Pengaturan" class="admin-only hidden flex items-center md:justify-start gap-3 w-full px-3 py-2 rounded-lg text-sm font-semibold transition text-slate-600 hover:bg-slate-100">
+      <button id="btn-open-settings" type="button" data-tab="pengaturan" title="Pengaturan" class="admin-only hidden tab-btn flex items-center md:justify-start gap-3 w-full px-3 py-2 rounded-lg text-sm font-semibold transition text-slate-600 hover:bg-slate-100">
         <svg class="h-5 w-5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg><span class="nav-label">Pengaturan</span>
       </button>
       <button id="btn-logout" type="button" title="Keluar" class="flex items-center md:justify-start gap-3 w-full px-3 py-2 rounded-lg text-sm font-semibold transition text-slate-600 hover:bg-red-50 hover:text-nbc-red">
@@ -173,7 +167,7 @@
           <div id="more-menu" class="hidden absolute right-0 top-full mt-2 w-56 p-2 bg-white text-slate-700 border border-slate-200 rounded-xl shadow-lg space-y-1">
             <p class="user-badge px-3 pt-1 text-xs text-slate-500 truncate"></p>
             <div class="px-3 py-1"><span class="conn-badge"></span></div>
-            <button id="btn-open-settings-hp" type="button" class="admin-only hidden flex items-center md:justify-start gap-3 w-full px-3 py-2 rounded-lg text-sm font-semibold transition hover:bg-slate-100"><svg class="h-5 w-5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg>Pengaturan</button>
+            <button id="btn-open-settings-hp" type="button" data-tab="pengaturan" class="admin-only hidden tab-btn flex items-center md:justify-start gap-3 w-full px-3 py-2 rounded-lg text-sm font-semibold transition hover:bg-slate-100"><svg class="h-5 w-5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg>Pengaturan</button>
             <button id="btn-logout-hp" type="button" class="flex items-center md:justify-start gap-3 w-full px-3 py-2 rounded-lg text-sm font-semibold transition text-nbc-red hover:bg-red-50"><svg class="h-5 w-5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4H5v16h9M10 12h11M17 8l4 4-4 4"/></svg>Keluar</button>
           </div>
         </div>
@@ -679,7 +673,11 @@
       </div>
     </section>
 
-    <section id="tab-pengguna" class="tab-panel hidden space-y-4">
+    <!-- TAB: PENGATURAN (khusus Administrator) -->
+    <section id="tab-pengaturan" class="tab-panel hidden space-y-4">
+      <div id="pengaturan-bagian" class="flex gap-2 overflow-x-auto pb-1"></div>
+
+      <div id="pengaturan-pengguna" class="space-y-4">
       <div class="bg-white rounded-xl border border-slate-200 p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div>
           <h2 class="font-bold text-slate-900">Kelola Pengguna</h2>
@@ -690,10 +688,9 @@
       <div id="users-list" class="grid grid-cols-1 md:grid-cols-2 gap-3">
         <p class="md:col-span-2 bg-white rounded-xl border border-slate-200 p-6 text-center text-sm text-slate-400">Memuat daftar pengguna...</p>
       </div>
-    </section>
+      </div>
 
-    <!-- TAB: HAK AKSES (khusus Administrator) -->
-    <section id="tab-hak" class="tab-panel hidden">
+      <div id="pengaturan-hak" class="hidden">
       <div class="grid grid-cols-1 lg:grid-cols-[16rem_1fr] gap-4 items-start">
         <div class="bg-white rounded-xl border border-slate-200 p-3 space-y-2">
           <h2 class="font-bold text-slate-900 px-1">Level</h2>
@@ -727,6 +724,17 @@
             </div>
           </form>
         </div>
+      </div>
+      </div>
+
+      <div id="pengaturan-koneksi" class="hidden bg-white rounded-xl border border-slate-200 p-4 sm:p-5 space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <h2 class="font-bold text-slate-900">Koneksi server</h2>
+          <span class="conn-badge"></span>
+        </div>
+        <p id="koneksi-url" class="rounded-lg bg-slate-50 border border-slate-200 px-3 py-2 text-xs text-slate-700 break-all"></p>
+        <p class="text-xs text-slate-600">Alamat ini hanya berlaku di perangkat ini. Bila salah, aplikasi di perangkat ini tidak bisa memuat data.</p>
+        <button id="btn-koneksi-ubah" type="button" class="px-4 py-2 rounded-lg border border-nbc-green text-nbc-green text-xs font-bold hover:bg-green-50">Uji atau ubah koneksi</button>
       </div>
     </section>
 
@@ -1174,6 +1182,6 @@
   <!-- Toast -->
   <div id="toast" class="fixed top-16 right-4 z-50 hidden max-w-sm rounded-xl px-4 py-3 text-xs sm:text-sm font-semibold shadow-lg text-white no-print"></div>
 
-  <script src="./app.js?v=88608538"></script>
+  <script src="./app.js?v=61a9c27d"></script>
 </body>
 </html>

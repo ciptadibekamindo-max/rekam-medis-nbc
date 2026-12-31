@@ -251,6 +251,10 @@ test('menu Pengaturan hanya untuk Administrator dan tersembunyi sejak awal', () 
   ['btn-open-settings', 'btn-open-settings-hp', 'btn-setup-alert-open'].forEach(id =>
     assert.match(html, new RegExp(`id="${id}"[^>]*class="admin-only hidden `), id));
   assert.match(html, /id="btn-login-settings"[^>]*class="hidden /);
+  // Pengguna & Hak Akses menjadi bagian Pengaturan, bukan menu sendiri
+  assert.doesNotMatch(html, /data-tab="(pengguna|hak)"/);
+  const isi = html.slice(html.indexOf('id="tab-pengaturan"'), html.indexOf('id="tab-kosong"'));
+  ['users-list', 'form-access', 'btn-koneksi-ubah'].forEach(id => assert.ok(isi.includes(`id="${id}"`), id));
 });
 
 test('pilihan tindakan: nilai lama di luar daftar tetap ada dan di-escape', () => {
