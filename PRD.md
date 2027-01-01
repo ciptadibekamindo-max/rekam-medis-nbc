@@ -59,9 +59,9 @@
 `Booking`: `id`, `created_at`, `tanggal`, `jam` (teks `HH:mm`), `patient_id`, `no_rm`, `nama_pasien`, `no_wa`, `terapis` (boleh kosong), `tindakan` (rencana), `catatan`, `status`, `visit_id`, `pindah_dari`, `pindah_ke`, `dibuat_oleh`, `diubah_oleh`, `jam_diubah`, `riwayat` (satu baris per perubahan: waktu, petugas, status), `keluhan_utama` (opsional, hanya tampil di booking; tidak otomatis masuk RM).
 `Libur`: `id`, `created_at`, `tanggal`, `terapis` (kosong = klinik tutup), `keterangan`, `dibuat_oleh`.
 - Slot 60 menit sesuai jam buka. Bawaan: Senin–Kamis & Sabtu 09.00–21.00, Jumat 14.00–17.00, Ahad 09.00–19.00, 4 ruangan. Diubah di menu Jadwal oleh yang berhak `atur_klinik` (Script Property `JADWAL_KLINIK`, bukan rahasia).
-- Batas per slot: jumlah ruangan, dan satu pasien per terapis. Yang mengisi slot: `Terjadwal`, `Terkonfirmasi`, `Datang`. Satu pasien hanya boleh punya satu booking menunggu per tanggal. Pasien tanpa booking tidak dihitung.
+- Batas per slot: jumlah ruangan, dan satu pasien per terapis. Yang mengisi slot: `Terjadwal`, `Terkonfirmasi`, `Datang`. Satu pasien maksimal 2 booking per tanggal dengan jam berbeda; yang kedua harus dipastikan petugas dulu. Pasien tanpa booking tidak dihitung.
 - Status: `Terjadwal`, `Terkonfirmasi`, `Ubah Jadwal`, `Datang`, `Batal`, `Tidak datang`. Pindah waktu membuat baris baru dan baris lama menjadi `Ubah Jadwal` + `pindah_ke`; `Ubah Jadwal` tanpa `pindah_ke` tampil di "Perlu dijadwalkan ulang".
-- `Datang` memasukkan pasien ke antrean (terapis ikut terisi). "+ Pasien Datang" di Dashboard ikut menandai booking hari itu.
+- `Datang` memasukkan pasien ke antrean (terapis ikut terisi). Booking kedua ikut kartu yang sama (satu RM) bila kartu itu belum `Selesai` atau selesai setelah jam booking kedua dimulai; bila tidak, dibuat kartu dan RM baru. `Datang` yang salah tekan bisa dikembalikan selama kartunya masih dipakai booking lain. "+ Pasien Datang" di Dashboard ikut menandai booking hari itu.
 - "Belum ada jam" dibaca dari `jadwal_sesi`/`jadwal_kontrol` RM terbaru tiap pasien; RM tidak diubah.
 
 ### Jadwal kerja staf (Sheet: `PolaKerja`, `UbahKerja`; hanya mode Google Sheets)
@@ -129,8 +129,8 @@
 - `POST { action: "create_visit", token, patient_id }` → pasien masuk antrean (status `registrasi`). Ditolak bila pasien itu masih punya kunjungan hari ini yang belum `selesai`.
 - `POST { action: "move_visit", token, id, from, to, terapis? }` → pindah satu tahap maju/mundur. `from` = status yang dilihat petugas; bila status di server sudah berbeda → `{ ok: false, code: "CONFLICT" }`. Maju mengisi `jam_<to>`; mundur mengosongkan `jam_<from>`. Maju butuh hak `antrean`, mundur `mundur_antrean`, dan pindah ke `selesai` butuh `selesai`; tanpa itu → `FORBIDDEN`.
 - `GET ?action=list_bookings&tanggal=...&token=...` (mode Sheets) → `{ tanggal, hariIni, jamSekarang, slots, ruangan, tutup, terapis, terapisLibur, terapisKerja, bookings, belumJam, jadwalUlang, terlewat, pengaturan }`.
-- `POST { action: "save_booking", token, data: { patient_id, tanggal, jam, keluhan_utama, terapis, tindakan, catatan } }` (hak `booking`) → booking baru. Dengan `from_id` = pindah waktu; dengan `id` = ubah keluhan/terapis/tindakan/catatan saja.
-- `POST { action: "set_booking_status", token, id, from, to }` (hak `booking`) → ubah status; `from` usang → `CONFLICT`.
+- `POST { action: "save_booking", token, data: { patient_id, tanggal, jam, keluhan_utama, terapis, tindakan, catatan } }` (hak `booking`) → booking baru. Dengan `from_id` = pindah waktu; dengan `id` = ubah keluhan/terapis/tindakan/catatan saja. Booking kedua pasien pada tanggal yang sama dijawab `BOOKING_KEDUA`; setelah dipastikan, kirim ulang dengan `kedua: true`.
+- `POST { action: "set_booking_status", token, id, from, to }` (hak `booking`) → ubah status; `from` usang → `CONFLICT`. Untuk `Datang`, `antrean` = `baru` atau `ikut`.
 - `POST { action: "set_libur", token, tanggal, terapis, libur, keterangan? }` → libur terapis (hak `booking`) atau klinik (`terapis` kosong, hak `atur_klinik`). `terdampak` = jumlah booking menunggu pada tanggal itu; booking tidak dibatalkan otomatis.
 - `POST { action: "save_jadwal", token, data: { jam: { 0..6: [buka, tutup] | null }, ruangan } }` (hak `atur_klinik`).
 - `GET ?action=list_jadwal_kerja&tanggal=...&token=...` (hak `lihat_kerja`, mode Sheets) → jadwal kerja Senin–Ahad yang memuat tanggal itu: `{ mulai, hariIni, hari, mingguan, staf, bentrok }`.

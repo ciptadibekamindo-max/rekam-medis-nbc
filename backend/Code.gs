@@ -158,6 +158,8 @@ const BOOKING_TEXT_COLS = ['tanggal', 'jam', 'no_rm', 'no_wa', 'catatan', 'riway
 const LIBUR_HEADERS = ['id', 'created_at', 'tanggal', 'terapis', 'keterangan', 'dibuat_oleh'];
 const BOOKING_MENUNGGU = ['Terjadwal', 'Terkonfirmasi'];
 const BOOKING_MENGISI = ['Terjadwal', 'Terkonfirmasi', 'Datang'];
+// Batas booking satu pasien per tanggal (jam berbeda); sama dengan batas tindakan per RM
+const BOOKING_PER_PASIEN = 2;
 // Perpindahan status yang boleh ditekan langsung (pindah waktu lewat save_booking)
 const BOOKING_NEXT = {
   'Terjadwal': ['Terkonfirmasi', 'Ubah Jadwal', 'Datang', 'Batal', 'Tidak datang'],
@@ -1040,12 +1042,26 @@ function addVisit_(patientId, user, terapis) {
   return { visit: visit };
 }
 
+// Booking yang dimaksud saat pasien datang pukul `jam`: paling awal yang slotnya belum habis, atau yang terakhir
+function bookingDatang_(bookings, jam) {
+  const urut = bookings.slice().sort((a, b) => a.jam.localeCompare(b.jam));
+  return urut.find(b => toMinutes_(b.jam) + SLOT_MENIT > toMinutes_(jam)) || urut[urut.length - 1];
+}
+
+// Kartu antrean yang dipakai bersama untuk booking ini: yang belum selesai, atau yang selesainya setelah
+// jam booking dimulai. Kartu yang selesai sebelumnya milik kedatangan lain; pasien kembali = kartu baru.
+function visitBooking_(b) {
+  const visits = listVisitsRaw_().filter(v => v.tanggal === b.tanggal && String(v.patient_id) === String(b.patient_id));
+  return visits.find(v => v.status !== 'selesai') ||
+    visits.filter(v => b.tanggal !== todayWib_() || !v.jam_selesai || wibText_(v.jam_selesai) >= `${b.tanggal} ${b.jam}`).pop();
+}
+
 // Pasien datang: masuk antrean, dan booking-nya hari ini (bila ada) ikut menjadi Datang.
 // Mengembalikan { error } atau { visit }.
 function arriveVisit_(patientId, user, terapis) {
   const day = todayWib_();
-  const booking = listBookingsRaw_().find(b => b.tanggal === day &&
-    String(b.patient_id) === String(patientId) && BOOKING_MENUNGGU.indexOf(b.status) >= 0);
+  const booking = bookingDatang_(listBookingsRaw_().filter(b => b.tanggal === day &&
+    String(b.patient_id) === String(patientId) && BOOKING_MENUNGGU.indexOf(b.status) >= 0), jamWib_());
   const res = addVisit_(patientId, user, terapis || (booking ? booking.terapis : ''));
   if (booking && res.visit) changeBooking_(booking, { status: 'Datang', visit_id: res.visit.id }, user);
   return res;
@@ -1414,6 +1430,12 @@ function handleSaveHariKerja_(body, user) {
 }
 
 // Pesan error bila booking tidak muat di slot, atau ''. `ignoreId` = booking yang sedang dipindah/diubah.
+// Booking lain milik pasien yang sama pada tanggal itu
+function bookingPasien_(b, bookings, ignoreId) {
+  return bookings.filter(x => x.tanggal === b.tanggal && String(x.id) !== String(ignoreId || '') &&
+    String(x.patient_id) === String(b.patient_id) && BOOKING_MENGISI.indexOf(x.status) >= 0);
+}
+
 function slotError_(b, bookings, ignoreId) {
   const cfg = jadwalKlinik_();
   const libur = listLibur_().filter(l => l.tanggal === b.tanggal);
@@ -1423,8 +1445,9 @@ function slotError_(b, bookings, ignoreId) {
   const kerja = b.terapis ? kerjaError_(kerjaData_(), b.terapis, b.tanggal, b.jam) : '';
   if (kerja) return kerja;
   const others = bookings.filter(x => x.tanggal === b.tanggal && String(x.id) !== String(ignoreId || ''));
-  const dup = others.find(x => String(x.patient_id) === String(b.patient_id) && BOOKING_MENUNGGU.indexOf(x.status) >= 0);
-  if (dup) return `${b.nama_pasien} sudah punya booking pukul ${jamText_(dup.jam)} pada tanggal ini.`;
+  const milik = bookingPasien_(b, bookings, ignoreId);
+  if (milik.some(x => x.jam === b.jam)) return `${b.nama_pasien} sudah punya booking pukul ${jamText_(b.jam)} pada tanggal ini.`;
+  if (milik.length >= BOOKING_PER_PASIEN) return `${b.nama_pasien} sudah punya ${BOOKING_PER_PASIEN} booking pada tanggal ini (pukul ${milik.map(x => jamText_(x.jam)).join(' dan ')}).`;
   const same = others.filter(x => x.jam === b.jam && BOOKING_MENGISI.indexOf(x.status) >= 0);
   if (same.length >= cfg.ruangan) return `Pukul ${jamText_(b.jam)} sudah penuh (${cfg.ruangan} ruangan).`;
   if (b.terapis && same.some(x => x.terapis === b.terapis)) return `${b.terapis} sudah punya pasien pukul ${jamText_(b.jam)}.`;
@@ -1485,6 +1508,7 @@ function jadwalHarian_(tanggal) {
   const tutup = libur.find(l => l.tanggal === day && !l.terapis);
   const kerja = terapisKerja_(kerjaData_(), day);
   const visitIds = new Set(listVisitsRaw_().map(v => String(v.id)));
+  const byVisit = hitung_(bookings.filter(b => b.status === 'Datang' && b.visit_id), b => String(b.visit_id));
   const byTime = (a, b) => `${a.tanggal} ${a.jam} ${a.created_at}`.localeCompare(`${b.tanggal} ${b.jam} ${b.created_at}`);
   return {
     tanggal: day,
@@ -1496,9 +1520,13 @@ function jadwalHarian_(tanggal) {
     terapis: terapisNames_(),
     terapisLibur: Object.keys(kerja).filter(n => kerja[n].kode && !kerja[n].jam),
     terapisKerja: kerja,
-    // antrean_ada = false: kunjungannya sudah dihapus, booking boleh dikembalikan
+    // antrean_ada = false: kunjungannya sudah dihapus, booking boleh dikembalikan.
+    // antrean_bersama: kartunya juga dipakai booking lain, jadi booking ini boleh dikembalikan tanpa menghapus kartu
     bookings: bookings.filter(b => b.tanggal === day).sort(byTime)
-      .map(b => Object.assign(b, { antrean_ada: visitIds.has(String(b.visit_id)) })),
+      .map(b => Object.assign(b, {
+        antrean_ada: visitIds.has(String(b.visit_id)),
+        antrean_bersama: b.status === 'Datang' && byVisit.get(String(b.visit_id)) > 1
+      })),
     belumJam: tutup ? [] : withoutTime_(day, bookings),
     jadwalUlang: bookings.filter(b => b.status === 'Ubah Jadwal' && !b.pindah_ke).sort(byTime),
     terlewat: bookings.filter(b => b.tanggal < today && BOOKING_MENUNGGU.indexOf(b.status) >= 0).sort(byTime),
@@ -1565,6 +1593,14 @@ function handleSaveBooking_(body, user) {
   });
   const err = slotError_(row, bookings, old ? old.id : '');
   if (err) return jsonResponse_({ ok: false, error: err });
+  // Booking kedua pada hari yang sama harus disengaja: petugas memastikan dulu, lalu dikirim ulang dengan `kedua`
+  const lain = bookingPasien_(row, bookings, old ? old.id : '')[0];
+  if (lain && body.kedua !== true) {
+    return jsonResponse_({
+      ok: false, code: 'BOOKING_KEDUA',
+      error: `${row.nama_pasien} sudah punya booking pukul ${jamText_(lain.jam)}${lain.tindakan ? ` (${lain.tindakan})` : ''} pada tanggal ini.`
+    });
+  }
   appendObjectsToSheet_('Booking', BOOKING_HEADERS, [row], BOOKING_TEXT_COLS);
   if (old) {
     changeBooking_(old, { status: 'Ubah Jadwal', pindah_ke: row.id }, user, `Ubah Jadwal ke ${row.tanggal} ${jamText_(row.jam)}`);
@@ -1585,10 +1621,12 @@ function handleSetBookingStatus_(body, user) {
   }
   const today = todayWib_();
   const fields = { status: to };
+  let antrean;
 
   if (to === 'Datang') {
-    // Pasien mungkin sudah dimasukkan ke antrean tanpa lewat booking: tautkan saja
-    let visit = listVisitsRaw_().find(v => v.tanggal === b.tanggal && String(v.patient_id) === String(b.patient_id));
+    // Pasien mungkin sudah di antrean (tanpa lewat booking, atau lewat booking sebelumnya): tautkan saja
+    let visit = visitBooking_(b);
+    antrean = visit ? 'ikut' : 'baru';
     if (!visit) {
       if (b.tanggal !== today) return jsonResponse_({ ok: false, error: 'Datang hanya bisa ditekan pada hari booking.' });
       const res = addVisit_(b.patient_id, user, b.terapis);
@@ -1602,7 +1640,8 @@ function handleSetBookingStatus_(body, user) {
     return jsonResponse_({ ok: false, error: 'Waktu booking belum tiba.' });
   }
   if (to === 'Terjadwal') {
-    if (b.status === 'Datang' && listVisitsRaw_().some(v => String(v.id) === String(b.visit_id))) {
+    const bersama = bookings.some(x => x !== b && x.status === 'Datang' && b.visit_id && String(x.visit_id) === String(b.visit_id));
+    if (b.status === 'Datang' && !bersama && listVisitsRaw_().some(v => String(v.id) === String(b.visit_id))) {
       return jsonResponse_({ ok: false, error: 'Pasien masih ada di antrean. Hapus dulu dari antrean bila salah tekan.' });
     }
     // Pada hari yang sama jam yang sudah lewat tetap boleh, mis. pasien ternyata datang terlambat
@@ -1614,7 +1653,7 @@ function handleSetBookingStatus_(body, user) {
   const dariBatal = b.status === 'Batal' && to === 'Terjadwal';
   changeBooking_(b, fields, user, to === 'Terjadwal' ? 'dikembalikan ke Terjadwal' : to);
   const jenis = dariBatal ? jenisBooking_(b)[0] : { Terkonfirmasi: 'konfirmasi', Batal: 'batal', 'Tidak datang': 'tidak_datang' }[to];
-  return jsonResponse_({ ok: true, data: b, waOtomatis: antrePesan_(b, jenis, user, dariBatal) });
+  return jsonResponse_({ ok: true, data: b, antrean: antrean, waOtomatis: antrePesan_(b, jenis, user, dariBatal) });
 }
 
 // Tandai / batalkan libur. terapis kosong = klinik (hak atur_klinik).

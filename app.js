@@ -2856,7 +2856,7 @@ function renderBookingCard(b, day, withDate = false) {
       buttons.push(bookingButton('booking-move', b.id, 'Pilih waktu', green));
       if (b.tanggal >= day.hariIni) status('Terjadwal', 'Kembalikan');
       status('Batal', 'Batal', red);
-    } else if (b.tanggal >= day.hariIni && (['Batal', 'Tidak datang'].includes(b.status) || (b.status === 'Datang' && b.antrean_ada === false))) {
+    } else if (b.tanggal >= day.hariIni && (['Batal', 'Tidak datang'].includes(b.status) || (b.status === 'Datang' && (b.antrean_ada === false || b.antrean_bersama)))) {
       status('Terjadwal', 'Kembalikan');
     }
   }
@@ -2975,7 +2975,9 @@ function setBookingStatus(id, to, btn) {
     const res = await apiPost({ action: 'set_booking_status', id: b.id, from: b.status, to });
     if (!res.ok) throw new Error(res.error || 'Gagal mengubah status booking.');
     if (state.bookingForm) closeBookingForm();
-    showToast(to === 'Datang' && b.tanggal === state.jadwal?.hariIni ? `${b.nama_pasien} masuk antrean.` : `Booking ${b.nama_pasien}: ${to}.${waOtomatisText(res)}`);
+    showToast(to === 'Datang' && b.tanggal === state.jadwal?.hariIni
+      ? (res.antrean === 'ikut' ? `${b.nama_pasien} sudah di antrean. Booking ini ikut kartu yang sama.` : `${b.nama_pasien} masuk antrean.`)
+      : `Booking ${b.nama_pasien}: ${to}.${waOtomatisText(res)}`);
   });
 }
 
@@ -3139,7 +3141,12 @@ function handleBookingSubmit(e) {
   if (form.patient) data.patient_id = form.patient.id;
   const ref = form.mode === 'ubah' ? { id: form.booking.id } : form.mode === 'pindah' ? { from_id: form.booking.id } : {};
   runJadwalAction($('btn-booking-save'), 'Menyimpan...', async () => {
-    const res = await apiPost({ action: 'save_booking', data, ...ref });
+    const kirim = extra => apiPost({ action: 'save_booking', data, ...ref, ...extra });
+    let res = await kirim({});
+    if (res.code === 'BOOKING_KEDUA') {
+      if (!confirm(`${res.error} Tetap simpan booking pukul ${jamText(data.jam)}?`)) return;
+      res = await kirim({ kedua: true });
+    }
     if (res.code === 'CONFLICT') {
       closeBookingForm();
       throw new Error(res.error);

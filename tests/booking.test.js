@@ -58,7 +58,7 @@ test('ditolak: terapis bentrok, ruangan penuh, di luar jam, lewat, pasien dobel,
   const { book } = setup();
   assert.equal(book(0, SENIN, '09:00', 'Ani').ok, true);
   assert.match(book(1, SENIN, '09:00', 'Ani').error, /Ani sudah punya pasien pukul 09\.00/);
-  assert.match(book(0, SENIN, '11:00').error, /sudah punya booking pukul 09\.00/);
+  assert.match(book(0, SENIN, '09:00', 'Budi').error, /sudah punya booking pukul 09\.00/);
   assert.equal(book(1, SENIN, '09:00', 'Budi').ok, true);
   assert.equal(book(2, SENIN, '09:00').ok, true);
   assert.equal(book(3, SENIN, '09:00').ok, true); // "belum ditentukan" boleh lebih dari satu
@@ -243,4 +243,84 @@ test('tanpa hak atur booking hanya bisa melihat; nama pasien ikut diperbarui', (
   assert.equal(gas.post({ action: 'set_booking_status', token: budi }).code, 'FORBIDDEN');
   gas.post({ action: 'update_patient', token: own, id: p[0].id, data: { nama: 'Siti Baru', no_wa: '0822' } });
   assert.equal(day(SENIN).bookings[0].nama_pasien, 'Siti Baru');
+});
+
+// ---- Dua booking pada hari yang sama ----
+const KEDUA = { kedua: true };
+// Dua booking Siti hari ini: 13.00 (Ani) dan 14.00 (Budi)
+function duaHariIni(s) {
+  const a = s.book(0, SENIN, '13:00', 'Ani').data, b = s.book(0, SENIN, '14:00', 'Budi', KEDUA).data;
+  [a, b].forEach(x => s.force(x.id, { tanggal: today() }));
+  return [a, b];
+}
+const isiKunjungan = (gas, id, o) => { const k = gas.sheet('Kunjungan'), r = k.find(x => x[0] === id); Object.entries(o).forEach(([f, v]) => { r[k[0].indexOf(f)] = v; }); };
+const jamWib = jam => new Date(`${today()}T${jam}:00+07:00`).toISOString();
+
+test('booking kedua pada hari yang sama: minta kepastian dulu, maksimal dua, jam harus berbeda', () => {
+  const { gas, depan, p, book } = setup();
+  const a = gas.post({ action: 'save_booking', token: depan, data: { patient_id: p[0].id, tanggal: SENIN, jam: '13:00', terapis: 'Ani', tindakan: 'Bekam Basah' } });
+  assert.equal(a.ok, true);
+  const tanya = book(0, SENIN, '14:00', 'Ani');
+  assert.deepEqual([tanya.ok, tanya.code], [false, 'BOOKING_KEDUA']);
+  assert.match(tanya.error, /Siti sudah punya booking pukul 13\.00 \(Bekam Basah\) pada tanggal ini\./);
+  assert.equal(rows(gas, 'Booking').length, 1);
+  assert.match(book(0, SENIN, '13:00', 'Budi', KEDUA).error, /sudah punya booking pukul 13\.00/);
+  assert.equal(book(0, SENIN, '14:00', 'Ani', KEDUA).ok, true); // terapis yang sama boleh
+  assert.match(book(0, SENIN, '15:00', '', KEDUA).error, /sudah punya 2 booking/);
+  assert.equal(book(0, JUMAT, '14:00').ok, true); // hari lain tidak terpengaruh
+});
+
+test('booking kedua tetap tunduk pada terapis dan ruangan; pindah waktu ke hari yang sudah ada booking juga bertanya', () => {
+  const { gas, depan, book } = setup();
+  book(0, SENIN, '13:00', 'Ani');
+  book(1, SENIN, '14:00', 'Budi');
+  assert.match(book(0, SENIN, '14:00', 'Budi', KEDUA).error, /Budi sudah punya pasien pukul 14\.00/);
+  const lain = book(0, JUMAT, '14:00').data;
+  const pindah = extra => gas.post({ action: 'save_booking', token: depan, from_id: lain.id, data: { tanggal: SENIN, jam: '15:00' }, ...extra });
+  assert.equal(pindah({}).code, 'BOOKING_KEDUA');
+  assert.equal(pindah(KEDUA).ok, true);
+});
+
+test('Datang pada booking kedua ikut kartu antrean yang belum selesai', () => {
+  const s = setup(), [a, b] = duaHariIni(s);
+  const x = s.set(a, 'Datang'), y = s.set(b, 'Datang');
+  assert.deepEqual([x.antrean, y.antrean], ['baru', 'ikut']);
+  assert.equal(y.data.visit_id, x.data.visit_id);
+  assert.equal(rows(s.gas, 'Kunjungan').length, 1);
+});
+
+test('Datang kedua: kartu yang selesai sebelum jamnya tidak dipakai lagi, yang selesai sesudahnya dipakai', () => {
+  for (const [selesai, jumlah] of [['13:40', 2], ['14:50', 1]]) {
+    const s = setup(), [a, b] = duaHariIni(s);
+    const v = s.set(a, 'Datang').data.visit_id;
+    isiKunjungan(s.gas, v, { status: 'selesai', jam_selesai: jamWib(selesai) });
+    const y = s.set(b, 'Datang');
+    assert.equal(y.ok, true, y.error);
+    assert.equal(rows(s.gas, 'Kunjungan').length, jumlah, selesai);
+    if (jumlah === 2) assert.equal(rows(s.gas, 'Kunjungan')[1].terapis, 'Budi');
+  }
+});
+
+test('Datang yang salah tekan pada kartu bersama bisa dikembalikan tanpa menghapus antrean', () => {
+  const s = setup(), [a, b] = duaHariIni(s);
+  s.set(a, 'Datang');
+  const y = s.set(b, 'Datang').data;
+  assert.deepEqual(s.day().bookings.map(x => x.antrean_bersama), [true, true]);
+  const z = s.set(y, 'Terjadwal');
+  assert.equal(z.ok, true, z.error);
+  assert.deepEqual(rows(s.gas, 'Booking').map(x => x.status), ['Datang', 'Terjadwal']);
+  assert.equal(rows(s.gas, 'Kunjungan').length, 1);
+  const x = s.day().bookings[0];
+  assert.equal(x.antrean_bersama, false);
+  assert.match(s.set(x, 'Terjadwal').error, /masih ada di antrean/);
+});
+
+test('"+ Pasien Datang" menandai booking yang sedang berjalan atau paling dekat, bukan yang jamnya sudah habis', () => {
+  const ctx = require('./gas-harness').loadGas().ctx;
+  const pilih = (jam, ...list) => ctx.bookingDatang_(list.map(j => ({ jam: j })), jam).jam;
+  assert.equal(pilih('12:45', '14:00', '13:00'), '13:00');
+  assert.equal(pilih('13:40', '13:00', '14:00'), '13:00');
+  assert.equal(pilih('17:50', '09:00', '18:00'), '18:00');
+  assert.equal(pilih('20:30', '09:00', '18:00'), '18:00');
+  assert.equal(ctx.bookingDatang_([], '10:00'), undefined);
 });
