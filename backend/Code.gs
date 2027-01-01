@@ -219,6 +219,8 @@ const PESAN_OTOMATIS_BAWAAN = {
 const PESAN_JAM_KIRIM = ['07:00', '21:00']; // di luar jam ini pesan otomatis menunggu
 const PESAN_KEDALUWARSA_MS = 24 * 60 * 60 * 1000;
 const PESAN_MACET_MS = 10 * 60 * 1000;
+// Status salinan malam (satu baris), ditulis proyek Apps Script terpisah: backend/Salinan.gs
+const SALINAN_HEADERS = ['id', 'jam_coba', 'status', 'galat', 'jam_berhasil', 'nama_salinan', 'jumlah_pasien'];
 const SLOT_MENIT = 60;
 // Bawaan bila Administrator belum mengubah lewat menu Jadwal (0 = Ahad … 6 = Sabtu)
 const JADWAL_BAWAAN = {
@@ -3488,7 +3490,9 @@ function doGet(e) {
     }
     if (action === 'dashboard') {
       // dbMode dipakai semua menu; angka ringkasannya hanya untuk yang berhak
-      return jsonResponse_({ ok: true, data: hasHak_(user, 'lihat_antrean') ? getDashboard_() : { dbMode: getDbMode_() } });
+      const data = hasHak_(user, 'lihat_antrean') ? getDashboard_() : { dbMode: getDbMode_() };
+      if (user.role === 'administrator' && data.dbMode === 'sheets') data.salinan = readSheetIfExists_('Salinan', SALINAN_HEADERS)[0] || null;
+      return jsonResponse_({ ok: true, data: data });
     }
     if (action === 'list_patients') {
       if (p.versi !== undefined && getDbMode_() === 'sheets') return jsonResponse_(Object.assign({ ok: true }, sinkronPasien_(p.versi)));

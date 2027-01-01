@@ -110,6 +110,13 @@
 - Dicetak dari kartu antrean atau kartu pasien (identitas terisi; No. Urut = urutan datang hari itu), atau **LDP Kosong** di menu Pasien. Keluhan dan tindakan yang diinginkan dari registrasi hanya tercetak pada kunjungan pertama; bila RM kunjungan itu sudah ada, keluhannya dari RM.
 - Tahap berikutnya (belum dibuat): upload scan LDP oleh admin setelah Selesai, disimpan di Google Drive klinik yang tidak dibagikan, dengan pengingat sampai diupload.
 
+### Salinan data setiap malam (Sheet: `Salinan`; hanya mode Google Sheets)
+- `backend/Salinan.gs` dipasang sebagai proyek Apps Script **terpisah** ("Salinan NBC"), karena butuh izin Google Drive. Jangan dipindah ke `Code.gs`: izin baru di sana bisa menghentikan aplikasi.
+- Pukul 22.00–23.00 WIB seluruh Google Sheets disalin ke folder Drive `Salinan Rekam Medis NBC` (milik pemilik skrip, tidak dibagikan), lalu jumlah baris tiap sheet dicocokkan. Disimpan 14 salinan terakhir; yang lebih lama masuk Sampah, hanya file yang dibuat skrip ini.
+- Jumlah pasien turun lebih dari 10%: status `Peringatan` dan salinan lama tidak dibuang sampai `terimaJumlahPasien` dijalankan.
+- Sheet `Salinan` berisi satu baris status. `GET dashboard` menyertakannya sebagai `salinan` hanya untuk Administrator; gagal atau lebih dari 36 jam tanpa salinan tampil sebagai peringatan merah.
+- Memulihkan: ganti `SPREADSHEET_ID` di Script Properties proyek utama dengan ID salinan yang dipilih.
+
 ## 4. Kontrak Endpoint REST API (`Code.gs`)
 - Semua aksi selain `ping` dan `login` wajib mengirim `token` sesi. Token tidak valid/kedaluwarsa → `{ ok: false, code: "AUTH" }`; aksi tanpa hak akses → `{ ok: false, code: "FORBIDDEN" }`. Kolom RM di bagian yang tidak berhak diabaikan saat simpan (nilai lama tidak berubah).
 - `POST { action: "login", username, pin }` → `{ ok, data: { token, expiresAt, user } }` (sesi 7 hari; tiap 5x PIN salah berturut-turut → dikunci bertahap 15 menit, 1 jam, lalu 24 jam; reset PIN oleh admin membuka kunci).

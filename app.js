@@ -1197,8 +1197,30 @@ async function refreshAll(searchRec = '', penuhPasien = false) {
 }
 
 // ---------------- Render UI ----------------
+const SALINAN_TELAT_MS = 36 * 60 * 60 * 1000;
+
+// Masalah pada salinan malam untuk ditampilkan ke Administrator, atau '' bila baik / belum dipasang
+function salinanMasalah(s, kini = Date.now()) {
+  if (!s) return '';
+  const terakhir = s.jam_berhasil ? ` Salinan terakhir yang berhasil: ${pesanWaktu(s.jam_berhasil)}.` : ' Belum ada salinan yang berhasil.';
+  if (s.status === 'Gagal') return `Salinan data otomatis gagal: ${s.galat || 'sebab tidak diketahui'}.${terakhir}`;
+  if (s.status === 'Peringatan') return `Periksa data pasien. ${s.galat || ''} Salinan lama tidak dihapus sampai Anda memeriksanya.`;
+  if (!(kini - Date.parse(s.jam_berhasil) < SALINAN_TELAT_MS)) return `Salinan data otomatis tidak berjalan.${terakhir} Periksa menu Triggers di proyek Apps Script "Salinan NBC".`;
+  return '';
+}
+
+function renderSalinan() {
+  const s = (state.dashboard || {}).salinan;
+  const masalah = salinanMasalah(s);
+  $('salinan-alert').textContent = masalah;
+  $('salinan-alert').classList.toggle('hidden', !masalah);
+  $('salinan-info').textContent = s === undefined ? ''
+    : s && s.jam_berhasil ? `Salinan data terakhir: ${pesanWaktu(s.jam_berhasil)}.` : 'Salinan data otomatis belum dipasang.';
+}
+
 function renderDashboard() {
   const d = state.dashboard || {};
+  renderSalinan();
   $('stat-patients').textContent = d.totalPasien ?? 0;
   $('stat-records').textContent = d.totalKunjungan ?? 0;
   $('stat-month').textContent = d.kunjunganBulanIni ?? 0;
