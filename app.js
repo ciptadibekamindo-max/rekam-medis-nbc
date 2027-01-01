@@ -1220,7 +1220,7 @@ function updateLabStatuses() {
     const st = labStatus(f.kind, $(f.input).value, { jenis, jk });
     const el = $(`${f.input}-status`);
     el.textContent = st ? LAB_STATUS_LABEL[st] : '';
-    el.className = `lab-status mt-1 text-[11px] font-semibold ${LAB_STATUS_CLASS[st] || ''}`;
+    el.className = `lab-status mt-1 text-mini font-semibold ${LAB_STATUS_CLASS[st] || ''}`;
   });
 }
 
@@ -1244,7 +1244,7 @@ function renderSessionForm() {
       <ol class="grid grid-cols-1 lg:grid-cols-2 gap-2">${dates.map((d, i) => `
         <li class="flex flex-wrap items-center justify-between gap-2 border border-slate-200 rounded-lg px-3 py-1.5 text-xs">
           <span><strong>Sesi ${i + 1}</strong> • <span class="session-label">${escapeHtml(formatSessionDate(d))}</span></span>
-          <input type="date" data-session-index="${i}" value="${escapeHtml(d)}" aria-label="Ubah tanggal sesi ${i + 1}" class="rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs">
+          <input type="date" data-session-index="${i}" value="${escapeHtml(d)}" aria-label="Ubah tanggal sesi ${i + 1}" class="rounded-lg border border-slate-300 bg-white px-2 py-1 text-sm">
         </li>`).join('')}</ol>`;
 }
 
@@ -1409,7 +1409,7 @@ function renderPatients() {
       <div>
         <div class="flex items-start justify-between gap-2">
           <h3 class="font-bold text-slate-900 text-sm">${escapeHtml(p.nama)}</h3>
-          <span class="text-[11px] font-semibold bg-green-50 text-nbc-green border border-green-200 rounded px-2 py-0.5">${escapeHtml(p.no_rm)}</span>
+          <span class="text-mini font-semibold bg-green-50 text-nbc-green border border-green-200 rounded px-2 py-0.5">${escapeHtml(p.no_rm)}</span>
         </div>
         <p class="text-xs text-slate-500 mt-1">WA: ${escapeHtml(p.no_wa)} • ${p.jenis_kelamin === 'P' ? 'Perempuan' : 'Laki-laki'}</p>
         ${p.alamat ? `<p class="text-xs text-slate-500 mt-0.5">${escapeHtml(p.alamat)}</p>` : ''}
@@ -1435,15 +1435,15 @@ function renderRecords() {
   }
   list.innerHTML = state.records.map(r => {
     const waBadge = r.wa_terkirim
-      ? '<span class="text-[11px] font-semibold bg-green-50 text-nbc-green border border-green-200 px-2 py-0.5 rounded-full">WA Terkirim</span>'
-      : '<span class="text-[11px] font-medium bg-slate-100 text-slate-500 border border-slate-200 px-2 py-0.5 rounded-full">WA Belum</span>';
+      ? '<span class="text-mini font-semibold bg-green-50 text-nbc-green border border-green-200 px-2 py-0.5 rounded-full">WA Terkirim</span>'
+      : '<span class="text-mini font-medium bg-slate-100 text-slate-500 border border-slate-200 px-2 py-0.5 rounded-full">WA Belum</span>';
     const kontrolBadge = r.jadwal_kontrol
-      ? `<span class="text-[11px] font-semibold bg-yellow-50 text-amber-800 border border-yellow-300 px-2 py-0.5 rounded-full">Kontrol: ${formatDateId(r.jadwal_kontrol)}</span>`
+      ? `<span class="text-mini font-semibold bg-yellow-50 text-amber-800 border border-yellow-300 px-2 py-0.5 rounded-full">Kontrol: ${formatDateId(r.jadwal_kontrol)}</span>`
       : '';
     const labLine = formatLabSummary(r, recordJk(r));
     const kategori = kategoriSummary(r);
     const kategoriBadge = kategori
-      ? `<span class="text-[11px] font-semibold bg-white text-slate-700 border border-slate-300 px-2 py-0.5 rounded-full">${escapeHtml(kategori)}</span>`
+      ? `<span class="text-mini font-semibold bg-white text-slate-700 border border-slate-300 px-2 py-0.5 rounded-full">${escapeHtml(kategori)}</span>`
       : '';
     const sesi = parseSessions(r.jadwal_sesi);
     return `
@@ -1862,11 +1862,11 @@ function renderUsers() {
   list.innerHTML = state.users.map(u => {
     const isSelf = state.user && String(state.user.id) === String(u.id);
     const roleBadge = u.role !== 'terapis'
-      ? `<span class="text-[11px] font-semibold bg-yellow-50 text-amber-800 border border-yellow-300 rounded px-2 py-0.5">${escapeHtml(levelName(u))}</span>`
-      : '<span class="text-[11px] font-semibold bg-green-50 text-nbc-green border border-green-200 rounded px-2 py-0.5">Terapis</span>';
+      ? `<span class="text-mini font-semibold bg-yellow-50 text-amber-800 border border-yellow-300 rounded px-2 py-0.5">${escapeHtml(levelName(u))}</span>`
+      : '<span class="text-mini font-semibold bg-green-50 text-nbc-green border border-green-200 rounded px-2 py-0.5">Terapis</span>';
     const statusBadge = u.aktif
       ? ''
-      : '<span class="text-[11px] font-semibold bg-red-50 text-nbc-red border border-red-200 rounded px-2 py-0.5">Nonaktif</span>';
+      : '<span class="text-mini font-semibold bg-red-50 text-nbc-red border border-red-200 rounded px-2 py-0.5">Nonaktif</span>';
     return `
       <div class="bg-white rounded-xl border border-slate-200 p-4 flex flex-col justify-between gap-3 ${u.aktif ? '' : 'opacity-70'}">
         <div>
@@ -2235,9 +2235,9 @@ function setVisitMessage(msg) {
 // Untuk kunjungan yang belum punya RM
 function isiRmButton(v) {
   const dulu = needsDataAwal(v);
-  if (!can('rm_awal')) return dulu ? '<span class="px-2 py-1 rounded-md text-[11px] font-semibold text-yellow-900 bg-yellow-50">Menunggu data awal RM</span>' : '';
+  if (!can('rm_awal')) return dulu ? '<span class="px-2 py-1 rounded-md text-mini font-semibold text-yellow-900 bg-yellow-50">Menunggu data awal RM</span>' : '';
   const style = dulu ? 'bg-nbc-green text-white hover:bg-nbc-dark' : 'border border-nbc-green text-nbc-green hover:bg-green-50';
-  return `<button type="button" data-action="visit-record" data-id="${escapeHtml(v.id)}" class="px-2 py-1 rounded-md text-[11px] font-semibold transition ${style}">${canClinical() ? 'Isi RM' : 'Isi data awal RM'}</button>`;
+  return `<button type="button" data-action="visit-record" data-id="${escapeHtml(v.id)}" class="px-2 py-1 rounded-md text-mini font-semibold transition ${style}">${canClinical() ? 'Isi RM' : 'Isi data awal RM'}</button>`;
 }
 
 // Tombol ke tahap berikutnya, atau keterangan apa yang ditunggu
@@ -2245,10 +2245,10 @@ function lanjutButton(v) {
   const { next } = visitNeighbors(v.status);
   if (!next || needsDataAwal(v)) return '';
   if (next === 'terapi' && (!can('rm_tindakan') || !rmLengkap(v))) {
-    return can('rm_tindakan') ? '' : `<span class="px-2 py-1 rounded-md text-[11px] font-semibold text-yellow-900 bg-yellow-50">Menunggu ${rmLengkap(v) ? 'Terapis' : 'Terapis melengkapi RM'}</span>`;
+    return can('rm_tindakan') ? '' : `<span class="px-2 py-1 rounded-md text-mini font-semibold text-yellow-900 bg-yellow-50">Menunggu ${rmLengkap(v) ? 'Terapis' : 'Terapis melengkapi RM'}</span>`;
   }
   if (!can(next === 'selesai' ? 'selesai' : 'antrean')) return '';
-  return `<button type="button" data-action="visit-move" data-id="${escapeHtml(v.id)}" data-to="${next}" class="px-2 py-1 rounded-md text-[11px] font-semibold transition bg-nbc-green text-white hover:bg-nbc-dark">${escapeHtml(VISIT_LABEL[next])} →</button>`;
+  return `<button type="button" data-action="visit-move" data-id="${escapeHtml(v.id)}" data-to="${next}" class="px-2 py-1 rounded-md text-mini font-semibold transition bg-nbc-green text-white hover:bg-nbc-dark">${escapeHtml(VISIT_LABEL[next])} →</button>`;
 }
 
 function renderVisitCard(v) {
@@ -2260,7 +2260,7 @@ function renderVisitCard(v) {
     ...(v.tindakan || []).map(t => `${t.jenis}${t.terapis ? `: ${t.terapis}` : ''}`),
     v.status === 'selesai' && v.oleh_selesai ? `Selesai: ${[v.oleh_selesai, formatTimeId(v.jam_selesai)].filter(Boolean).join(', ')}` : ''
   ].filter(Boolean);
-  const btnBase = 'px-2 py-1 rounded-md text-[11px] font-semibold transition';
+  const btnBase = 'px-2 py-1 rounded-md text-mini font-semibold transition';
   const buttons = [];
   const steril = sterilInfo(v);
   if (steril.items.length && !steril.belum.length) {
@@ -2284,9 +2284,9 @@ function renderVisitCard(v) {
   return `
     <div class="rounded-lg border border-slate-200 bg-white p-2.5 space-y-1.5">
       <p class="font-semibold text-sm text-slate-900 truncate">${escapeHtml(v.nama_pasien)}</p>
-      <p class="text-[11px] text-slate-500">${info.map(escapeHtml).join(' • ')}</p>
-      ${petugas.map(p => `<p class="text-[11px] text-slate-600">${escapeHtml(p)}</p>`).join('')}
-      ${steril.wajib && steril.belum.length ? `<p class="text-[11px] font-semibold text-nbc-red bg-red-50 rounded px-1.5 py-1">Belum steril: ${escapeHtml(steril.belum.join(', '))}</p>` : ''}
+      <p class="text-mini text-slate-500">${info.map(escapeHtml).join(' • ')}</p>
+      ${petugas.map(p => `<p class="text-mini text-slate-600">${escapeHtml(p)}</p>`).join('')}
+      ${steril.wajib && steril.belum.length ? `<p class="text-mini font-semibold text-nbc-red bg-red-50 rounded px-1.5 py-1">Belum steril: ${escapeHtml(steril.belum.join(', '))}</p>` : ''}
       <div class="flex flex-wrap gap-1">${buttons.join('')}</div>
     </div>`;
 }
@@ -2296,7 +2296,7 @@ function sterilButton(v) {
   const s = sterilInfo(v);
   if (!can('steril') || !s.items.length || !(v.status === 'terapi' || s.wajib || (v.steril || []).length)) return '';
   const style = s.wajib && s.belum.length ? 'bg-nbc-red text-white hover:bg-red-700' : 'border border-slate-300 text-slate-600 hover:bg-slate-50';
-  return `<button type="button" data-action="steril-open" data-id="${escapeHtml(v.id)}" class="px-2 py-1 rounded-md text-[11px] font-semibold transition ${style}">Sterilisasi</button>`;
+  return `<button type="button" data-action="steril-open" data-id="${escapeHtml(v.id)}" class="px-2 py-1 rounded-md text-mini font-semibold transition ${style}">Sterilisasi</button>`;
 }
 
 function renderVisits() {
@@ -2307,7 +2307,7 @@ function renderVisits() {
         <span>${escapeHtml(VISIT_LABEL[step])}</span>
         <span class="px-2 py-0.5 rounded-full bg-slate-100 text-slate-600">${groups[step].length}</span>
       </p>
-      ${groups[step].length ? groups[step].map(renderVisitCard).join('') : '<p class="text-[11px] text-slate-400 text-center py-3">Kosong</p>'}
+      ${groups[step].length ? groups[step].map(renderVisitCard).join('') : '<p class="text-mini text-slate-400 text-center py-3">Kosong</p>'}
     </div>`).join('');
 }
 
@@ -2317,11 +2317,11 @@ function renderVisitHistoryItem(v) {
     <div class="rounded-lg border border-slate-200 bg-white p-3 space-y-1.5">
       <div class="flex items-start justify-between gap-2">
         <p class="font-semibold text-sm text-slate-900 min-w-0 break-words">${escapeHtml(v.nama_pasien)} <span class="font-normal text-slate-500">• ${escapeHtml(v.no_rm)}</span></p>
-        <span class="shrink-0 px-2 py-0.5 rounded-full text-[11px] font-semibold ${v.status === 'selesai' ? 'bg-green-50 text-nbc-green' : 'bg-yellow-50 text-yellow-900'}">${escapeHtml(VISIT_LABEL[v.status] || v.status)}</span>
+        <span class="shrink-0 px-2 py-0.5 rounded-full text-mini font-semibold ${v.status === 'selesai' ? 'bg-green-50 text-nbc-green' : 'bg-yellow-50 text-yellow-900'}">${escapeHtml(VISIT_LABEL[v.status] || v.status)}</span>
       </div>
       ${visitTimeline(v).map(l => `<p class="text-xs text-slate-600 flex gap-2"><span class="w-10 shrink-0 text-slate-400">${escapeHtml(l.jam || '-')}</span><span class="w-20 shrink-0">${escapeHtml(l.tahap)}</span><span class="min-w-0 break-words font-medium text-slate-800">${escapeHtml(l.oleh)}</span></p>`).join('')}
       <div class="flex flex-wrap gap-1">
-        ${v.record_id && can('lihat_rm') ? `<button type="button" data-action="visit-view-record" data-id="${escapeHtml(v.id)}" class="px-2 py-1 rounded-md text-[11px] font-semibold transition border border-nbc-green text-nbc-green hover:bg-green-50">Lihat RM</button>` : ''}
+        ${v.record_id && can('lihat_rm') ? `<button type="button" data-action="visit-view-record" data-id="${escapeHtml(v.id)}" class="px-2 py-1 rounded-md text-mini font-semibold transition border border-nbc-green text-nbc-green hover:bg-green-50">Lihat RM</button>` : ''}
         ${sterilButton(v)}
       </div>
     </div>`;
@@ -2344,7 +2344,7 @@ function renderBelumSelesai() {
   const list = state.belumSelesai;
   $('btn-late-banner').textContent = `${list.length} pasien hari sebelumnya belum selesai. Klik untuk melihat.`;
   $('btn-late-banner').classList.toggle('hidden', !list.length);
-  const btnBase = 'px-2 py-1 rounded-md text-[11px] font-semibold transition';
+  const btnBase = 'px-2 py-1 rounded-md text-mini font-semibold transition';
   $('late-list').innerHTML = list.map(v => {
     const id = escapeHtml(v.id);
     const buttons = [lanjutButton(v)];
@@ -2356,7 +2356,7 @@ function renderBelumSelesai() {
     return `
     <div class="px-3 py-2.5 space-y-1.5">
       <p class="font-semibold text-sm text-slate-900 break-words">${escapeHtml(v.nama_pasien)}</p>
-      <p class="text-[11px] text-slate-500">${escapeHtml(info.filter(Boolean).join(' • '))}</p>
+      <p class="text-mini text-slate-500">${escapeHtml(info.filter(Boolean).join(' • '))}</p>
       <div class="flex flex-wrap gap-1">${buttons.join('')}</div>
     </div>`;
   }).join('') || '<p class="p-4 text-slate-400 text-center text-xs">Semua pasien hari sebelumnya sudah selesai.</p>';
@@ -2371,8 +2371,8 @@ function openSterilList() {
     <div class="px-3 py-2.5 flex items-center justify-between gap-3">
       <div class="min-w-0">
         <p class="font-semibold text-sm text-slate-900 break-words">${escapeHtml(v.nama_pasien)}</p>
-        <p class="text-[11px] text-slate-500">${escapeHtml([formatDateId(v.tanggal), `selesai ${formatTimeId(v.jam_selesai)}`].join(' • '))}</p>
-        <p class="text-[11px] font-semibold text-nbc-red">${escapeHtml(sterilInfo(v).belum.join(', '))}</p>
+        <p class="text-mini text-slate-500">${escapeHtml([formatDateId(v.tanggal), `selesai ${formatTimeId(v.jam_selesai)}`].join(' • '))}</p>
+        <p class="text-mini font-semibold text-nbc-red">${escapeHtml(sterilInfo(v).belum.join(', '))}</p>
       </div>
       ${sterilButton(v)}
     </div>`).join('') || '<p class="p-4 text-slate-400 text-center text-xs">Semua tindakan sudah steril.</p>';
@@ -2733,13 +2733,13 @@ function renderArriveResults() {
   box.innerHTML = list.map(p => {
     const inQueue = active.has(String(p.id));
     const action = inQueue
-      ? '<span class="text-[11px] font-semibold text-slate-400">Sudah di antrean</span>'
+      ? '<span class="text-mini font-semibold text-slate-400">Sudah di antrean</span>'
       : `<button type="button" data-action="visit-create" data-id="${escapeHtml(p.id)}" class="px-3 py-1.5 rounded-lg bg-nbc-green text-white text-xs font-bold hover:bg-nbc-dark">Masukkan</button>`;
     return `
       <div class="px-3 py-2 flex items-center justify-between gap-3">
         <div class="min-w-0">
           <p class="font-semibold text-slate-900 truncate">${escapeHtml(p.nama)}</p>
-          <p class="text-[11px] text-slate-500">${escapeHtml(p.no_rm)} • ${escapeHtml(p.no_wa || '-')}</p>
+          <p class="text-mini text-slate-500">${escapeHtml(p.no_rm)} • ${escapeHtml(p.no_wa || '-')}</p>
         </div>
         <div class="shrink-0">${action}</div>
       </div>`;
@@ -2791,7 +2791,7 @@ const BOOKING_BADGE = {
   'Tidak datang': 'bg-red-50 text-nbc-red border-red-200'
 };
 const HARI = ['Ahad', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
-const JADWAL_BTN = 'px-2 py-1 rounded-md text-[11px] font-semibold transition disabled:opacity-60';
+const JADWAL_BTN = 'px-2 py-1 rounded-md text-mini font-semibold transition disabled:opacity-60';
 
 function setJadwalMessage(msg) {
   $('jadwal-message').textContent = msg || '';
@@ -2870,14 +2870,14 @@ function renderBookingCard(b, day, withDate = false) {
     <div class="rounded-lg border border-slate-200 bg-white p-2.5 space-y-1.5">
       <div class="flex items-start justify-between gap-2">
         <p class="font-semibold text-sm text-slate-900 min-w-0 break-words">${escapeHtml(b.nama_pasien)}</p>
-        <span class="shrink-0 px-2 py-0.5 rounded-full border text-[11px] font-semibold ${BOOKING_BADGE[b.status] || ''}">${escapeHtml(b.status)}</span>
+        <span class="shrink-0 px-2 py-0.5 rounded-full border text-mini font-semibold ${BOOKING_BADGE[b.status] || ''}">${escapeHtml(b.status)}</span>
       </div>
-      <p class="text-[11px] text-slate-500">${escapeHtml(detail)}</p>
-      ${b.keluhan_utama ? `<p class="text-[11px] text-slate-600 break-words">Keluhan: ${escapeHtml(b.keluhan_utama)}</p>` : ''}
-      <p class="text-[11px] text-slate-600">Terapis: ${escapeHtml(b.terapis || 'belum ditentukan')}${off ? ` <span class="font-semibold text-nbc-red">(${escapeHtml(off)})</span>` : ''}</p>
-      ${b.catatan ? `<p class="text-[11px] text-slate-600 break-words">Catatan: ${escapeHtml(b.catatan)}</p>` : ''}
+      <p class="text-mini text-slate-500">${escapeHtml(detail)}</p>
+      ${b.keluhan_utama ? `<p class="text-mini text-slate-600 break-words">Keluhan: ${escapeHtml(b.keluhan_utama)}</p>` : ''}
+      <p class="text-mini text-slate-600">Terapis: ${escapeHtml(b.terapis || 'belum ditentukan')}${off ? ` <span class="font-semibold text-nbc-red">(${escapeHtml(off)})</span>` : ''}</p>
+      ${b.catatan ? `<p class="text-mini text-slate-600 break-words">Catatan: ${escapeHtml(b.catatan)}</p>` : ''}
       ${buttons.length ? `<div class="flex flex-wrap gap-1">${buttons.join('')}</div>` : ''}
-      ${log.length ? `<details class="text-[11px] text-slate-500"><summary class="cursor-pointer">Riwayat</summary>${log.map(l => `<p>${escapeHtml(l)}</p>`).join('')}</details>` : ''}
+      ${log.length ? `<details class="text-mini text-slate-500"><summary class="cursor-pointer">Riwayat</summary>${log.map(l => `<p>${escapeHtml(l)}</p>`).join('')}</details>` : ''}
     </div>`;
 }
 
@@ -2905,7 +2905,7 @@ function renderJadwal() {
     top.push(jadwalBox(`Belum ada jam (${day.belumJam.length})`, grid(day.belumJam.map(p => `
       <div class="rounded-lg border border-slate-200 bg-white p-2.5 flex items-center justify-between gap-2">
         <div class="min-w-0"><p class="font-semibold text-sm text-slate-900 break-words">${escapeHtml(p.nama_pasien)}</p>
-        <p class="text-[11px] text-slate-500">${escapeHtml(p.no_rm)} • ${escapeHtml(p.alasan)}</p></div>
+        <p class="text-mini text-slate-500">${escapeHtml(p.no_rm)} • ${escapeHtml(p.alasan)}</p></div>
         ${atur ? `<span class="shrink-0">${bookingButton('booking-new-patient', p.patient_id, 'Tentukan jam', 'bg-nbc-green text-white hover:bg-nbc-dark')}</span>` : ''}
       </div>`).join('')), 'border-yellow-300 bg-yellow-50'));
   }
@@ -2917,9 +2917,9 @@ function renderJadwal() {
       const label = `${escapeHtml(n)}: ${escapeHtml(isi)}`;
       const style = libur ? 'border-red-200 bg-red-50 text-nbc-red' : 'border-green-300 bg-green-50 text-nbc-green';
       return atur && day.tanggal >= day.hariIni && !kerja.kunci
-        ? `<button type="button" data-action="terapis-libur" data-id="${escapeHtml(n)}" title="Klik untuk mengubah" class="px-2.5 py-1 rounded-full border text-[11px] font-semibold ${style} disabled:opacity-60">${label}</button>`
-        : `<span class="px-2.5 py-1 rounded-full border text-[11px] font-semibold ${style}">${label}</span>`;
-    }).join('')}</div>${atur && day.tanggal >= day.hariIni ? '<p class="text-[11px] text-slate-500">Klik nama untuk menandai libur atau masuk pada tanggal ini. Shift diatur di Jadwal Kerja.</p>' : ''}`));
+        ? `<button type="button" data-action="terapis-libur" data-id="${escapeHtml(n)}" title="Klik untuk mengubah" class="px-2.5 py-1 rounded-full border text-mini font-semibold ${style} disabled:opacity-60">${label}</button>`
+        : `<span class="px-2.5 py-1 rounded-full border text-mini font-semibold ${style}">${label}</span>`;
+    }).join('')}</div>${atur && day.tanggal >= day.hariIni ? '<p class="text-mini text-slate-500">Klik nama untuk menandai libur atau masuk pada tanggal ini. Shift diatur di Jadwal Kerja.</p>' : ''}`));
   }
   $('jadwal-top').innerHTML = top.join('');
 
@@ -2934,10 +2934,10 @@ function renderJadwal() {
       <div class="rounded-xl border border-slate-200 bg-white p-3 flex flex-col sm:flex-row gap-2 sm:gap-4 ${s.lewat ? 'opacity-75' : ''}">
         <div class="sm:w-28 shrink-0 flex sm:block items-center justify-between gap-2">
           <p class="font-bold text-slate-900">${jamText(jam)}</p>
-          <p class="text-[11px] ${open && s.sisa ? 'text-slate-500' : 'font-semibold text-nbc-red'}">${!open ? 'di luar jam buka' : s.sisa ? `sisa ${s.sisa} ruangan` : 'penuh'}</p>
+          <p class="text-mini ${open && s.sisa ? 'text-slate-500' : 'font-semibold text-nbc-red'}">${!open ? 'di luar jam buka' : s.sisa ? `sisa ${s.sisa} ruangan` : 'penuh'}</p>
           ${atur && open && s.sisa && !s.lewat ? `<button type="button" data-action="booking-new" data-to="${jam}" class="${JADWAL_BTN} sm:mt-1 border border-nbc-green text-nbc-green hover:bg-green-50">+ Booking</button>` : ''}
         </div>
-        <div class="flex-1 min-w-0">${s.isi.length ? grid(s.isi.map(b => renderBookingCard(b, day)).join('')) : '<p class="text-[11px] text-slate-400 py-1">Kosong</p>'}</div>
+        <div class="flex-1 min-w-0">${s.isi.length ? grid(s.isi.map(b => renderBookingCard(b, day)).join('')) : '<p class="text-mini text-slate-400 py-1">Kosong</p>'}</div>
       </div>`;
     }).join('') +
     (rest.length ? `<details class="rounded-xl border border-slate-200 bg-white p-3"><summary class="cursor-pointer text-xs font-bold text-slate-700">Batal, pindah, dan tidak datang (${rest.length})</summary><div class="mt-2">${grid(rest.map(b => renderBookingCard(b, day, true)).join(''))}</div></details>` : '');
@@ -3101,7 +3101,7 @@ async function searchBookingPatients() {
     box.innerHTML = state.bookingPatients.map(p => `
       <button type="button" data-action="booking-pick" data-id="${escapeHtml(p.id)}" class="block w-full text-left px-3 py-2 hover:bg-green-50">
         <span class="font-semibold text-slate-900">${escapeHtml(p.nama)}</span>
-        <span class="block text-[11px] text-slate-500">${escapeHtml(p.no_rm)} • ${escapeHtml(p.no_wa || '-')}</span>
+        <span class="block text-mini text-slate-500">${escapeHtml(p.no_rm)} • ${escapeHtml(p.no_wa || '-')}</span>
       </button>`).join('') || '<p class="px-3 py-2 text-xs text-slate-400">Pasien tidak ditemukan.</p>';
   } catch (err) {
     showToast(err.message, 'error');
@@ -3294,7 +3294,7 @@ function renderKerja() {
     top.push(jadwalBox(`${w.bentrok.length} booking di luar jam kerja terapisnya`, w.bentrok.map(b => `
       <div class="rounded-lg border border-slate-200 bg-white p-2.5 flex items-center justify-between gap-2">
         <div class="min-w-0"><p class="font-semibold text-sm text-slate-900 break-words">${escapeHtml(b.nama_pasien)}</p>
-        <p class="text-[11px] text-slate-500">${escapeHtml(formatDateId(b.tanggal))} pukul ${escapeHtml(jamText(b.jam))} • ${escapeHtml(b.alasan)}</p></div>
+        <p class="text-mini text-slate-500">${escapeHtml(formatDateId(b.tanggal))} pukul ${escapeHtml(jamText(b.jam))} • ${escapeHtml(b.alasan)}</p></div>
         <button type="button" data-action="kerja-open-booking" data-id="${escapeHtml(b.tanggal)}" class="${JADWAL_BTN} shrink-0 bg-nbc-green text-white hover:bg-nbc-dark">Buka booking</button>
       </div>`).join(''), 'border-red-200 bg-red-50'));
   }
@@ -3308,9 +3308,9 @@ function renderKerja() {
     const x = s.hari[i];
     const h = w.hari[i];
     const body = `<span class="block font-semibold">${escapeHtml(KERJA_LABEL[x.kode] ?? x.kode)}${x.ubah ? ' *' : ''}</span>
-      ${x.jam ? `<span class="block text-[10px]">${jamRange(x.jam)}</span>` : ''}
-      ${x.catatan ? `<span class="block text-[10px] break-words">${escapeHtml(x.catatan)}</span>` : ''}`;
-    const cls = `block w-full rounded-lg border px-1.5 py-1.5 text-[11px] text-center ${KERJA_STYLE[x.kode] ?? 'bg-green-50 text-nbc-green border-green-300'}`;
+      ${x.jam ? `<span class="block text-mini">${jamRange(x.jam)}</span>` : ''}
+      ${x.catatan ? `<span class="block text-mini break-words">${escapeHtml(x.catatan)}</span>` : ''}`;
+    const cls = `block w-full rounded-lg border px-1.5 py-1.5 text-mini text-center ${KERJA_STYLE[x.kode] ?? 'bg-green-50 text-nbc-green border-green-300'}`;
     const tip = x.ubah && x.oleh ? ` title="Diubah oleh ${escapeHtml(x.oleh)}"` : '';
     return atur && h.buka && h.tanggal >= w.hariIni
       ? `<button type="button" data-action="kerja-hari" data-id="${escapeHtml(s.id)}" data-to="${h.tanggal}"${tip} class="${cls} hover:ring-2 hover:ring-nbc-green">${body}</button>`
@@ -3318,7 +3318,7 @@ function renderKerja() {
   };
   const group = (role, label) => {
     const list = w.staf.filter(s => s.role === role);
-    return `<tr><th colspan="8" scope="colgroup" class="text-left text-[11px] font-bold text-slate-500 px-3 pt-3 pb-1"><span class="sticky left-3">${label}</span></th></tr>` +
+    return `<tr><th colspan="8" scope="colgroup" class="text-left text-mini font-bold text-slate-500 px-3 pt-3 pb-1"><span class="sticky left-3">${label}</span></th></tr>` +
       (list.map(s => `<tr>
         <th scope="row" class="sticky left-0 z-10 bg-white text-left px-3 py-1 text-xs font-semibold text-slate-900 min-w-[6.5rem] max-w-[10rem] break-words">
           ${atur ? `<button type="button" data-action="kerja-pola" data-id="${escapeHtml(s.id)}" title="Atur pola mingguan" class="text-left text-nbc-green underline underline-offset-2 hover:text-nbc-dark">${escapeHtml(s.nama)}</button>` : escapeHtml(s.nama)}</th>
@@ -3327,7 +3327,7 @@ function renderKerja() {
   };
   $('kerja-table').innerHTML = `<table class="w-full border-collapse">
     <thead><tr><th scope="col" class="sticky left-0 z-10 bg-white text-left px-3 py-2 text-xs font-bold text-slate-700">Staf</th>
-      ${w.hari.map(h => `<th scope="col" class="px-1 py-2 text-center text-[11px] ${h.tanggal === w.hariIni ? 'text-nbc-green' : 'text-slate-700'}">
+      ${w.hari.map(h => `<th scope="col" class="px-1 py-2 text-center text-mini ${h.tanggal === w.hariIni ? 'text-nbc-green' : 'text-slate-700'}">
         <span class="block font-bold">${HARI[weekday(h.tanggal)]}</span><span class="block font-normal">${Number(h.tanggal.slice(8))}/${Number(h.tanggal.slice(5, 7))}</span>
         <span class="block font-normal text-slate-500">${h.buka ? jamRange(h.buka) : 'tutup'}</span></th>`).join('')}</tr></thead>
     <tbody>${group('admin', 'ADMIN')}${group('terapis', 'TERAPIS')}</tbody></table>`;
@@ -3598,7 +3598,7 @@ function renderRiwayatPesan(m) {
   return `<div class="rounded-lg border border-slate-200 bg-white p-3">
       <div class="flex items-start justify-between gap-2">
         <p class="font-semibold text-sm text-slate-900 min-w-0 break-words">${escapeHtml(m.nama)} <span class="text-xs font-normal text-slate-500">RM ${escapeHtml(m.no_rm)}</span></p>
-        <span class="shrink-0 px-2 py-0.5 rounded-full border text-[11px] font-semibold ${PESAN_BADGE[m.status] || ''}">${escapeHtml(m.status)}</span>
+        <span class="shrink-0 px-2 py-0.5 rounded-full border text-mini font-semibold ${PESAN_BADGE[m.status] || ''}">${escapeHtml(m.status)}</span>
       </div>
       <p class="text-xs text-slate-600 mt-1">${escapeHtml(m.judul)} • ${escapeHtml(pesanWaktu(m.jam))} • ${escapeHtml(m.oleh)}${m.cara === 'Otomatis' ? ' (otomatis)' : ''}</p>
       ${m.galat ? `<p class="text-xs ${m.status === 'Dilewati' ? 'text-slate-600' : 'text-nbc-red'} mt-1 break-words">${escapeHtml(m.galat)}</p>` : ''}
@@ -3848,7 +3848,7 @@ function renderUpah(pesan = '') {
           <p class="text-xs text-slate-500 mt-0.5">${x.no_id ? `No. ID ${escapeHtml(x.no_id)} • ` : ''}${x.item.length} tindakan</p></div>
         <div class="text-right shrink-0"><p class="font-bold text-slate-900">${kanan}</p>${status}</div>
       </div>${upahRincian(x.item)}${bawah}</div>`;
-  const label = (teks, warna) => `<span class="inline-block mt-1 text-[11px] font-semibold rounded px-2 py-0.5 border ${warna}">${teks}</span>`;
+  const label = (teks, warna) => `<span class="inline-block mt-1 text-mini font-semibold rounded px-2 py-0.5 border ${warna}">${teks}</span>`;
   const belum = u.belum.map(x => {
     const kurang = x.item.some(i => i.nominal === null);
     const tombol = !u.bisaBayar ? `<p class="text-xs text-slate-500 mt-3">Bisa dibayar mulai ${escapeHtml(hariTanggal(u.bayar))}.</p>`
@@ -4089,7 +4089,7 @@ function renderLaporanTable(t) {
       <tbody>${baris.map(r => `<tr class="border-b border-slate-100 last:border-0">${r.map(td).join('')}</tr>`).join('')}</tbody>
     </table></div>` : '<p class="text-xs text-slate-500 py-3">Tidak ada data pada periode ini.</p>';
   return `<div class="bg-white rounded-xl border border-slate-200 p-4 min-w-0 ${lebar ? 'lg:col-span-2' : ''}">
-    <h4 class="text-sm font-bold text-slate-900 mb-2">${escapeHtml(t.judul)}</h4>${isi}${sisa ? `<p class="text-[11px] text-slate-500 mt-2">Tampil ${baris.length} baris pertama. ${sisa} baris lainnya ada di Cetak dan Excel.</p>` : ''}${t.catatan ? `<p class="text-[11px] text-slate-500 mt-2">${escapeHtml(t.catatan)}</p>` : ''}</div>`;
+    <h4 class="text-sm font-bold text-slate-900 mb-2">${escapeHtml(t.judul)}</h4>${isi}${sisa ? `<p class="text-mini text-slate-500 mt-2">Tampil ${baris.length} baris pertama. ${sisa} baris lainnya ada di Cetak dan Excel.</p>` : ''}${t.catatan ? `<p class="text-mini text-slate-500 mt-2">${escapeHtml(t.catatan)}</p>` : ''}</div>`;
 }
 
 function renderLaporanBagian(b) {
@@ -4098,7 +4098,7 @@ function renderLaporanBagian(b) {
         <div class="bg-white rounded-xl border border-slate-200 p-4">
           <p class="text-xs text-slate-500">${escapeHtml(k.label)}</p>
           <p class="text-2xl font-bold text-slate-900 mt-1">${escapeHtml(laporanCell(k.nilai, 'angka'))}${k.nilai === null ? '' : escapeHtml(k.satuan)}</p>
-          <p class="text-[11px] text-slate-500 mt-1">${escapeHtml(laporanBanding(k))}</p>
+          <p class="text-mini text-slate-500 mt-1">${escapeHtml(laporanBanding(k))}</p>
         </div>`).join('')}</div>`
     : `<div class="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">${b.tabel.map(renderLaporanTable).join('')}</div>`;
   return `<section class="space-y-3"><h3 class="font-bold text-base text-slate-900">${escapeHtml(b.judul)}</h3>${isi}
