@@ -12,7 +12,8 @@
 - **Database utama:** Supabase SQL (PostgreSQL) melalui REST API server-side (`sb_secret_...` di header `apikey`).
 - **Database cadangan / alternatif:** Google Sheets (`Pasien` & `RekamMedis`) lewat `DB_MODE = sheets`.
 - **Integrasi opsional:** API WhatsApp (proxy server-side di GAS untuk kompatibilitas gateway generik maupun WooWa CRM).
-- **Menu Pasien:** tanpa pencarian hanya menampilkan 10 pasien baru terakhir; pencarian menampilkan semua yang cocok.
+- **Menu Pasien:** tanpa pencarian hanya menampilkan 10 pasien baru terakhir; pencarian menampilkan paling banyak 50 kartu beserta jumlah yang cocok.
+- **Pencarian pasien:** seluruh pasien dimuat sekali ke memori layar (tidak disimpan permanen, dihapus saat keluar), sehingga semua kotak pencarian langsung menampilkan hasil. Setelah itu layar mengirim `versi` dan server hanya membalas pasien yang berubah. Perubahan langsung di Google Sheets (di luar aplikasi) tampil setelah tombol Refresh ditekan atau halaman dimuat ulang.
 - **Versi file:** `index.html` memuat `app.js?v=<8 huruf sidik isi>`; setiap `app.js` berubah, nilai `v` wajib ikut diganti (dijaga `tests/version.test.js`).
 - **Huruf layar:** Noto Sans (`fonts/noto-sans-latin.woff2`, lisensi OFL, disimpan di repo). Ukuran diatur di `tailwind.config` `index.html`: keterangan `text-mini` 13px, label/tabel `text-xs` 14px, teks dan isian `text-sm` 16px (isian jangan di bawah 16px, iPhone akan memperbesar layar), judul 18–24px. Pengecualian: menu bawah HP 11px. Area cetak (`#print-content`) dikunci memakai huruf bawaan perangkat 14px/20px (`font-cetak`) agar hasil A4/A5 tidak bergeser.
 - **Pertanyaan & pemberitahuan:** jangan memakai `confirm`/`alert`/`prompt` bawaan browser. Pertanyaan memakai `await tanyaUser({...})` (`#dialog-tanya`; merah untuk hapus/batal, kuning untuk peringatan), pemberitahuan memakai `showToast()`. Animasinya CSS ringan (≤ 0,35 detik) dan mengikuti setelan "kurangi gerakan" perangkat.
@@ -120,7 +121,8 @@
 - `POST { action: "create_level" | "update_level" | "delete_level", token, id?, data: { nama, kelompok, hak: [] } }` (Administrator) → kelola level. Minimal satu hak.
 - `GET ?action=ping` → `{ ok: true, service, dbMode, timestamp }` (publik untuk health check).
 - `GET ?action=dashboard&token=...` → ringkasan total pasien, kunjungan, kunjungan bulan ini.
-- `GET ?action=list_patients&q=...&token=...` → daftar pasien; `q` mencocokkan nama, nomor RM, atau WA (`0812…` = `62812…`). Dipakai juga oleh pencarian pasien di form RM.
+- `GET ?action=list_patients&q=...&token=...` → daftar pasien; `q` mencocokkan nama, nomor RM, atau WA (`0812…` = `62812…`).
+- `GET ?action=list_patients&versi=...&token=...` (mode Sheets) → `versi` kosong/tak dikenal: `{ data, versi }` berisi semua pasien; `versi` dikenal: `{ sebagian: true, versi, total, data, hapus }` hanya pasien yang berubah dan id yang dihapus. Catatan perubahan: Script Property `PASIEN_LOG` (maks. 100), diisi otomatis oleh fungsi tulis sheet `Pasien`.
 - `GET ?action=list_records&patient_id=...&q=...&token=...` → riwayat rekam medis (terbaru di atas).
 - `POST { action: "create_patient", token, data }` → simpan pasien baru. `data.no_rm` opsional (1–6 angka, dilengkapi nol; ditolak bila sudah dipakai); kosong → `no_rm` 6 digit berikutnya.
 - `POST { action: "import_patients", token, rows, dryRun }` (hak `import_pasien`, mode Sheets) → import pasien dari Excel. `dryRun: true` hanya memeriksa (maks 5000 baris); simpan maks 500 baris per kiriman. Hasil per baris `ok`/`skip`/`error`. Ganda: No RM sama, atau (tanpa No RM) nama + WA sama. WA boleh kosong saat import.

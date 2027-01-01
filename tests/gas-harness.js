@@ -14,6 +14,8 @@ function makeSheet(data, name, formats) {
   const range = (row, col, numRows = 1, numCols = 1) => {
     if (row + numRows - 1 > data.maxRows) throw new Error('The coordinates of the range are outside the dimensions of the sheet.');
     return {
+    getValues: () => Array.from({ length: numRows }, (_, i) => Array.from({ length: numCols },
+      (_, j) => { const v = (data[row - 1 + i] || [])[col - 1 + j]; return v === undefined ? '' : v; })),
     setValue(v) {
       ensureRow(row);
       data[row - 1][col - 1] = v;
@@ -38,6 +40,7 @@ function makeSheet(data, name, formats) {
     getMaxRows: () => data.maxRows,
     insertRowsAfter: (after, n) => { data.maxRows += n; },
     getLastRow: () => data.length,
+    getLastColumn: () => Math.max(0, ...data.map(r => r.length)),
     appendRow: (row) => { data.push(row.slice()); if (data.length > data.maxRows) data.maxRows = data.length; },
     deleteRow: (r) => { data.splice(r - 1, 1); }
   };

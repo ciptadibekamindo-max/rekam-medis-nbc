@@ -61,7 +61,6 @@ const state = {
   laporanPasien: null,      // filter pasien { id, nama, no_rm }
   laporanTerapis: [],       // pilihan filter terapis dari server
   laporanHasil: [],         // hasil pencarian pasien
-  laporanCariSeq: 0,
   laporanSeq: 0,
   laporanBusy: false,
   crm: null,                // jawaban action crm
@@ -78,10 +77,11 @@ const state = {
   recordVisit: null,        // kunjungan antrean yang sedang dibuatkan RM
   visitAfterPatient: false, // pasien baru dari "Pasien Datang" langsung masuk antrean
   arrivePatients: [],
-  arriveSeq: 0,
+  pasienSiap: false,        // daftar pasien lengkap sudah dimuat
+  pasienVersi: '',          // versi daftar terakhir dari server
+  pasienSesi: 0,            // naik saat keluar: jawaban lama diabaikan
   recordPatientResults: [], // hasil pencarian pasien di form RM
   recordPatientActive: -1,  // baris hasil yang disorot (tombol panah)
-  recordPatientSeq: 0,
   sessionDates: [],          // jadwal sesi pengobatan di form RM ('yyyy-MM-dd')
   programAutofilled: false,  // jadwal di form berasal dari RM sebelumnya
   programSeq: 0
@@ -282,7 +282,7 @@ function wipeUserData() {
     'modal-booking', 'modal-jadwal', 'modal-kerja-hari', 'modal-kerja-pola', 'modal-level', 'modal-upah', 'modal-tarif', 'modal-pesan'].forEach(closeModal);
   resetImportModal();
   $('print-content').innerHTML = '';
-  state.patients = [];
+  lupakanPasien();
   state.records = [];
   state.users = [];
   state.levels = [];
@@ -380,6 +380,7 @@ function patientMatches(p, q) {
 
 // Isi menu Pasien: tanpa pencarian hanya pasien terbaru (daftar sudah urut terbaru di atas)
 const RECENT_PATIENTS_MAX = 10;
+const PATIENT_CARDS_MAX = 50; // kartu terbanyak saat mencari, supaya layar tetap ringan
 
 function visiblePatients(patients, q) {
   return String(q || '').trim()
@@ -1054,17 +1055,109 @@ function updateConnectionBadge(connected, dbMode = '') {
   $('setup-alert').classList.toggle('hidden', connected);
 }
 
+// ---------------- Daftar Pasien di Perangkat ----------------
+// Seluruh pasien dimuat sekali ke memori (tidak disimpan permanen), sehingga semua kotak pencarian
+// langsung menampilkan hasil. Sesudahnya server hanya mengirim pasien yang berubah.
+let pasienJalan = null; // permintaan yang sedang berjalan, dipakai bersama
+
+function lupakanPasien() {
+  state.patients = [];
+  state.pasienSiap = false;
+  state.pasienVersi = '';
+  state.pasienSesi += 1;
+  pasienJalan = null;
+  Object.keys(cariAntre).forEach(batalCariPasien);
+}
+
+// Pasien lama diganti di tempatnya, yang baru di atas (atau di akhir)
+function gabungPasien(semua, ubah, hapus = [], diAkhir = false) {
+  const baru = new Map(ubah.map(p => [String(p.id), p]));
+  const buang = new Set(hapus.map(String));
+  const lama = semua.filter(p => !buang.has(String(p.id))).map(p => {
+    const ganti = baru.get(String(p.id));
+    baru.delete(String(p.id));
+    return ganti || p;
+  });
+  const tambahan = [...baru.values()];
+  return diAkhir ? lama.concat(tambahan) : tambahan.concat(lama);
+}
+
+async function ambilPasien(q, penuh) {
+  const sesi = state.pasienSesi;
+  const lanjut = state.pasienSiap && !penuh;
+  // Server tanpa versi (mode Supabase / Code.gs lama): cari di server seperti dulu
+  const diServer = lanjut && !state.pasienVersi && !!q;
+  const res = await apiGet(diServer ? { action: 'list_patients', q } : { action: 'list_patients', versi: lanjut ? state.pasienVersi : '' });
+  if (sesi !== state.pasienSesi) return;
+  if (!res.ok) throw new Error(res.error || 'Gagal memuat pasien.');
+  const data = res.data || [];
+  if (diServer) {
+    state.patients = gabungPasien(state.patients, data, [], true);
+  } else if (res.sebagian) {
+    state.patients = gabungPasien(state.patients, data, res.hapus || []);
+    // Jumlah berbeda: sheet diubah langsung di luar aplikasi
+    if (state.patients.length !== res.total) return ambilPasien('', true);
+  } else {
+    state.patients = data;
+  }
+  state.pasienSiap = true;
+  if (!diServer) state.pasienVersi = res.versi || '';
+  renderPatients();
+}
+
+function segarkanPasien(q = '', penuh = false) {
+  const bersama = !penuh && (!state.pasienSiap || state.pasienVersi);
+  if (pasienJalan && bersama) return pasienJalan;
+  const mulai = pasienJalan ? pasienJalan.catch(() => {}).then(() => ambilPasien(q, penuh)) : ambilPasien(q, penuh);
+  const jalan = mulai.finally(() => { if (pasienJalan === jalan) pasienJalan = null; });
+  pasienJalan = jalan;
+  return jalan;
+}
+
+// Dipakai semua kotak pencarian pasien. tampil(hasil, menunggu, galat) dipanggil langsung dengan
+// data di perangkat, lalu sekali lagi setelah dicocokkan dengan server.
+const cariAntre = {};
+
+function batalCariPasien(kotak) {
+  const antre = cariAntre[kotak] || (cariAntre[kotak] = { seq: 0, timer: null });
+  clearTimeout(antre.timer);
+  antre.seq += 1;
+  return antre;
+}
+
+function cariPasien(kotak, q, tampil, sumber = () => state.patients) {
+  const antre = batalCariPasien(kotak);
+  const seq = antre.seq;
+  const cocok = () => sumber().filter(p => patientMatches(p, q));
+  tampil(cocok(), true, '');
+  antre.timer = setTimeout(async () => {
+    let galat = '';
+    try {
+      await segarkanPasien(q);
+    } catch (err) {
+      galat = err.message;
+    }
+    if (seq !== antre.seq) return;
+    const hasil = cocok();
+    tampil(hasil, false, hasil.length ? '' : galat);
+  }, 350);
+}
+
 // ---------------- Muat Data dari API ----------------
-async function refreshAll(searchRec = '', searchPat = '') {
+// penuhPasien: muat ulang semua pasien (tombol Refresh), termasuk yang diubah langsung di Sheets
+async function refreshAll(searchRec = '', penuhPasien = false) {
   if (!isConfigured()) {
     updateConnectionBadge(false);
     return;
   }
   try {
     const skip = { ok: true, data: [] };
-    const [dashRes, patRes, recRes, terRes, meRes] = await Promise.all([
+    // Daftar pasien paling besar: dashboard dan antrean tidak menunggunya
+    const sesi = state.pasienSesi;
+    const pasien = can('lihat_pasien') ? segarkanPasien('', penuhPasien).then(() => null, err => err) : null;
+    if (!state.pasienSiap) renderPatients();
+    const [dashRes, recRes, terRes, meRes] = await Promise.all([
       apiGet({ action: 'dashboard' }),
-      can('lihat_pasien') ? apiGet({ action: 'list_patients', q: searchPat }) : skip,
       can('lihat_rm') ? apiGet({ action: 'list_records', q: searchRec }) : skip,
       apiGet({ action: 'list_terapis' }),
       apiGet({ action: 'me' })
@@ -1075,26 +1168,28 @@ async function refreshAll(searchRec = '', searchPat = '') {
       const hakLama = hakList(state.user).join();
       saveSession(getConfig().token, meRes.data);
       applyRole();
-      if (hakList(state.user).join() !== hakLama) return refreshAll(searchRec, searchPat);
+      if (!can('lihat_pasien')) lupakanPasien();
+      if (hakList(state.user).join() !== hakLama) return refreshAll(searchRec);
     }
     if (!dashRes.ok) throw new Error(dashRes.error || 'Gagal memuat dashboard.');
-    if (!patRes.ok) throw new Error(patRes.error || 'Gagal memuat pasien.');
     if (!recRes.ok) throw new Error(recRes.error || 'Gagal memuat rekam medis.');
 
     state.dashboard = dashRes.data;
-    state.patients = patRes.data || [];
     state.records = recRes.data || [];
     state.terapis = terRes.ok ? (terRes.data || []) : [];
 
     updateConnectionBadge(true, state.dashboard.dbMode);
     renderDashboard();
-    renderPatientOptions();
     syncTerapisOptions();
-    renderPatients();
     renderRecords();
     $('visit-section').classList.toggle('hidden', !visitsEnabled());
     renderVisitMode();
     await loadVisits();
+    const galatPasien = await pasien;
+    if (sesi !== state.pasienSesi) return;
+    renderPatients();
+    if (galatPasien) throw galatPasien;
+    renderPatientOptions();
   } catch (err) {
     updateConnectionBadge(false);
     showToast(err.message, 'error');
@@ -1157,13 +1252,13 @@ function renderPatientOptions(selectedId = '') {
 const PATIENT_RESULT_MAX = 30;
 
 function closePatientResults() {
-  state.recordPatientSeq += 1; // jawaban pencarian yang masih di jalan diabaikan
+  batalCariPasien('rm'); // jawaban pencarian yang masih di jalan diabaikan
   $('rec-patient-results').classList.add('hidden');
   $('rec-patient-search').setAttribute('aria-expanded', 'false');
   $('rec-patient-search').removeAttribute('aria-activedescendant');
 }
 
-function renderPatientResults(patients, loading) {
+function renderPatientResults(patients, loading, galat = '') {
   const box = $('rec-patient-results');
   const list = patients.slice(0, PATIENT_RESULT_MAX);
   state.recordPatientResults = list;
@@ -1175,7 +1270,7 @@ function renderPatientResults(patients, loading) {
       <p class="text-xs text-slate-500">RM ${escapeHtml(p.no_rm)} • WA ${escapeHtml(p.no_wa || '-')}</p>
     </div>`).join('') +
     (loading ? note('Mencari...') : '') +
-    (!loading && !list.length ? note('Pasien tidak ditemukan. Periksa ejaan, atau daftarkan lewat tombol + Pasien Baru.') : '') +
+    (!loading && !list.length ? note(galat ? escapeHtml(galat) : 'Pasien tidak ditemukan. Periksa ejaan, atau daftarkan lewat tombol + Pasien Baru.') : '') +
     (patients.length > PATIENT_RESULT_MAX ? note(`Menampilkan ${PATIENT_RESULT_MAX} dari ${patients.length} pasien. Ketik lebih lengkap.`) : '');
   box.classList.remove('hidden');
   const input = $('rec-patient-search');
@@ -1188,30 +1283,9 @@ function renderPatientResults(patients, loading) {
   }
 }
 
-let recordPatientTimer = null;
-// Tampilkan dulu dari data di perangkat, lalu lengkapi dari server
-// (daftar di perangkat bisa sedang terfilter pencarian di menu Pasien)
 function searchRecordPatients() {
-  clearTimeout(recordPatientTimer);
-  const q = $('rec-patient-search').value.trim();
-  const seq = ++state.recordPatientSeq;
-  const local = recordFormPatients().filter(p => patientMatches(p, q));
   state.recordPatientActive = -1;
-  renderPatientResults(local, !!q);
-  if (!q) return;
-  recordPatientTimer = setTimeout(async () => {
-    let found = local;
-    try {
-      const res = await apiGet({ action: 'list_patients', q });
-      if (res.ok) {
-        const ids = new Set(local.map(p => String(p.id)));
-        found = local.concat((res.data || []).filter(p => !ids.has(String(p.id))));
-      }
-    } catch (err) {
-      // Tetap pakai hasil dari perangkat
-    }
-    if (seq === state.recordPatientSeq) renderPatientResults(found, false);
-  }, 350);
+  cariPasien('rm', $('rec-patient-search').value.trim(), renderPatientResults, recordFormPatients);
 }
 
 function handlePatientSearchInput() {
@@ -1464,16 +1538,19 @@ function updateAllergyNotice() {
   }
 }
 
-function renderPatients() {
+function renderPatients(mencari = false, galat = '') {
   const list = $('patients-list');
   const q = $('search-patients').value.trim();
-  const patients = visiblePatients(state.patients, q);
+  const cocok = visiblePatients(state.patients, q);
+  const patients = cocok.slice(0, PATIENT_CARDS_MAX);
   $('patients-note').textContent = q
-    ? `${patients.length} pasien cocok dengan pencarian.`
+    ? (cocok.length > patients.length ? `Menampilkan ${patients.length} dari ${cocok.length} pasien yang cocok. Ketik lebih lengkap.` : `${cocok.length} pasien cocok dengan pencarian.`)
     : `Menampilkan ${patients.length} pasien baru terakhir dari ${state.patients.length} pasien. Gunakan pencarian untuk pasien lainnya.`;
   $('patients-note').classList.toggle('hidden', !patients.length);
   if (!patients.length) {
-    list.innerHTML = '<p class="md:col-span-2 bg-white rounded-xl border border-slate-200 p-6 text-center text-sm text-slate-400">Belum ada pasien ditemukan.</p>';
+    const pesan = galat || (!state.pasienSiap ? (pasienJalan ? 'Memuat data pasien...' : 'Data pasien belum termuat. Tekan Refresh.')
+      : mencari ? 'Mencari...' : 'Belum ada pasien ditemukan.');
+    list.innerHTML = `<p class="md:col-span-2 bg-white rounded-xl border border-slate-200 p-6 text-center text-sm text-slate-500">${escapeHtml(pesan)}</p>`;
     return;
   }
   list.innerHTML = patients.map(p => `
@@ -2801,12 +2878,12 @@ async function startRecordFromVisit(id, btn) {
 }
 
 // ---- Modal Pasien Datang ----
-function renderArriveResults() {
+function renderArriveResults(pesan = 'Pasien tidak ditemukan.') {
   const box = $('arrive-results');
   if (!box) return;
   const list = state.arrivePatients.slice(0, 30);
   if (!list.length) {
-    box.innerHTML = '<p class="p-4 text-slate-400 text-center text-xs">Pasien tidak ditemukan.</p>';
+    box.innerHTML = `<p class="p-4 text-slate-500 text-center text-xs">${escapeHtml(pesan)}</p>`;
     return;
   }
   const active = new Set(state.visits.filter(v => v.status !== 'selesai').map(v => String(v.patient_id)));
@@ -2826,24 +2903,18 @@ function renderArriveResults() {
   }).join('');
 }
 
-async function searchArrivePatients() {
-  const q = $('arrive-search').value.trim();
-  const seq = ++state.arriveSeq;
-  try {
-    const res = await apiGet({ action: 'list_patients', q });
-    if (seq !== state.arriveSeq) return;
-    if (!res.ok) throw new Error(res.error || 'Gagal mencari pasien.');
-    state.arrivePatients = res.data || [];
-    renderArriveResults();
-  } catch (err) {
-    showToast(err.message, 'error');
-  }
+function searchArrivePatients() {
+  cariPasien('datang', $('arrive-search').value.trim(), (hasil, menunggu, galat) => {
+    // Hasil sama: jangan digambar ulang, tombol Masukkan mungkin sedang ditekan
+    const sama = !menunggu && hasil.length && hasil.slice(0, 30).every((p, i) => p === state.arrivePatients[i]) && hasil.length === state.arrivePatients.length;
+    state.arrivePatients = hasil;
+    if (!sama) renderArriveResults(menunggu ? 'Mencari...' : galat || undefined);
+  });
 }
 
 function openArriveModal() {
   $('arrive-search').value = '';
-  state.arrivePatients = state.patients.slice();
-  renderArriveResults();
+  searchArrivePatients();
   openModal('modal-visit-arrive');
   $('arrive-search').focus();
 }
@@ -3172,24 +3243,22 @@ function renderBookingTerapis(want) {
   if (want && reason(want)) $('booking-note').textContent = `${want}: ${reason(want)} pada waktu ini. Pilih terapis lain.`;
 }
 
-async function searchBookingPatients() {
+function searchBookingPatients() {
   const q = $('booking-search').value.trim();
   const box = $('booking-results');
-  if (!q) { box.innerHTML = ''; return; }
+  if (!q) { batalCariPasien('booking'); box.innerHTML = ''; return; }
   const form = state.bookingForm;
-  try {
-    const res = await apiGet({ action: 'list_patients', q });
+  let isi = null;
+  cariPasien('booking', q, (hasil, menunggu, galat) => {
     if (form !== state.bookingForm || q !== $('booking-search').value.trim()) return;
-    if (!res.ok) throw new Error(res.error || 'Gagal mencari pasien.');
-    state.bookingPatients = (res.data || []).slice(0, 20);
-    box.innerHTML = state.bookingPatients.map(p => `
+    state.bookingPatients = hasil.slice(0, 20);
+    const html = state.bookingPatients.map(p => `
       <button type="button" data-action="booking-pick" data-id="${escapeHtml(p.id)}" class="block w-full text-left px-3 py-2 hover:bg-green-50">
         <span class="font-semibold text-slate-900">${escapeHtml(p.nama)}</span>
         <span class="block text-mini text-slate-500">${escapeHtml(p.no_rm)} • ${escapeHtml(p.no_wa || '-')}</span>
-      </button>`).join('') || '<p class="px-3 py-2 text-xs text-slate-400">Pasien tidak ditemukan.</p>';
-  } catch (err) {
-    showToast(err.message, 'error');
-  }
+      </button>`).join('') || `<p class="px-3 py-2 text-xs text-slate-500">${escapeHtml(menunggu ? 'Mencari...' : galat || 'Pasien tidak ditemukan.')}</p>`;
+    if (html !== isi) box.innerHTML = isi = html; // hasil sama: tombol yang sedang dipilih tidak hilang
+  });
 }
 
 function pickBookingPatient(id) {
@@ -4254,41 +4323,29 @@ async function loadLaporan() {
 }
 
 // ---- Filter pasien ----
-let laporanCariTimer = null;
-
 // Tutup daftar hasil; teks kembali ke pasien yang sedang dipakai sebagai filter
 function tutupLaporanPasien() {
-  clearTimeout(laporanCariTimer);
-  state.laporanCariSeq += 1;
+  batalCariPasien('laporan');
   const p = state.laporanPasien;
   $('laporan-pasien').value = p ? `${p.nama} (${p.no_rm})` : '';
   $('laporan-pasien-hasil').classList.add('hidden');
 }
 
 function cariLaporanPasien() {
-  clearTimeout(laporanCariTimer);
-  const seq = ++state.laporanCariSeq;
   const q = $('laporan-pasien').value.trim();
   const box = $('laporan-pasien-hasil');
-  const pesan = teks => { box.innerHTML = `<p class="px-3 py-2 text-xs text-slate-500">${escapeHtml(teks)}</p>`; };
   box.classList.toggle('hidden', !q);
-  if (!q) return;
-  pesan('Mencari...');
-  laporanCariTimer = setTimeout(async () => {
-    try {
-      const res = await apiGet({ action: 'list_patients', q });
-      if (seq !== state.laporanCariSeq) return;
-      if (!res.ok) throw new Error(res.error || 'Gagal mencari pasien.');
-      const semua = res.data || [];
-      state.laporanHasil = semua.slice(0, PATIENT_RESULT_MAX);
-      if (!semua.length) return pesan('Pasien tidak ditemukan.');
-      box.innerHTML = state.laporanHasil.map(p => `<button type="button" data-action="laporan-pasien" data-id="${escapeHtml(p.id)}" class="block w-full text-left px-3 py-2 hover:bg-green-50 focus:bg-green-50 focus:outline-none">
+  if (!q) { batalCariPasien('laporan'); return; }
+  let isi = null;
+  cariPasien('laporan', q, (semua, menunggu, galat) => {
+    state.laporanHasil = semua.slice(0, PATIENT_RESULT_MAX);
+    const pesan = teks => `<p class="px-3 py-2 text-xs text-slate-500">${escapeHtml(teks)}</p>`;
+    const html = !semua.length ? pesan(menunggu ? 'Mencari...' : galat || 'Pasien tidak ditemukan.')
+      : state.laporanHasil.map(p => `<button type="button" data-action="laporan-pasien" data-id="${escapeHtml(p.id)}" class="block w-full text-left px-3 py-2 hover:bg-green-50 focus:bg-green-50 focus:outline-none">
         <span class="block text-sm font-semibold text-slate-900">${escapeHtml(p.nama)}</span><span class="block text-xs text-slate-500">RM ${escapeHtml(p.no_rm)}</span></button>`).join('')
-        + (semua.length > PATIENT_RESULT_MAX ? `<p class="px-3 py-2 text-xs text-slate-500">Menampilkan ${PATIENT_RESULT_MAX} dari ${semua.length} pasien. Ketik lebih lengkap.</p>` : '');
-    } catch (err) {
-      if (seq === state.laporanCariSeq) pesan(err.message);
-    }
-  }, 350);
+        + (semua.length > PATIENT_RESULT_MAX ? pesan(`Menampilkan ${PATIENT_RESULT_MAX} dari ${semua.length} pasien. Ketik lebih lengkap.`) : '');
+    if (html !== isi) box.innerHTML = isi = html; // hasil sama: tombol yang sedang dipilih tidak hilang
+  });
 }
 
 function setLaporanPasien(id) {
@@ -4520,7 +4577,7 @@ async function runImport() {
     setImportStatus(`Selesai: ${saved} pasien tersimpan.`, 'ok');
     setLoadingButton(btn, false);
     btn.disabled = true; // cegah import ganda; pilih file lagi untuk import berikutnya
-    await refreshAll($('search-records').value.trim(), $('search-patients').value.trim());
+    await refreshAll($('search-records').value.trim());
   } catch (err) {
     setLoadingButton(btn, false);
     setImportStatus(err.message, 'error');
@@ -4622,7 +4679,7 @@ async function handlePatientSubmit(e) {
       closeModal('modal-patient');
       showToast('Data pasien diperbarui.');
       // Muat ulang agar nama/WA di Riwayat & pilihan pasien ikut berubah
-      await refreshAll($('search-records').value.trim(), $('search-patients').value.trim());
+      await refreshAll($('search-records').value.trim());
       return;
     }
 
@@ -4754,7 +4811,7 @@ async function handleRecordSubmit(e) {
       if (!upd.ok) throw new Error(upd.error || 'Gagal memperbarui rekam medis.');
       showToast(`Rekam medis diperbarui.${belumLengkap}`, belumLengkap ? 'warning' : undefined);
       resetRecordForm();
-      await refreshAll($('search-records').value.trim(), $('search-patients').value.trim());
+      await refreshAll($('search-records').value.trim());
       switchTab(fromVisit ? 'dashboard' : 'riwayat');
       return;
     }
@@ -4821,7 +4878,7 @@ async function handleDeleteRecord(recId) {
     const res = await apiPost({ action: 'delete_record', id: recId });
     if (!res.ok) throw new Error(res.error || 'Gagal menghapus data.');
     showToast('Rekam medis dihapus.');
-    await refreshAll($('search-records').value.trim(), $('search-patients').value.trim());
+    await refreshAll($('search-records').value.trim());
   } catch (err) {
     showToast(err.message, 'error');
   }
@@ -4837,7 +4894,7 @@ async function handleDeletePatient(id, btn) {
     const res = await apiPost({ action: 'delete_patient', id: p.id });
     if (!res.ok) throw new Error(res.error || 'Gagal menghapus pasien.');
     showToast(`Pasien ${p.nama} dihapus.`);
-    await refreshAll($('search-records').value.trim(), $('search-patients').value.trim());
+    await refreshAll($('search-records').value.trim());
   } catch (err) {
     showToast(err.message, 'error');
   } finally {
@@ -4910,7 +4967,7 @@ document.addEventListener('DOMContentLoaded', () => {
     switchTab('input');
   });
   $('btn-refresh').addEventListener('click', () => {
-    refreshAll($('search-records').value.trim(), $('search-patients').value.trim());
+    refreshAll($('search-records').value.trim(), true);
     if (currentTab() === 'laporan') loadLaporan();
     if (currentTab() === 'upah') loadUpah();
     if (currentTab() === 'crm') loadCrm();
@@ -4990,11 +5047,7 @@ document.addEventListener('DOMContentLoaded', () => {
     $('booking-note').textContent = '';
     if (state.bookingDay) renderBookingTerapis($('booking-terapis').value);
   });
-  let bookingTimer = null;
-  $('booking-search').addEventListener('input', () => {
-    clearTimeout(bookingTimer);
-    bookingTimer = setTimeout(searchBookingPatients, 350);
-  });
+  $('booking-search').addEventListener('input', searchBookingPatients);
   $('booking-search').addEventListener('keydown', (e) => { if (e.key === 'Enter') e.preventDefault(); });
   $('btn-booking-new-patient').addEventListener('click', () => {
     const keep = bookingValues();
@@ -5019,11 +5072,7 @@ document.addEventListener('DOMContentLoaded', () => {
     closeModal('modal-visit-arrive');
     openNewPatientModal(true);
   });
-  let arriveTimer = null;
-  $('arrive-search').addEventListener('input', () => {
-    clearTimeout(arriveTimer);
-    arriveTimer = setTimeout(searchArrivePatients, 350);
-  });
+  $('arrive-search').addEventListener('input', searchArrivePatients);
   $('btn-visit-terapis-ok').addEventListener('click', (e) => {
     const pending = state.pendingVisitMove;
     if (pending) moveVisit(pending.id, pending.from, 'konsultasi', e.currentTarget, $('visit-terapis-select').value);
@@ -5146,27 +5195,17 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // Pencarian
   $('btn-search-records').addEventListener('click', () => {
-    refreshAll($('search-records').value.trim(), $('search-patients').value.trim());
+    refreshAll($('search-records').value.trim());
   });
   $('search-records').addEventListener('keydown', (e) => {
     if (e.key === 'Enter') {
       e.preventDefault();
-      refreshAll($('search-records').value.trim(), $('search-patients').value.trim());
+      refreshAll($('search-records').value.trim());
     }
   });
-  let patSearchTimer = null;
   $('search-patients').addEventListener('input', () => {
-    clearTimeout(patSearchTimer);
-    patSearchTimer = setTimeout(() => {
-      const q = $('search-patients').value.trim().toLowerCase();
-      if (!isConfigured()) return;
-      apiGet({ action: 'list_patients', q }).then(res => {
-        if (res.ok) {
-          state.patients = res.data || [];
-          renderPatients();
-        }
-      }).catch(() => {});
-    }, 350);
+    if (!isConfigured()) return;
+    cariPasien('menu', $('search-patients').value.trim(), (hasil, menunggu, galat) => renderPatients(menunggu, galat));
   });
 
   // Event delegation untuk aksi kartu (aman dari karakter kutip/XSS)

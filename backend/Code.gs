@@ -2909,21 +2909,23 @@ function getOrCreateSheet_(name, headers) {
   return sheet;
 }
 
+function rowToObject_(head, row) {
+  const obj = {};
+  head.forEach((h, i) => {
+    let val = row[i];
+    if (val instanceof Date) val = val.toISOString();
+    if (h === 'wa_terkirim') val = (val === true || String(val).toLowerCase() === 'true');
+    obj[h] = val;
+  });
+  return obj;
+}
+
 function sheetToObjects_(name, headers) {
   const sheet = getOrCreateSheet_(name, headers);
   const values = sheet.getDataRange().getValues();
   if (values.length <= 1) return [];
   const head = values[0];
-  return values.slice(1).map(row => {
-    const obj = {};
-    head.forEach((h, i) => {
-      let val = row[i];
-      if (val instanceof Date) val = val.toISOString();
-      if (h === 'wa_terkirim') val = (val === true || String(val).toLowerCase() === 'true');
-      obj[h] = val;
-    });
-    return obj;
-  });
+  return values.slice(1).map(row => rowToObject_(head, row));
 }
 
 // Pastikan semua `headers` ada di baris 1. Header yang belum ada ditambahkan
@@ -2964,6 +2966,7 @@ function appendObjectsToSheet_(name, headers, objs, textCols) {
     if (idx >= 0) sheet.getRange(start, idx + 1, rows.length, 1).setNumberFormat('@');
   });
   sheet.getRange(start, 1, rows.length, head.length).setValues(rows);
+  if (name === 'Pasien') catatPasien_(objs.map(o => o.id));
 }
 
 function updateSheetFieldById_(name, headers, id, field, value) {
@@ -3000,6 +3003,7 @@ function updateSheetRowById_(name, headers, id, fields) {
         const val = fields[field];
         sheet.getRange(r + 1, colIdx + 1).setValue(val !== undefined && val !== null ? val : '');
       });
+      if (name === 'Pasien') catatPasien_([id]);
       return true;
     }
   }
@@ -3015,6 +3019,7 @@ function deleteSheetRowById_(name, headers, id) {
   for (let r = values.length - 1; r >= 1; r--) {
     if (String(values[r][idIdx]) === String(id)) {
       sheet.deleteRow(r + 1);
+      if (name === 'Pasien') catatPasien_([id]);
       return true;
     }
   }
@@ -3349,6 +3354,60 @@ function listPatients_(q) {
   return rows;
 }
 
+// Catatan perubahan pasien: [[versi, id], …] lama → baru. Layar mengirim versi terakhirnya dan
+// hanya menerima pasien yang berubah sesudahnya. Satu Script Property maksimal 9 KB.
+const PASIEN_LOG = 'PASIEN_LOG';
+const PASIEN_LOG_MAX = 100;
+
+function pasienLog_() {
+  try {
+    const log = JSON.parse(getProp_(PASIEN_LOG) || '[]');
+    if (Array.isArray(log) && log.length) return log;
+  } catch (err) { /* catatan rusak: mulai baru */ }
+  return [['0', '']];
+}
+
+// Dipanggil setelah sheet Pasien ditulis (sudah di dalam lock). Datanya sudah tersimpan, jadi
+// kegagalan mencatat tidak boleh tampak sebagai gagal simpan.
+function catatPasien_(ids) {
+  try {
+    const versi = Utilities.getUuid().slice(0, 8);
+    // Terlalu banyak sekaligus (import): kosongkan catatan, semua layar memuat ulang penuh
+    const log = ids.length > PASIEN_LOG_MAX / 2 ? [[versi, '']]
+      : pasienLog_().concat(ids.map(id => [versi, String(id)])).slice(-PASIEN_LOG_MAX);
+    PropertiesService.getScriptProperties().setProperty(PASIEN_LOG, JSON.stringify(log));
+  } catch (err) {
+    console.error('Gagal mencatat perubahan pasien: ' + err.message);
+  }
+}
+
+function sinkronPasien_(versi) {
+  // Catatan dibaca sebelum sheet: perubahan di sela-sela terkirim lagi, tidak pernah terlewat
+  const log = pasienLog_();
+  const terbaru = log[log.length - 1][0];
+  const posisi = versi ? log.map(x => x[0]).lastIndexOf(versi) : -1;
+  if (posisi < 0) return { data: listPatients_(''), versi: terbaru };
+
+  const sheet = getOrCreateSheet_('Pasien', PATIENT_HEADERS);
+  const total = Math.max(0, sheet.getLastRow() - 1);
+  const ids = Array.from(new Set(log.slice(posisi + 1).map(x => x[1])));
+  const data = [];
+  const ada = new Set();
+  if (ids.length && total) {
+    // Cukup baca kolom id, lalu baris yang berubah saja
+    const head = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0];
+    const cari = new Set(ids);
+    sheet.getRange(2, head.indexOf('id') + 1, total, 1).getValues().forEach((r, i) => {
+      const id = String(r[0]);
+      if (!cari.has(id)) return;
+      const p = rowToObject_(head, sheet.getRange(i + 2, 1, 1, head.length).getValues()[0]);
+      ada.add(id);
+      data.unshift(Object.assign(p, { no_rm: normRm_(p.no_rm) }));
+    });
+  }
+  return { sebagian: true, versi: terbaru, total: total, data: data, hapus: ids.filter(id => !ada.has(id)) };
+}
+
 function listRecords_(q, patientId) {
   const mode = getDbMode_();
   let rows = mode === 'supabase'
@@ -3375,14 +3434,16 @@ function listRecords_(q, patientId) {
 
 function getDashboard_() {
   const mode = getDbMode_();
-  const patients = listPatients_('');
+  // Hanya jumlahnya yang dipakai: jangan membaca isi belasan ribu pasien
+  const totalPasien = mode === 'supabase' ? listPatients_('').length
+    : Math.max(0, getOrCreateSheet_('Pasien', PATIENT_HEADERS).getLastRow() - 1);
   const records = listRecords_('', '');
   const now = new Date();
   const ymPrefix = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
   const kunjunganBulanIni = records.filter(r => String(r.tanggal_kunjungan || '').startsWith(ymPrefix)).length;
 
   return {
-    totalPasien: patients.length,
+    totalPasien: totalPasien,
     totalKunjungan: records.length,
     kunjunganBulanIni: kunjunganBulanIni,
     dbMode: mode
@@ -3430,6 +3491,7 @@ function doGet(e) {
       return jsonResponse_({ ok: true, data: hasHak_(user, 'lihat_antrean') ? getDashboard_() : { dbMode: getDbMode_() } });
     }
     if (action === 'list_patients') {
+      if (p.versi !== undefined && getDbMode_() === 'sheets') return jsonResponse_(Object.assign({ ok: true }, sinkronPasien_(p.versi)));
       return jsonResponse_({ ok: true, data: listPatients_(p.q || '') });
     }
     if (action === 'list_records') {
