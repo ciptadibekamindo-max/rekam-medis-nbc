@@ -15,6 +15,7 @@
 - **Menu Pasien:** tanpa pencarian hanya menampilkan 10 pasien baru terakhir; pencarian menampilkan semua yang cocok.
 - **Versi file:** `index.html` memuat `app.js?v=<8 huruf sidik isi>`; setiap `app.js` berubah, nilai `v` wajib ikut diganti (dijaga `tests/version.test.js`).
 - **Huruf layar:** Noto Sans (`fonts/noto-sans-latin.woff2`, lisensi OFL, disimpan di repo). Ukuran diatur di `tailwind.config` `index.html`: keterangan `text-mini` 13px, label/tabel `text-xs` 14px, teks dan isian `text-sm` 16px (isian jangan di bawah 16px, iPhone akan memperbesar layar), judul 18–24px. Pengecualian: menu bawah HP 11px. Area cetak (`#print-content`) dikunci memakai huruf bawaan perangkat 14px/20px (`font-cetak`) agar hasil A4/A5 tidak bergeser.
+- **Pertanyaan & pemberitahuan:** jangan memakai `confirm`/`alert`/`prompt` bawaan browser. Pertanyaan memakai `await tanyaUser({...})` (`#dialog-tanya`; merah untuk hapus/batal, kuning untuk peringatan), pemberitahuan memakai `showToast()`. Animasinya CSS ringan (≤ 0,35 detik) dan mengikuti setelan "kurangi gerakan" perangkat.
 - **Navigasi:** sidebar putih di kiri untuk laptop/tablet (≥ 768px, bisa diciutkan, pilihan diingat per perangkat di `localStorage`), menu bawah untuk HP. Tombol Simpan RM selalu terlihat di bawah layar.
 
 ## 3. Skema Data

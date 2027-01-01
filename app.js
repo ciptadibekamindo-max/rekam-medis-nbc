@@ -277,6 +277,7 @@ function applyRecordAccess() {
 // Hapus semua data pasien/RM dari memori & layar saat keluar atau sesi berakhir,
 // agar tidak terlihat atau ikut tercetak oleh pengguna berikutnya di perangkat yang sama.
 function wipeUserData() {
+  jawabTanya(false);
   ['modal-settings', 'modal-patient', 'modal-user', 'modal-import', 'print-area', 'modal-visit-arrive', 'modal-visit-terapis', 'modal-steril', 'modal-steril-list', 'modal-visit-late',
     'modal-booking', 'modal-jadwal', 'modal-kerja-hari', 'modal-kerja-pola', 'modal-level', 'modal-upah', 'modal-tarif', 'modal-pesan'].forEach(closeModal);
   resetImportModal();
@@ -797,15 +798,86 @@ function findActiveProgram(records, today) {
 let toastTimer = null;
 function showToast(msg, type = 'success') {
   const el = $('toast');
-  el.textContent = msg;
-  el.className = 'fixed top-16 right-4 z-50 max-w-sm rounded-xl px-4 py-3 text-xs sm:text-sm font-semibold shadow-lg text-white no-print ' + (
-    type === 'error' ? 'bg-nbc-red' :
-    type === 'warning' ? 'bg-amber-600' : 'bg-nbc-green'
-  );
-  el.classList.remove('hidden');
   clearTimeout(toastTimer);
+  el.classList.add('hidden');
+  void el.offsetWidth; // ulangi animasi bila pesan sebelumnya masih tampil
+  el.textContent = msg;
+  el.className = 'toast fixed top-16 right-4 left-4 sm:left-auto z-50 sm:max-w-sm rounded-xl px-4 py-3 text-xs sm:text-sm font-semibold shadow-lg text-white no-print ' + (
+    type === 'error' ? 'toast-seru bg-nbc-red' :
+    type === 'warning' ? 'toast-seru bg-amber-600' : 'bg-nbc-green'
+  );
   // Pesan galat/peringatan (mis. alasan WA gagal) ditampilkan lebih lama agar sempat dibaca
-  toastTimer = setTimeout(() => el.classList.add('hidden'), type === 'success' ? 3800 : 8000);
+  toastTimer = setTimeout(() => {
+    el.classList.add('keluar');
+    toastTimer = setTimeout(() => el.classList.add('hidden'), ANIMASI_KELUAR_MS);
+  }, type === 'success' ? 3800 : 8000);
+}
+
+// ---- Jendela pertanyaan (pengganti confirm/prompt bawaan browser) ----
+const ANIMASI_KELUAR_MS = 140; // sama dengan animasi .keluar di index.html
+const TANYA_JENIS = {
+  tanya: { tanda: '?', ikon: 'bg-green-50 text-nbc-green', ya: 'bg-nbc-green hover:bg-nbc-dark' },
+  peringatan: { tanda: '!', ikon: 'bg-yellow-50 text-amber-800', ya: 'bg-nbc-green hover:bg-nbc-dark' },
+  bahaya: { tanda: '!', ikon: 'bg-red-50 text-nbc-red', ya: 'bg-nbc-red hover:bg-red-700' }
+};
+let tanyaAktif = null;
+
+// WAJIB dipanggil dengan `await`. Mengembalikan true/false; dengan `input` mengembalikan teksnya,
+// atau null bila dibatalkan. input = { label, angka?, maks?, periksa(nilai) => pesan galat atau '' }.
+function tanyaUser({ judul, isi = '', ya = 'Ya', tidak = 'Batal', jenis = 'tanya', input = null }) {
+  if (tanyaAktif) return Promise.resolve(input ? null : false);
+  const gaya = TANYA_JENIS[jenis];
+  $('tanya-ikon').textContent = gaya.tanda;
+  $('tanya-ikon').className = `tanya-ikon h-12 w-12 mx-auto rounded-full flex items-center justify-center text-2xl font-bold ${gaya.ikon}`;
+  $('tanya-judul').textContent = judul;
+  $('tanya-isi').textContent = isi;
+  $('tanya-isi').classList.toggle('hidden', !isi);
+  $('tanya-ya').textContent = ya;
+  $('tanya-ya').className = `flex-1 px-4 py-2.5 rounded-lg text-white text-sm font-bold transition ${gaya.ya}`;
+  $('tanya-tidak').textContent = tidak;
+  $('tanya-input-wrap').classList.toggle('hidden', !input);
+  $('tanya-galat').textContent = '';
+  if (input) {
+    $('tanya-label').textContent = input.label;
+    $('tanya-input').value = '';
+    $('tanya-input').inputMode = input.angka ? 'numeric' : 'text';
+    $('tanya-input').maxLength = input.maks || 200;
+  }
+  const d = $('dialog-tanya');
+  d.classList.remove('keluar');
+  return new Promise(resolve => {
+    tanyaAktif = { resolve, input, menutup: false };
+    if (d.showModal) d.showModal();
+    else d.setAttribute('open', ''); // browser lama
+    // Pertanyaan berisiko: Enter tidak langsung menyetujui
+    $(input ? 'tanya-input' : jenis === 'tanya' ? 'tanya-ya' : 'tanya-tidak').focus();
+  });
+}
+
+function jawabTanya(setuju) {
+  const t = tanyaAktif;
+  if (!t || t.menutup) return;
+  const nilai = $('tanya-input').value.trim();
+  const galat = setuju && t.input ? t.input.periksa(nilai) : '';
+  if (galat) {
+    $('tanya-galat').textContent = galat;
+    $('tanya-input').focus();
+    return;
+  }
+  t.menutup = true;
+  $('dialog-tanya').classList.add('keluar');
+  setTimeout(() => selesaiTanya(t.input ? (setuju ? nilai : null) : setuju), ANIMASI_KELUAR_MS);
+}
+
+function selesaiTanya(hasil) {
+  const t = tanyaAktif;
+  if (!t) return;
+  tanyaAktif = null;
+  $('tanya-input').value = ''; // PIN tidak ditinggalkan di halaman
+  const d = $('dialog-tanya');
+  if (d.close) d.close();
+  else d.removeAttribute('open');
+  t.resolve(hasil);
 }
 
 function setLoadingButton(btn, isLoading, loadingText = 'Memproses...') {
@@ -1965,8 +2037,10 @@ function handleAccessChange(e) {
   captureAccessDraft(hak);
 }
 
-function pickLevel(id) {
-  if (id !== state.accessLevelId && state.accessDraft && !confirm('Perubahan hak akses belum disimpan. Tinggalkan tanpa menyimpan?')) return false;
+async function pickLevel(id) {
+  if (id !== state.accessLevelId && state.accessDraft && !await tanyaUser({
+    jenis: 'peringatan', judul: 'Perubahan belum disimpan', isi: 'Perubahan hak akses akan hilang bila ditinggalkan.', ya: 'Tinggalkan', tidak: 'Kembali'
+  })) return false;
   if (id !== state.accessLevelId) state.accessDraft = null;
   state.accessLevelId = id;
   renderAccess();
@@ -2021,9 +2095,9 @@ function handleLevelSubmit(e) {
   });
 }
 
-function handleLevelDelete() {
+async function handleLevelDelete() {
   const l = accessLevel();
-  if (!l || !confirm(`Hapus level ${l.nama}?`)) return;
+  if (!l || !await tanyaUser({ jenis: 'bahaya', judul: `Hapus level ${l.nama}?`, ya: 'Ya, hapus' })) return;
   runLevelAction($('btn-level-delete'), 'Menghapus...', async () => {
     const res = await apiPost({ action: 'delete_level', id: l.id });
     if (!res.ok) throw new Error(res.error || 'Gagal menghapus level.');
@@ -2034,12 +2108,16 @@ function handleLevelDelete() {
   });
 }
 
-function handleLevelAddUser() {
+async function handleLevelAddUser() {
   const l = accessLevel();
   const u = state.users.find(x => String(x.id) === $('level-add-user').value);
   if (!l) return;
   if (!u) return showToast('Pilih user terlebih dahulu.', 'warning');
-  if (!confirm(`Pindahkan ${u.nama} dari level ${levelName(u)} ke ${l.nama}?${l.id === 'administrator' ? ' Ia akan bisa mengatur semuanya, termasuk akun lain.' : ''}`)) return;
+  const jadiAdministrator = l.id === 'administrator';
+  if (!await tanyaUser({
+    jenis: jadiAdministrator ? 'peringatan' : 'tanya', judul: `Pindahkan ${u.nama}?`, ya: 'Ya, pindahkan',
+    isi: `Dari level ${levelName(u)} ke ${l.nama}.${jadiAdministrator ? ' Ia akan bisa mengatur semuanya, termasuk akun lain.' : ''}`
+  })) return;
   runLevelAction($('btn-level-add-user'), 'Memindahkan...', async () => {
     const res = await apiPost({ action: 'update_user', id: u.id, data: { role: l.id } });
     if (!res.ok) throw new Error(res.error || 'Gagal memindahkan user.');
@@ -2135,14 +2213,13 @@ async function handleUserSubmit(e) {
 async function handleResetPin(userId) {
   const u = state.users.find(x => String(x.id) === String(userId));
   if (!u) return;
-  const pin = prompt(`PIN baru (6 digit angka) untuk ${u.nama}:`);
+  const pin = await tanyaUser({
+    judul: `Ganti PIN ${u.nama}`, ya: 'Simpan PIN',
+    input: { label: 'PIN baru (6 digit angka)', angka: true, maks: 6, periksa: v => (/^\d{6}$/.test(v) ? '' : 'PIN harus 6 digit angka.') }
+  });
   if (pin === null) return;
-  if (!/^\d{6}$/.test(pin.trim())) {
-    showToast('PIN harus 6 digit angka.', 'warning');
-    return;
-  }
   try {
-    const res = await apiPost({ action: 'reset_pin', id: u.id, pin: pin.trim() });
+    const res = await apiPost({ action: 'reset_pin', id: u.id, pin });
     if (!res.ok) throw new Error(res.error || 'Gagal mereset PIN.');
     showToast(`PIN ${u.nama} sudah diganti. Beritahukan PIN baru secara langsung.`);
   } catch (err) {
@@ -2154,10 +2231,10 @@ async function handleToggleUser(userId) {
   const u = state.users.find(x => String(x.id) === String(userId));
   if (!u) return;
   const next = !u.aktif;
-  const question = next
-    ? `Aktifkan kembali akun ${u.nama}?`
-    : `Nonaktifkan akun ${u.nama}? Ia tidak bisa masuk lagi dan langsung keluar dari semua perangkat.`;
-  if (!confirm(question)) return;
+  if (!await tanyaUser(next
+    ? { judul: `Aktifkan kembali akun ${u.nama}?`, ya: 'Ya, aktifkan' }
+    : { jenis: 'bahaya', judul: `Nonaktifkan akun ${u.nama}?`, isi: 'Ia tidak bisa masuk lagi dan langsung keluar dari semua perangkat.', ya: 'Ya, nonaktifkan' }
+  )) return;
   try {
     const res = await apiPost({ action: 'update_user', id: u.id, data: { aktif: next } });
     if (!res.ok) throw new Error(res.error || 'Gagal mengubah status akun.');
@@ -2642,14 +2719,17 @@ function handleVisitMove(id, to, btn) {
   moveVisit(id, v.status, to, btn);
 }
 
-function handleVisitDelete(id, btn) {
+async function handleVisitDelete(id, btn) {
   const v = findVisit(id);
-  if (!v || !confirm(`Hapus ${v.nama_pasien} dari antrean ${state.belumSelesai.includes(v) ? `tanggal ${formatDateId(v.tanggal)}` : 'hari ini'}?`)) return;
+  if (!v || !await tanyaUser({
+    jenis: 'bahaya', judul: `Hapus ${v.nama_pasien} dari antrean?`, ya: 'Ya, hapus',
+    isi: `Antrean ${state.belumSelesai.includes(v) ? `tanggal ${formatDateId(v.tanggal)}` : 'hari ini'}.`
+  })) return;
   runVisitAction(btn, 'Menghapus...', async () => {
     const res = await apiPost({ action: 'delete_visit', id: v.id });
     if (!res.ok) throw new Error(res.error || 'Gagal menghapus kunjungan.');
-    state.visits = state.visits.filter(x => x !== v);
-    state.belumSelesai = state.belumSelesai.filter(x => x !== v);
+    state.visits = state.visits.filter(x => x.id !== v.id);
+    state.belumSelesai = state.belumSelesai.filter(x => x.id !== v.id);
     renderBelumSelesai();
     renderVisits();
     showToast('Kunjungan dihapus dari antrean.');
@@ -2967,10 +3047,12 @@ function waOtomatisText(res) {
   return res.waOtomatis ? ' WA ke pasien dikirim otomatis dalam beberapa menit.' : '';
 }
 
-function setBookingStatus(id, to, btn) {
+async function setBookingStatus(id, to, btn) {
   const b = findBooking(id);
   if (!b) return;
-  if (to === 'Batal' && !confirm(`Batalkan booking ${b.nama_pasien}, ${formatDateId(b.tanggal)} pukul ${jamText(b.jam)}?`)) return;
+  if (to === 'Batal' && !await tanyaUser({
+    jenis: 'bahaya', judul: 'Batalkan booking ini?', isi: `${b.nama_pasien}, ${formatDateId(b.tanggal)} pukul ${jamText(b.jam)}.`, ya: 'Ya, batalkan', tidak: 'Kembali'
+  })) return;
   runJadwalAction(btn, 'Memproses...', async () => {
     const res = await apiPost({ action: 'set_booking_status', id: b.id, from: b.status, to });
     if (!res.ok) throw new Error(res.error || 'Gagal mengubah status booking.');
@@ -3144,7 +3226,9 @@ function handleBookingSubmit(e) {
     const kirim = extra => apiPost({ action: 'save_booking', data, ...ref, ...extra });
     let res = await kirim({});
     if (res.code === 'BOOKING_KEDUA') {
-      if (!confirm(`${res.error} Tetap simpan booking pukul ${jamText(data.jam)}?`)) return;
+      if (!await tanyaUser({
+        jenis: 'peringatan', judul: 'Booking kedua di hari yang sama', isi: `${res.error}\nTetap simpan booking pukul ${jamText(data.jam)}?`, ya: 'Tetap simpan', tidak: 'Kembali'
+      })) return;
       res = await kirim({ kedua: true });
     }
     if (res.code === 'CONFLICT') {
@@ -3406,14 +3490,16 @@ function openKerjaPola(id) {
   openModal('modal-kerja-pola');
 }
 
-function handleKerjaPolaSubmit(e) {
+async function handleKerjaPolaSubmit(e) {
   e.preventDefault();
   const form = state.kerjaForm;
   if (!form) return;
   if (state.jadwalBusy) return showToast('Masih memproses aksi sebelumnya. Coba lagi sebentar.', 'warning');
   const hari = {};
   for (let h = 0; h < 7; h++) hari[h] = $(`kerja-pola-${h}`) ? $(`kerja-pola-${h}`).value : '';
-  if (!Object.values(hari).some(Boolean) && !confirm(`Semua hari dikosongkan. ${form.nama} akan dianggap tidak punya pola tetap. Lanjutkan?`)) return;
+  if (!Object.values(hari).some(Boolean) && !await tanyaUser({
+    jenis: 'peringatan', judul: 'Semua hari dikosongkan', isi: `${form.nama} akan dianggap tidak punya pola tetap.`, ya: 'Lanjutkan', tidak: 'Kembali'
+  })) return;
   runJadwalAction($('btn-kerja-pola-save'), 'Menyimpan...', async () => {
     const res = await apiPost({ action: 'save_pola_kerja', user_id: form.id, mulai: $('kerja-pola-mulai').value, hari });
     if (!res.ok) throw new Error(res.error || 'Gagal menyimpan pola mingguan.');
@@ -3658,15 +3744,17 @@ async function handleKirimPesan(e) {
   const { ref, data } = state.pesan;
   const jenis = $('pesan-jenis').value;
   const btn = $('btn-pesan-kirim');
-  const tanya = oleh => confirm(`Pesan ini sudah pernah dikirim ke ${data.nama} oleh ${oleh}. Kirim sekali lagi?`);
+  const yakinUlang = async oleh => await tanyaUser({
+    jenis: 'peringatan', judul: 'Kirim sekali lagi?', isi: `Pesan ini sudah pernah dikirim ke ${data.nama} oleh ${oleh}.`, ya: 'Kirim lagi'
+  });
   const lama = data.pilihan.find(p => p.jenis === jenis).terkirim;
-  if (lama && !tanya(lama.oleh)) return;
+  if (lama && !await yakinUlang(lama.oleh)) return;
   const kirim = ulang => apiPost({ action: 'kirim_pesan', ...ref, jenis, teks: $('pesan-teks').value, ulang });
   setLoadingButton(btn, true, 'Mengirim...');
   try {
     let res = await kirim(!!lama);
     if (!res.ok && res.code === 'SUDAH') { // petugas lain mengirimnya setelah jendela ini dibuka
-      if (!tanya(res.data.oleh)) return;
+      if (!await yakinUlang(res.data.oleh)) return;
       res = await kirim(true);
     }
     if (!res.ok) throw new Error(res.error || 'Gagal mengirim pesan.');
@@ -3761,7 +3849,10 @@ async function simpanPesanOtomatis(e) {
   const mode = {};
   $('otomatis-mode').querySelectorAll('select').forEach(s => { mode[s.dataset.jenis] = s.value; });
   const data = { aktif: $('otomatis-aktif').checked, jam: Number($('otomatis-jam').value), mode };
-  if (data.aktif && !state.pesanOtomatis.aktif && !confirm(`Nyalakan pesan otomatis? WA akan dikirim ke pasien sungguhan tanpa diperiksa dulu. Bila sekarang sudah lewat pukul ${jamText(`${String(data.jam).padStart(2, '0')}:00`)}, pengingat untuk besok dikirim dalam beberapa menit.`)) return;
+  if (data.aktif && !state.pesanOtomatis.aktif && !await tanyaUser({
+    jenis: 'peringatan', judul: 'Nyalakan pesan otomatis?', ya: 'Ya, nyalakan',
+    isi: `WA akan dikirim ke pasien sungguhan tanpa diperiksa dulu. Bila sekarang sudah lewat pukul ${jamText(`${String(data.jam).padStart(2, '0')}:00`)}, pengingat untuk besok dikirim dalam beberapa menit.`
+  })) return;
   const btn = $('btn-otomatis-save');
   setLoadingButton(btn, true, 'Menyimpan...');
   try {
@@ -3928,12 +4019,11 @@ async function handleBayarUpah(e) {
 async function handleBatalUpah(id, btn) {
   const b = state.upah && state.upah.dibayar.find(x => String(x.id) === String(id));
   if (!b) return;
-  const alasan = prompt(`Batalkan pembayaran ${b.nama} sebesar ${rupiah(b.total)}?\nTindakannya kembali menjadi belum dibayar.\n\nAlasan:`);
+  const alasan = await tanyaUser({
+    jenis: 'bahaya', judul: `Batalkan pembayaran ${b.nama}?`, isi: `Sebesar ${rupiah(b.total)}. Tindakannya kembali menjadi belum dibayar.`,
+    ya: 'Ya, batalkan', tidak: 'Kembali', input: { label: 'Alasan', maks: 200, periksa: v => (v ? '' : 'Isi alasan pembatalan.') }
+  });
   if (alasan === null) return;
-  if (!alasan.trim()) {
-    showToast('Isi alasan pembatalan.', 'warning');
-    return;
-  }
   setLoadingButton(btn, true, 'Membatalkan...');
   try {
     const res = await apiPost({ action: 'batal_upah', id, alasan });
@@ -4485,7 +4575,7 @@ async function handleLoginSubmit(e) {
 }
 
 async function handleLogout() {
-  if (!confirm('Keluar dari aplikasi di perangkat ini?')) return;
+  if (!await tanyaUser({ judul: 'Keluar dari aplikasi?', isi: 'Hanya di perangkat ini.', ya: 'Ya, keluar' })) return;
   try {
     await apiPost({ action: 'logout' });
   } catch {
@@ -4559,7 +4649,7 @@ async function handlePatientSubmit(e) {
       state.visitAfterPatient = false;
       await createVisit(created.id, null);
     } else if (!fromBooking && visitsEnabled() && can('antrean') &&
-      confirm(`Pasien ${created.nama} (${created.no_rm}) tersimpan.\n\nMasukkan ke antrean hari ini?`)) {
+      await tanyaUser({ judul: 'Masukkan ke antrean hari ini?', isi: `Pasien ${created.nama} (${created.no_rm}) sudah tersimpan.`, ya: 'Ya, masukkan', tidak: 'Tidak' })) {
       await createVisit(created.id, null);
     }
   } catch (err) {
@@ -4647,7 +4737,9 @@ async function handleRecordSubmit(e) {
     const warnings = [];
     if (data.lab_gula_darah && Number.isFinite(gulaNum) && gulaNum >= 200) warnings.push(`gula darah ${data.lab_gula_darah} mg/dL`);
     if (labStatus('hemoglobin', data.lab_hemoglobin, { jk }) === 'rendah') warnings.push(`Hb rendah (${data.lab_hemoglobin} g/dL)`);
-    if (warnings.length && !confirm(`Perhatian: ${warnings.join(' dan ')}. Pertimbangkan sebelum bekam.\n\nTetap simpan rekam medis?`)) {
+    if (warnings.length && !await tanyaUser({
+      jenis: 'peringatan', judul: 'Periksa hasil cek darah', isi: `Perhatian: ${warnings.join(' dan ')}. Pertimbangkan sebelum bekam.\nTetap simpan rekam medis?`, ya: 'Tetap simpan', tidak: 'Kembali'
+    })) {
       return;
     }
 
@@ -4724,7 +4816,7 @@ async function handleSendWaForRecord(recId, btn) {
 async function handleDeleteRecord(recId) {
   const rec = state.records.find(r => String(r.id) === String(recId));
   if (!rec) return;
-  if (!confirm(`Hapus rekam medis ${rec.nama_pasien} tanggal ${formatDateId(rec.tanggal_kunjungan)}?`)) return;
+  if (!await tanyaUser({ jenis: 'bahaya', judul: 'Hapus rekam medis ini?', isi: `${rec.nama_pasien}, kunjungan ${formatDateId(rec.tanggal_kunjungan)}.`, ya: 'Ya, hapus' })) return;
   try {
     const res = await apiPost({ action: 'delete_record', id: recId });
     if (!res.ok) throw new Error(res.error || 'Gagal menghapus data.');
@@ -4737,7 +4829,9 @@ async function handleDeleteRecord(recId) {
 
 async function handleDeletePatient(id, btn) {
   const p = state.patients.find(x => String(x.id) === String(id));
-  if (!p || !confirm(`Hapus pasien ${p.nama} (No. RM ${p.no_rm})?\n\nData yang dihapus tidak bisa dikembalikan.`)) return;
+  if (!p || !await tanyaUser({
+    jenis: 'bahaya', judul: `Hapus pasien ${p.nama}?`, isi: `No. RM ${p.no_rm}. Data yang dihapus tidak bisa dikembalikan.`, ya: 'Ya, hapus'
+  })) return;
   setLoadingButton(btn, true, 'Menghapus...');
   try {
     const res = await apiPost({ action: 'delete_patient', id: p.id });
@@ -4845,6 +4939,11 @@ document.addEventListener('DOMContentLoaded', () => {
   $('btn-laporan-excel').addEventListener('click', e => downloadLaporan(e.currentTarget));
   $('btn-print-now').addEventListener('click', () => window.print());
   $('btn-ldp-kosong').addEventListener('click', () => showLdp({}));
+  $('form-tanya').addEventListener('submit', e => { e.preventDefault(); jawabTanya(true); });
+  $('tanya-tidak').addEventListener('click', () => jawabTanya(false));
+  $('dialog-tanya').addEventListener('cancel', e => { e.preventDefault(); jawabTanya(false); });
+  // Ditutup paksa oleh browser (mis. Esc dua kali, tombol kembali di HP) = tidak setuju
+  $('dialog-tanya').addEventListener('close', () => { if (tanyaAktif) selesaiTanya(tanyaAktif.input ? null : false); });
   $('btn-close-print').addEventListener('click', () => closeModal('print-area'));
   $('btn-test-ping').addEventListener('click', handleTestPing);
   $('btn-cancel-edit-record').addEventListener('click', () => {
@@ -4993,8 +5092,8 @@ document.addEventListener('DOMContentLoaded', () => {
   $('template-teks').addEventListener('input', renderTemplatePratinjau);
   $('form-otomatis').addEventListener('submit', simpanPesanOtomatis);
   $('form-template').addEventListener('submit', e => { e.preventDefault(); simpanTemplate($('template-teks').value, $('btn-template-save')); });
-  $('btn-template-bawaan').addEventListener('click', e => {
-    if (confirm('Kembalikan kalimat pesan ini ke bawaan? Perubahan Anda akan hilang.')) simpanTemplate('', e.currentTarget);
+  $('btn-template-bawaan').addEventListener('click', async () => {
+    if (await tanyaUser({ jenis: 'peringatan', judul: 'Kembalikan ke kalimat bawaan?', isi: 'Perubahan Anda akan hilang.', ya: 'Ya, kembalikan' })) simpanTemplate('', $('btn-template-bawaan'));
   });
 
   // Upah terapis
@@ -5126,7 +5225,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     if (action === 'edit-user') openUserModal(id);
     if (action === 'user-access') {
-      if (pickLevel(id)) setPengaturanBagian('hak');
+      pickLevel(id).then(ok => { if (ok) setPengaturanBagian('hak'); });
     }
     if (action === 'level-pick') pickLevel(id);
     if (action === 'reset-pin') handleResetPin(id);
